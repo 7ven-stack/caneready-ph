@@ -7,6 +7,7 @@ export default function NeedsAttentionPanel({
   lots = [],
   isLoading = false,
   suppressed = false,
+  isReadOnly = false,
 }) {
   const [isVisible, setIsVisible] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
@@ -67,7 +68,9 @@ export default function NeedsAttentionPanel({
           {attentionCount} Planter Harvest Reminders
         </p>
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Click the bell icon in the top bar anytime to view or schedule.
+          {isReadOnly
+            ? 'Click the bell icon in the top bar anytime to view details.'
+            : 'Click the bell icon in the top bar anytime to view or schedule.'}
         </p>
       </div>
       <button

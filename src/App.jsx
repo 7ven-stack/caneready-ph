@@ -4,6 +4,7 @@ import {
   evaluateLotMetrics,
   calculatePolygonAreaHa,
   computeCentroidLatLng,
+  describeHarvestPlan,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -34,7 +35,7 @@ import PlanterTableView from './components/PlanterTableView';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 
-export default function App() {
+export default function App({ session, user, isReadOnly = false }) {
   const [darkMode, setDarkMode] = useState(() => {
     try {
       return localStorage.getItem('caneready_theme') === 'dark';
@@ -88,6 +89,14 @@ export default function App() {
     setToast({ id: Date.now(), type, title, message });
   }, []);
 
+  const notifyReadOnly = useCallback(() => {
+    showToast(
+      'warning',
+      'Read-Only Account',
+      'This account can view and export data, but cannot make edits.'
+    );
+  }, [showToast]);
+
   useEffect(() => {
     if (!toast) return;
     const fadeTimer = setTimeout(() => setIsToastLeaving(true), 3800);
@@ -131,7 +140,7 @@ export default function App() {
     setDataSource('Syncing...');
 
     const currentPending = getPendingOperations();
-    if (currentPending.length > 0) {
+    if (currentPending.length > 0 && !isReadOnly) {
       const replayResult = await replayPendingOperations();
       setPendingOps(getPendingOperations());
       if (replayResult.replayed > 0) {
@@ -148,14 +157,14 @@ export default function App() {
     const remaining = getPendingOperations();
     setPendingOps(remaining);
     setDataSource(
-      remaining.length > 0
+      !isReadOnly && remaining.length > 0
         ? `${result.source} (${remaining.length} pending)`
         : result.source
     );
     setIsOnline(Boolean(result.online));
     setIsOfflineCopy(Boolean(result.isOfflineCopy));
     setIsLoading(false);
-  }, [showToast]);
+  }, [showToast, isReadOnly]);
 
   useEffect(() => {
     try {
@@ -169,7 +178,7 @@ export default function App() {
 
   useEffect(() => {
     const handleBrowserOnline = () => {
-      showToast('info', 'Network Restored', 'Replaying pending operations...');
+      showToast('info', 'Network Restored', 'Refreshing lot data...');
       syncLots();
     };
     window.addEventListener('online', handleBrowserOnline);
@@ -288,55 +297,89 @@ export default function App() {
     [evaluatedLots, scheduleModalLotId]
   );
 
-  const handleQuickScheduleCut = useCallback((lot) => {
-    if (!lot) return;
-    setScheduleModalLotId(lot.id);
-  }, []);
+  const handleQuickScheduleCut = useCallback(
+    (lot) => {
+      if (!lot) return;
+      if (isReadOnly) {
+        notifyReadOnly();
+        return;
+      }
+      setScheduleModalLotId(lot.id);
+    },
+    [isReadOnly, notifyReadOnly]
+  );
 
   const handleAddLot = async (newLot) => {
-    if (Array.isArray(newLot.multiCoordinates) && newLot.multiCoordinates.length > 1) {
-      saveMultiPolygonsForLot(newLot.id, newLot.multiCoordinates);
+    if (isReadOnly) {
+      notifyReadOnly();
+      return { ok: false, error: 'Read-only account' };
     }
-    const previousLots = rawLots;
+
+    const tempId = newLot.id;
+    if (Array.isArray(newLot.multiCoordinates) && newLot.multiCoordinates.length > 1) {
+      saveMultiPolygonsForLot(tempId, newLot.multiCoordinates);
+    }
     setRawLots((prev) => [{ ...newLot, pendingSync: true }, ...prev]);
 
     const res = await createFarmLot(newLot);
+    const finalId = res.id || tempId;
+
+    if (
+      finalId !== tempId &&
+      Array.isArray(newLot.multiCoordinates) &&
+      newLot.multiCoordinates.length > 1
+    ) {
+      saveMultiPolygonsForLot(tempId, null);
+      saveMultiPolygonsForLot(finalId, newLot.multiCoordinates);
+    }
+
     if (!res.ok) {
       if (res.code === '23505') {
-        setRawLots(previousLots);
+        setRawLots((prev) => prev.filter((l) => l.id !== tempId));
         showToast('error', 'Duplicate Lot ID', res.error);
         return res;
       }
 
+      const lotToQueue = { ...newLot, id: finalId };
+      setRawLots((prev) =>
+        prev.map((l) =>
+          l.id === tempId ? { ...lotToQueue, pendingSync: true } : l
+        )
+      );
       const nextQueue = enqueuePendingOperation({
         type: 'CREATE_LOT',
-        lotId: newLot.id,
-        payload: newLot,
+        lotId: finalId,
+        payload: lotToQueue,
         lastError: res.error,
       });
       setPendingOps(nextQueue);
       setDataSource(`Offline (${nextQueue.length} pending)`);
       showToast(
         'warning',
-        `Saved "${newLot.id}" as Pending`,
+        `Saved "${finalId}" as Pending`,
         `${res.error}. Queued locally and will sync when online.`
       );
-      return res;
+      return { ...res, id: finalId };
     }
 
     setRawLots((prev) =>
-      prev.map((l) => (l.id === newLot.id ? { ...l, pendingSync: false } : l))
+      prev.map((l) =>
+        l.id === tempId ? { ...l, id: finalId, pendingSync: false } : l
+      )
     );
     setPendingPolygonCoords(null);
     setPendingPolygonAreaHa(null);
     setPendingPolygonLat(null);
     setPendingPolygonLng(null);
-    showToast('success', 'Planter Lot Registered', `${newLot.id} saved to ${res.source}.`);
-    return res;
+    showToast('success', 'Planter Lot Registered', `${finalId} saved to ${res.source}.`);
+    return { ...res, id: finalId };
   };
 
-  
   const handleBatchAddLots = async (newLots = []) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
     if (!Array.isArray(newLots) || newLots.length === 0) return;
 
     for (const lot of newLots) {
@@ -354,18 +397,38 @@ export default function App() {
     let queuedCount = 0;
 
     for (const lot of newLots) {
+      const tempId = lot.id;
       const res = await createFarmLot(lot);
+      const finalId = res.id || tempId;
+
+      if (
+        finalId !== tempId &&
+        Array.isArray(lot.multiCoordinates) &&
+        lot.multiCoordinates.length > 1
+      ) {
+        saveMultiPolygonsForLot(tempId, null);
+        saveMultiPolygonsForLot(finalId, lot.multiCoordinates);
+      }
+
       if (res.ok) {
         savedCount++;
         setRawLots((prev) =>
-          prev.map((l) => (l.id === lot.id ? { ...l, pendingSync: false } : l))
+          prev.map((l) =>
+            l.id === tempId ? { ...l, id: finalId, pendingSync: false } : l
+          )
         );
       } else {
         queuedCount++;
+        const lotToQueue = { ...lot, id: finalId };
+        setRawLots((prev) =>
+          prev.map((l) =>
+            l.id === tempId ? { ...lotToQueue, pendingSync: true } : l
+          )
+        );
         enqueuePendingOperation({
           type: 'CREATE_LOT',
-          lotId: lot.id,
-          payload: lot,
+          lotId: finalId,
+          payload: lotToQueue,
           lastError: res.error,
         });
       }
@@ -391,6 +454,11 @@ export default function App() {
   };
 
   const handleUpdateLotDetails = async (lotId, updatedFields) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return { ok: false, error: 'Read-only account' };
+    }
+
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
@@ -426,6 +494,11 @@ export default function App() {
   };
 
   const handleDeleteLot = async (lotId) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return { ok: false, error: 'Read-only account' };
+    }
+
     setRawLots((prev) => prev.filter((lot) => lot.id !== lotId));
     setSelectedLotId(null);
 
@@ -462,6 +535,10 @@ export default function App() {
   // Merge mode handlers (App scope: used directly in the JSX below)
   // ---------------------------------------------------------------------
   const handleToggleMergeMode = () => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
     setMergeSelectedIds([]);
     setMergePrimaryId('');
     if (!isMergeMode) {
@@ -487,7 +564,7 @@ export default function App() {
       return;
     }
 
-    if (isMergeMode) {
+    if (isMergeMode && !isReadOnly) {
       const next = mergeSelectedIds.includes(lot.id)
         ? mergeSelectedIds.filter((id) => id !== lot.id)
         : [...mergeSelectedIds, lot.id];
@@ -508,6 +585,10 @@ export default function App() {
   // Returns true when the merge went through (so the caller can leave merge mode),
   // false when it was blocked or cancelled.
   const handleMergeLots = async (lotIds = [], preferredPrimaryId = null) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return false;
+    }
     if (!Array.isArray(lotIds) || lotIds.length < 2) return false;
     const selectedLots = evaluatedLots.filter((l) => lotIds.includes(l.id));
     if (selectedLots.length < 2) return false;
@@ -535,7 +616,13 @@ export default function App() {
     if (new Set(selectedLots.map((l) => norm(l.hacienda))).size > 1) {
       differences.push('hacienda');
     }
-    if (new Set(selectedLots.map((l) => l.plannedHarvestDate || '')).size > 1) {
+    if (
+      new Set(
+        selectedLots.map(
+          (l) => `${l.plannedHarvestDate || ''}|${l.harvestPrecision || 'exact'}`
+        )
+      ).size > 1
+    ) {
       differences.push('planned harvest date');
     }
     if (differences.length > 0) {
@@ -693,6 +780,11 @@ export default function App() {
     newLat,
     newLng
   ) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return { ok: false, error: 'Read-only account' };
+    }
+
     const existingLot = evaluatedLots.find((l) => l.id === lotId) || null;
 
     // Reshaping a merged lot would overwrite one slice and corrupt the total area.
@@ -768,6 +860,10 @@ export default function App() {
     centroidLat,
     centroidLng
   ) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
     setPendingPolygonCoords(drawnCoords);
     setPendingPolygonAreaHa(calculatedAreaHa);
     setPendingPolygonLat(centroidLat);
@@ -776,12 +872,19 @@ export default function App() {
   };
 
   const handleSaveDispatch = async (lotId, dispatchData) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return { ok: false, error: 'Read-only account' };
+    }
+
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
           ? {
               ...lot,
               plannedHarvestDate: dispatchData?.scheduledDate || null,
+              harvestPrecision: dispatchData?.precision === 'week' ? 'week' : 'exact',
+              harvestWeek: dispatchData?.precision === 'week' ? dispatchData?.week ?? null : null,
               harvestNotes: dispatchData?.notes || '',
               dispatch: { ...lot.dispatch, ...dispatchData },
               pendingSync: true,
@@ -816,17 +919,26 @@ export default function App() {
       'success',
       'Planned Harvest Date Saved',
       dispatchData?.scheduledDate
-        ? `${lotId} scheduled for ${dispatchData.scheduledDate}.`
+        ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
         : `${lotId} harvest date cleared.`
     );
     return res;
   };
 
-  const handleBulkScheduleHarvest = async (lotIds, { scheduledDate, notes }) => {
+  const handleBulkScheduleHarvest = async (
+    lotIds,
+    { scheduledDate, notes, precision = 'exact', week = null }
+  ) => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
     for (const id of lotIds) {
       const lotObj = evaluatedLots.find((l) => l.id === id);
       await handleSaveDispatch(id, {
         scheduledDate,
+        precision,
+        week,
         notes: notes || '',
         contactNumber: lotObj?.contactNumber || '',
         association: lotObj?.association || 'APSSI',
@@ -837,7 +949,7 @@ export default function App() {
     showToast(
       'success',
       'Bulk Harvest Date Applied',
-      `Set planned harvest date (${scheduledDate}) for ${lotIds.length} lot(s).`
+      `Set planned harvest (${describeHarvestPlan({ scheduledDate, precision, week })}) for ${lotIds.length} lot(s).`
     );
   };
 
@@ -866,15 +978,22 @@ export default function App() {
 
     setIsExportModalOpen(true);
   };
+
   return (
     <div
       className={
         'flex flex-col bg-slate-50 text-slate-900 transition-colors ' +
-        'h-screen overflow-hidden'
+        'h-[100dvh] overflow-hidden'
       }
     >
       <Navbar
+        isReadOnly={isReadOnly}
+        user={user}
         onOpenNewLotModal={() => {
+          if (isReadOnly) {
+            notifyReadOnly();
+            return;
+          }
           setPendingPolygonCoords(null);
           setPendingPolygonAreaHa(null);
           setPendingPolygonLat(null);
@@ -882,7 +1001,7 @@ export default function App() {
           setIsNewLotModalOpen(true);
         }}
         dataSource={dataSource}
-        isOnline={isOnline && pendingOps.length === 0}
+        isOnline={isOnline && (isReadOnly || pendingOps.length === 0)}
         onRefresh={syncLots}
         onExportCsv={handleExportCsv}
         darkMode={darkMode}
@@ -898,7 +1017,7 @@ export default function App() {
         }}
       />
 
-      {viewMode === 'table' && (isOfflineCopy || pendingOps.length > 0) && (
+      {!isReadOnly && viewMode === 'table' && (isOfflineCopy || pendingOps.length > 0) && (
         <div className="bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800 px-3 sm:px-6 lg:px-8 py-2 text-xs">
           <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
@@ -971,7 +1090,7 @@ export default function App() {
       {toast && (
         <div
           className={
-            'fixed bottom-5 left-1/2 -translate-x-1/2 z-[1400] max-w-sm w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-4 flex items-start gap-3 transition-all duration-500 transform ' +
+            'fixed bottom-5 left-1/2 -translate-x-1/2 z-[1400] max-w-sm w-[calc(100vw-1.5rem)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-4 flex items-start gap-3 transition-all duration-500 transform ' +
             (isToastLeaving
               ? 'opacity-0 -translate-y-2 scale-95 pointer-events-none'
               : 'opacity-100 translate-y-0 scale-100')
@@ -1008,7 +1127,7 @@ export default function App() {
             (viewMode === 'map' ? 'flex' : 'hidden')
           }
         >
-                    {viewMode === 'map' && isMergeMode && (() => {
+          {viewMode === 'map' && isMergeMode && !isReadOnly && (() => {
             const selectedLotsList = evaluatedLots.filter((l) =>
               mergeSelectedIds.includes(l.id)
             );
@@ -1029,7 +1148,8 @@ export default function App() {
                   (l) =>
                     l.planter.toLowerCase() === firstLot.planter.toLowerCase() &&
                     l.hacienda.toLowerCase() === firstLot.hacienda.toLowerCase() &&
-                    l.plannedHarvestDate === firstLot.plannedHarvestDate
+                    l.plannedHarvestDate === firstLot.plannedHarvestDate &&
+                    (l.harvestPrecision || 'exact') === (firstLot.harvestPrecision || 'exact')
                 )
               : [];
 
@@ -1039,7 +1159,7 @@ export default function App() {
               samePlanterLots.length > mergeSelectedIds.length;
 
             return (
-              <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[1250] w-[calc(100vw-1.5rem)] max-w-[660px] bg-slate-950/95 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl border border-violet-500/50 backdrop-blur-md flex items-center justify-between gap-3 text-xs select-none">
+              <div className="fixed top-[9.75rem] sm:top-24 left-1/2 -translate-x-1/2 z-[1250] w-[calc(100vw-1.5rem)] max-w-[660px] bg-slate-950/95 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl border border-violet-500/50 backdrop-blur-md flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs select-none">
                 <div
                   className="flex items-center gap-2.5 shrink-0"
                   title={
@@ -1074,12 +1194,12 @@ export default function App() {
                       title="Clear selected slices"
                       className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
                     >
-                      <RotateCcw className="w-3.5 h-3.5"/>
+                      <RotateCcw className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
 
-                <div className="flex-1 min-w-0 flex items-center justify-center gap-2 border-x border-slate-800/90 px-3">
+                <div className="order-last flex-none w-full sm:order-none sm:flex-1 sm:w-auto min-w-0 flex items-center justify-center gap-2 border-t border-slate-800/90 pt-2 sm:border-t-0 sm:pt-0 sm:border-x sm:px-3">
                   {mergeSelectedIds.length === 0 && (
                     <span className="text-[11px] font-medium text-slate-300 truncate">
                       Click 2 or more slices of the same planter to merge
@@ -1110,7 +1230,7 @@ export default function App() {
 
                   {mergeSelectedIds.length >= 2 && hasPlanterConflict && (
                     <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px] truncate">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0"/>
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">
                         Slices must belong to the same planter
                       </span>
@@ -1178,7 +1298,7 @@ export default function App() {
                     }}
                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs transition-all shadow-2xs cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1.5"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5"/>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>{isMerging ? 'Merging...' : 'Merge'}</span>
                   </button>
 
@@ -1188,15 +1308,18 @@ export default function App() {
                     title="Exit Merge Mode"
                     className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
                   >
-                    <X className="w-4 h-4"/>
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
             );
-          })()}          <ParcelMapView
+          })()}
+
+          <ParcelMapView
             isActive={viewMode === 'map'}
             lots={evaluatedLots}
-            isMergeMode={isMergeMode}
+            isReadOnly={isReadOnly}
+            isMergeMode={!isReadOnly && isMergeMode}
             mergeSelectedIds={mergeSelectedIds}
             onToggleMergeMode={handleToggleMergeMode}
             onSelectLot={handleSelectLotOrMerge}
@@ -1209,7 +1332,7 @@ export default function App() {
       )}
 
       {viewMode !== 'map' && (
-        <main className="flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-col gap-2.5 overflow-hidden">
+        <main className="flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-col gap-2.5 overflow-y-auto lg:overflow-hidden">
           <div className="shrink-0">
             <KpiStrip
               lots={evaluatedLots}
@@ -1248,6 +1371,7 @@ export default function App() {
             </div>
           ) : (
             <PlanterTableView
+              isReadOnly={isReadOnly}
               onMergeLots={handleMergeLots}
               pageSize={pageSize}
               onPageSizeChange={setPageSize}
@@ -1259,7 +1383,7 @@ export default function App() {
                 setSelectedLotId(lot.id);
               }}
               onEditLot={(lot) => {
-                setOpenDrawerInEditMode(true);
+                setOpenDrawerInEditMode(!isReadOnly);
                 setDrawerInitialTab('overview');
                 setSelectedLotId(lot.id);
               }}
@@ -1272,6 +1396,7 @@ export default function App() {
 
       {viewMode === 'table' && (
         <NeedsAttentionPanel
+          isReadOnly={isReadOnly}
           suppressed={Boolean(selectedLotId)}
           lots={evaluatedLots}
           onQuickScheduleCut={handleQuickScheduleCut}
@@ -1286,7 +1411,8 @@ export default function App() {
 
       <LotInspectorDrawer
         lot={selectedLot}
-        initialEditMode={openDrawerInEditMode}
+        isReadOnly={isReadOnly}
+        initialEditMode={!isReadOnly && openDrawerInEditMode}
         initialTab={drawerInitialTab}
         onClose={() => {
           setSelectedLotId(null);
@@ -1299,14 +1425,14 @@ export default function App() {
       />
 
       <SetHarvestDateModal
-        isOpen={Boolean(scheduleModalLot)}
+        isOpen={!isReadOnly && Boolean(scheduleModalLot)}
         lot={scheduleModalLot}
         onClose={() => setScheduleModalLotId(null)}
         onSaveDispatch={handleSaveDispatch}
       />
 
       <RegisterLotModal
-        isOpen={isNewLotModalOpen}
+        isOpen={!isReadOnly && isNewLotModalOpen}
         onClose={() => {
           setIsNewLotModalOpen(false);
           setPendingPolygonCoords(null);
@@ -1431,9 +1557,7 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}    </div>
+      )}
+    </div>
   );
 }
-
-
-

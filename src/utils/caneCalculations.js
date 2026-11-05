@@ -1,9 +1,11 @@
 ﻿export const DEFAULT_YIELD_TC_HA = 75;
 
 export const PLANTER_ASSOCIATIONS = [
-  'APSSI',
-  'APP-NEG',
   'AHSSI',
+  'APP-NEG',
+  'APSSI',
+  'TSA',
+  'HPPAI',
   'Private',
 ];
 
@@ -38,6 +40,108 @@ export function formatHarvestDateReadable(rawDate) {
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+/* ---------------------------------------------------------------------------
+   Harvest timing: an exact date OR a week of the month.
+
+   Some planters only say "the 2nd week of November". Those lots are stored as
+   precision "week" plus a week number (1-4). The stored date is the FIRST DAY of
+   that week, so sorting and filtering keep working everywhere.
+
+   Weeks are fixed 7-day blocks:  1st = 1-7,  2nd = 8-14,  3rd = 15-21,
+   Last = 22 to the end of the month.
+--------------------------------------------------------------------------- */
+
+export const HARVEST_WEEKS = [
+  { week: 1, label: '1st week', short: '1st' },
+  { week: 2, label: '2nd week', short: '2nd' },
+  { week: 3, label: '3rd week', short: '3rd' },
+  { week: 4, label: 'Last week', short: 'Last' },
+];
+
+const MONTH_SHORT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// month is "YYYY-MM", week is 1-4. Returns null when either is invalid.
+export function getWeekWindow(month, week) {
+  const m = /^(\d{4})-(\d{2})/.exec(String(month || ''));
+  const w = Number(week);
+  if (!m || ![1, 2, 3, 4].includes(w)) return null;
+  const year = Number(m[1]);
+  const mon = Number(m[2]);
+  if (mon < 1 || mon > 12) return null;
+  const lastDay = new Date(year, mon, 0).getDate();
+  const startDay = [1, 8, 15, 22][w - 1];
+  const endDay = w === 4 ? lastDay : startDay + 6;
+  const prefix = `${m[1]}-${m[2]}`;
+  return {
+    year,
+    month: mon,
+    startDay,
+    endDay,
+    start: `${prefix}-${pad2(startDay)}`,
+    end: `${prefix}-${pad2(endDay)}`,
+  };
+}
+
+// "2nd week of Nov 2026"
+export function formatWeekLabel(month, week) {
+  const win = getWeekWindow(month, week);
+  const info = HARVEST_WEEKS.find((x) => x.week === Number(week));
+  if (!win || !info) return '';
+  return `${info.label} of ${MONTH_SHORT[win.month - 1]} ${win.year}`;
+}
+
+// "Nov 8–14"
+export function formatWeekRange(month, week) {
+  const win = getWeekWindow(month, week);
+  if (!win) return '';
+  return `${MONTH_SHORT[win.month - 1]} ${win.startDay}–${win.endDay}`;
+}
+
+// Turns a lot into the value the HarvestDatePicker edits
+export function harvestPickerFromLot(lot) {
+  const today = new Date();
+  const thisMonth = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}`;
+  const date = lot?.plannedHarvestDate ? String(lot.plannedHarvestDate).trim() : '';
+  const hasDate = /^\d{4}-\d{2}-\d{2}/.test(date);
+  const isWeek =
+    lot?.harvestPrecision === 'week' &&
+    [1, 2, 3, 4].includes(Number(lot?.harvestWeek)) &&
+    hasDate;
+
+  if (isWeek) {
+    return { precision: 'week', date: '', month: date.slice(0, 7), week: Number(lot.harvestWeek) };
+  }
+  return {
+    precision: 'exact',
+    date: hasDate ? date.slice(0, 10) : '',
+    month: hasDate ? date.slice(0, 7) : thisMonth,
+    week: null,
+  };
+}
+
+// Turns the picker value into what gets saved: { scheduledDate, precision, week }
+export function harvestPayloadFromPicker(picker) {
+  if (picker?.precision === 'week') {
+    const win = getWeekWindow(picker.month, picker.week);
+    if (win) return { scheduledDate: win.start, precision: 'week', week: Number(picker.week) };
+    return { scheduledDate: null, precision: 'exact', week: null };
+  }
+  return { scheduledDate: picker?.date || null, precision: 'exact', week: null };
+}
+
+// Short readable text for toasts: "2nd week of Nov 2026" or "Nov 18, 2026"
+export function describeHarvestPlan({ scheduledDate, precision, week } = {}) {
+  if (!scheduledDate) return '';
+  if (precision === 'week' && Number(week)) {
+    return formatWeekLabel(String(scheduledDate).slice(0, 7), week);
+  }
+  return formatHarvestDateReadable(scheduledDate);
 }
 
 export function pointInRing(point, ring = []) {
@@ -252,6 +356,11 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
   let status = 'No Date Set';
   let statusBadgeLabel = 'Unscheduled';
   let statusPriority = 4;
+  let harvestPrecision = 'exact';
+  let harvestWeek = null;
+  let harvestWindowStart = null;
+  let harvestWindowEnd = null;
+  let harvestWindowRange = null;
 
   if (rawDate) {
     const todayMidnight = new Date(
@@ -275,8 +384,65 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
         weekday: 'short',
       });
 
+      const DAY_MS = 1000 * 60 * 60 * 24;
+      const monthKey = `${targetMidnight.getFullYear()}-${pad2(targetMidnight.getMonth() + 1)}`;
+      const weekWindow =
+        lot?.harvestPrecision === 'week' ? getWeekWindow(monthKey, lot?.harvestWeek) : null;
+
+      if (weekWindow) {
+        // The planter only gave a week: the harvest can happen any day inside it.
+        // "Due" starts 7 days before the week opens, and it is only overdue once the
+        // whole week has passed.
+        const winStart = new Date(weekWindow.year, weekWindow.month - 1, weekWindow.startDay);
+        const winEnd = new Date(weekWindow.year, weekWindow.month - 1, weekWindow.endDay);
+        const range = formatWeekRange(monthKey, lot.harvestWeek);
+        harvestPrecision = 'week';
+        harvestWeek = Number(lot.harvestWeek);
+        harvestWindowStart = weekWindow.start;
+        harvestWindowEnd = weekWindow.end;
+        harvestWindowRange = range;
+        formattedHarvestDate = formatWeekLabel(monthKey, lot.harvestWeek);
+
+        daysUntilHarvest = Math.round((winStart.getTime() - todayMidnight.getTime()) / DAY_MS);
+        const daysAfterEnd = Math.round((todayMidnight.getTime() - winEnd.getTime()) / DAY_MS);
+        const daysLeftInWindow = Math.round((winEnd.getTime() - todayMidnight.getTime()) / DAY_MS);
+        const plural = (n) => (n === 1 ? '1 day' : `${n} days`);
+
+        if (daysAfterEnd > 0) {
+          harvestTimelineLabel = `Week passed • ${plural(daysAfterEnd)} overdue`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Due';
+          statusPriority = 1;
+        } else if (daysUntilHarvest <= 0) {
+          harvestTimelineLabel =
+            daysLeftInWindow === 0
+              ? `Week ends today • ${range}`
+              : `Week in progress • ${plural(daysLeftInWindow)} left`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'In Harvest Week';
+          statusPriority = 1;
+        } else if (daysUntilHarvest <= 7) {
+          harvestTimelineLabel =
+            daysUntilHarvest === 1
+              ? `Week starts tomorrow • ${range}`
+              : `Week starts in ${daysUntilHarvest} days • ${range}`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Due';
+          statusPriority = 1;
+        } else if (daysUntilHarvest <= 30) {
+          harvestTimelineLabel = `Week starts in ${daysUntilHarvest} days • ${range}`;
+          status = 'Upcoming';
+          statusBadgeLabel = 'Upcoming (30d)';
+          statusPriority = 2;
+        } else {
+          harvestTimelineLabel = `Week starts in ${daysUntilHarvest} days • ${range}`;
+          status = 'Planned Later';
+          statusBadgeLabel = 'Scheduled';
+          statusPriority = 3;
+        }
+      } else {
       const diffMs = targetMidnight.getTime() - todayMidnight.getTime();
-      daysUntilHarvest = Math.round(diffMs / (1000 * 60 * 60 * 24));
+      daysUntilHarvest = Math.round(diffMs / DAY_MS);
 
       if (daysUntilHarvest < 0) {
         const overdueDays = Math.abs(daysUntilHarvest);
@@ -313,6 +479,7 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
         statusBadgeLabel = 'Scheduled';
         statusPriority = 3;
       }
+      }
     }
   }
 
@@ -329,6 +496,11 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     longitude: lngNum,
     coordText: lot?.coordText || `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}`,
     plannedHarvestDate: rawDate || null,
+    harvestPrecision,
+    harvestWeek,
+    harvestWindowStart,
+    harvestWindowEnd,
+    harvestWindowRange,
     formattedHarvestDate,
     daysUntilHarvest,
     harvestTimelineLabel,

@@ -1,4 +1,4 @@
-@tailwind base;
+﻿@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
@@ -309,4 +309,41 @@ html.dark .border-rose-200 {
     opacity: 1;
     transform: rotate(0deg) scale(1);
   }
+}
+
+/* =========================================================
+   PHONES: inputs at 16px stop iOS Safari from zooming the page
+   when you tap a field, and the whole page never scrolls sideways
+   ========================================================= */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+/* =========================================================
+   TOUCH BEHAVIOUR
+   - touch-action: manipulation stops double-tap-to-zoom on buttons
+     (rapid taps on the map's + / - used to zoom the whole page)
+   - overscroll-behavior stops Android Chrome's pull-to-refresh from
+     reloading the app while you scroll the lot list or drag the map
+   ========================================================= */
+button,
+a,
+label,
+select,
+summary,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+html,
+body {
+  overscroll-behavior-y: none;
 }

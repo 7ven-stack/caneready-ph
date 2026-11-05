@@ -1,14 +1,18 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
 import { X, Compass, Calendar, Sparkles } from 'lucide-react';
+import HarvestDatePicker from './HarvestDatePicker.jsx';
+import {
+  harvestPickerFromLot,
+  harvestPayloadFromPicker,
+  PLANTER_ASSOCIATIONS as ASSOCIATION_NAMES,
+} from '../utils/caneCalculations';
+import { getAllKnownLotIds } from '../services/lotService';
 
-export const PLANTER_ASSOCIATIONS = [
-  { value: 'APSSI', label: 'APSSI' },
-  { value: 'AHSSI', label: 'AHSSI' },
-  { value: 'APP-NEG', label: 'APP-NEG' },
-  { value: 'SIMAG', label: 'SIMAG' },
-  { value: 'NDNPAI', label: 'NDNPAI' },
-  { value: 'Private', label: 'Private (Independent Planter)' },
-];
+// Built from the single list in caneCalculations.js so both stay in sync.
+export const PLANTER_ASSOCIATIONS = ASSOCIATION_NAMES.map((name) => ({
+  value: name,
+  label: name === 'Private' ? 'Private (Independent Planter)' : name,
+}));
 
 // Built-in Negros Occidental Mill District Hacienda & Barangay GIS Reference
 const DISTRICT_HACIENDA_REFERENCE = [
@@ -92,8 +96,20 @@ function generateNextLotId(city = 'Silay City', existingLots = []) {
     ? 'LOT-E'
     : 'LOT-S';
 
-  const existingIds = new Set(existingLots.map((l) => String(l.id).toUpperCase()));
-  let num = 401 + existingLots.length;
+  const existingIds = getAllKnownLotIds(existingLots);
+  let maxNum = 400;
+
+  for (const id of existingIds) {
+    if (id.startsWith(prefix)) {
+      const rest = id.slice(prefix.length);
+      if (/^\d+$/.test(rest)) {
+        const n = parseInt(rest, 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  }
+
+  let num = maxNum + 1;
   while (existingIds.has(`${prefix}${num}`)) {
     num++;
   }
@@ -101,13 +117,13 @@ function generateNextLotId(city = 'Silay City', existingLots = []) {
 }
 
 export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
-  const [scheduledDate, setScheduledDate] = useState('');
+  const [plan, setPlan] = useState(() => harvestPickerFromLot(null));
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (lot) {
-      setScheduledDate(lot.plannedHarvestDate || '2026-11-20');
+      setPlan(harvestPickerFromLot(lot));
       setNotes(lot.harvestNotes || '');
     }
   }, [lot]);
@@ -118,8 +134,11 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
     e.preventDefault();
     setIsSaving(true);
     try {
+      const harvest = harvestPayloadFromPicker(plan);
       await onSaveDispatch(lot.id, {
-        scheduledDate: scheduledDate || null,
+        scheduledDate: harvest.scheduledDate,
+        precision: harvest.precision,
+        week: harvest.week,
         notes,
         contactNumber: lot.contactNumber || '',
         association: lot.association || 'APSSI',
@@ -133,8 +152,8 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[1250] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-drawer-item">
+    <div className="fixed inset-0 z-[1250] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full my-auto border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-drawer-item">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
@@ -155,19 +174,10 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <div>
-            <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-              Planned Date of Harvest *
-            </label>
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="date"
-                required
-                value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
+            <div className="block font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+              Planned harvest *
             </div>
+            <HarvestDatePicker idPrefix="set-harvest" value={plan} onChange={setPlan} />
           </div>
 
           <div>
@@ -190,6 +200,8 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
                 onClick={async () => {
                   await onSaveDispatch(lot.id, {
                     scheduledDate: null,
+                    precision: 'exact',
+                    week: null,
                     notes: '',
                     contactNumber: lot.contactNumber || '',
                     association: lot.association || 'APSSI',
@@ -241,7 +253,7 @@ export function RegisterLotModal({
   const [barangay, setBarangay] = useState('');
   const [city, setCity] = useState('Silay City');
   const [areaHa, setAreaHa] = useState('');
-  const [plannedHarvestDate, setPlannedHarvestDate] = useState('');
+  const [harvestPlan, setHarvestPlan] = useState(() => harvestPickerFromLot(null));
   const [lotId, setLotId] = useState('');
   const [latitude, setLatitude] = useState('10.8185');
   const [longitude, setLongitude] = useState('123.0145');
@@ -404,6 +416,7 @@ export function RegisterLotModal({
               [Number((numLat - 0.0011).toFixed(6)), Number((numLng - 0.0011).toFixed(6))],
             ];
 
+      const harvest = harvestPayloadFromPicker(harvestPlan);
       const newLot = {
         id: lotId.trim() || generateNextLotId(city, existingLots),
         planter: planter.trim(),
@@ -420,7 +433,9 @@ export function RegisterLotModal({
         latitude: numLat,
         longitude: numLng,
         coordinates: coords,
-        plannedHarvestDate: plannedHarvestDate || null,
+        plannedHarvestDate: harvest.scheduledDate,
+        harvestPrecision: harvest.precision,
+        harvestWeek: harvest.week,
         harvestNotes: harvestNotes.trim(),
       };
 
@@ -428,7 +443,7 @@ export function RegisterLotModal({
       if (res?.code !== '23505') {
         setPlanter('');
         setContactNumber('');
-        setPlannedHarvestDate('');
+        setHarvestPlan(harvestPickerFromLot(null));
         setHarvestNotes('');
         onClose();
       }
@@ -589,8 +604,8 @@ export function RegisterLotModal({
             </div>
           </div>
 
-          {/* Row 3: Field Hectarage, Planned Date of Harvest, Lot ID */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          {/* Row 3: Field Hectarage, Lot ID */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
                 Field Hectarage (ha) *
@@ -609,18 +624,6 @@ export function RegisterLotModal({
 
             <div>
               <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Planned Date of Harvest
-              </label>
-              <input
-                type="date"
-                value={plannedHarvestDate}
-                onChange={(e) => setPlannedHarvestDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
                 Lot ID *
               </label>
               <input
@@ -631,6 +634,20 @@ export function RegisterLotModal({
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
+          </div>
+
+          {/* Planned harvest: exact date or week of month (optional) */}
+          <div>
+            <div className="flex items-baseline justify-between mb-1.5 font-bold text-slate-700 dark:text-slate-200">
+              <span>Planned harvest</span>
+              <span className="font-normal text-slate-400">Optional</span>
+            </div>
+            <HarvestDatePicker
+              idPrefix="new-lot-harvest"
+              value={harvestPlan}
+              onChange={setHarvestPlan}
+              required={false}
+            />
           </div>
 
           {/* Row 4: Area Coordinates (Editing Lat/Lng auto-updates Hacienda, Brgy, and City) */}

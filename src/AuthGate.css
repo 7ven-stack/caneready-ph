@@ -1,0 +1,391 @@
+/* Login screen styles. All classes start with "cr-" so they will not clash with the rest of the app. */
+
+.cr-login,
+.cr-login *,
+.cr-login *::before,
+.cr-login *::after {
+  box-sizing: border-box;
+}
+
+.cr-login {
+  min-height: 100vh;
+  display: flex;
+  background: #f6f8f9;
+  color: #1e2a2f;
+  font-family: inherit;
+}
+
+/* ---------- Left panel (artwork) ---------- */
+
+.cr-panel {
+  position: relative;
+  flex: 0 0 46%;
+  display: flex;
+  flex-direction: column;
+  padding: 40px 48px;
+  background: radial-gradient(120% 80% at 20% 0%, #1b4a38 0%, #143528 55%, #0f2b20 100%);
+  color: #eef4ef;
+  overflow: hidden;
+}
+
+.cr-brand {
+  position: relative;
+  z-index: 1;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.cr-copy {
+  position: relative;
+  z-index: 1;
+  margin-top: 12vh;
+  max-width: 420px;
+}
+
+.cr-headline {
+  margin: 0 0 14px;
+  font-size: clamp(28px, 3.1vw, 44px);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.cr-sub {
+  margin: 0;
+  max-width: 36ch;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #b9cfc2;
+}
+
+.cr-art {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 62%;
+}
+
+/* ---------- Right side (card) ---------- */
+
+.cr-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 32px 24px;
+}
+
+.cr-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 40px 36px 32px;
+  background: #ffffff;
+  border: 1px solid #e3e9ed;
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 16px 40px -12px rgba(16, 24, 40, 0.1);
+  animation: cr-rise 0.35s ease-out both;
+}
+
+.cr-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 20px;
+  background: #1b4d38;
+  border-radius: 12px;
+}
+
+.cr-logo svg {
+  width: 24px;
+  height: 24px;
+}
+
+.cr-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.cr-hint {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #5b6a72;
+}
+
+.cr-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 28px;
+}
+
+.cr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cr-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e2a2f;
+}
+
+.cr-control {
+  position: relative;
+}
+
+.cr-icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 18px;
+  height: 18px;
+  transform: translateY(-50%);
+  color: #8a98a0;
+  pointer-events: none;
+  transition: color 0.15s;
+}
+
+.cr-control:focus-within .cr-icon {
+  color: #1b6b4a;
+}
+
+.cr-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px 0 44px;
+  font: inherit;
+  font-size: 16px;
+  color: #1e2a2f;
+  background: #ffffff;
+  border: 1px solid #d5dde2;
+  border-radius: 12px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.cr-input-pw {
+  padding-right: 48px;
+}
+
+.cr-input::placeholder {
+  color: #8a98a0;
+}
+
+.cr-input:hover {
+  border-color: #b9c5cc;
+}
+
+.cr-input:focus {
+  border-color: #1b6b4a;
+  box-shadow: 0 0 0 4px rgba(27, 107, 74, 0.16);
+}
+
+/* Keep browser autofill from painting the field light blue */
+.cr-input:-webkit-autofill,
+.cr-input:-webkit-autofill:hover {
+  -webkit-text-fill-color: #1e2a2f;
+  box-shadow: 0 0 0 1000px #ffffff inset;
+}
+
+.cr-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #1e2a2f;
+  box-shadow: 0 0 0 1000px #ffffff inset, 0 0 0 4px rgba(27, 107, 74, 0.16);
+}
+
+.cr-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  transform: translateY(-50%);
+  color: #66737b;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.cr-toggle:hover {
+  color: #1b4d38;
+  background: #eef3f0;
+}
+
+.cr-toggle:focus-visible {
+  outline: 2px solid #1b6b4a;
+  outline-offset: 1px;
+}
+
+.cr-eye {
+  width: 20px;
+  height: 20px;
+}
+
+.cr-caps {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9a5b00;
+}
+
+.cr-error {
+  padding: 11px 14px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #8a1f1f;
+  background: #fdf0f0;
+  border: 1px solid #f3c2c2;
+  border-radius: 12px;
+}
+
+.cr-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 50px;
+  margin-top: 4px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #1b4d38;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.cr-submit:hover {
+  background: #153e2d;
+}
+
+.cr-submit:active {
+  transform: translateY(1px);
+}
+
+.cr-submit:focus-visible {
+  outline: 3px solid rgba(27, 107, 74, 0.45);
+  outline-offset: 2px;
+}
+
+.cr-submit:disabled {
+  opacity: 0.8;
+  cursor: default;
+}
+
+.cr-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: cr-spin 0.7s linear infinite;
+}
+
+.cr-help {
+  margin: 24px 0 0;
+  padding-top: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  color: #5b6a72;
+  border-top: 1px solid #edf1f3;
+}
+
+.cr-footer {
+  margin: 0;
+  font-size: 13px;
+  color: #66737b;
+}
+
+/* ---------- Loading ---------- */
+
+.cr-status {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: #55636b;
+  background: #f6f8f9;
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes cr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-card {
+    animation: none;
+  }
+  .cr-spinner {
+    animation-duration: 1.6s;
+  }
+}
+
+/* ---------- Smaller screens ---------- */
+
+@media (max-height: 720px) {
+  .cr-sub {
+    display: none;
+  }
+  .cr-copy {
+    margin-top: 6vh;
+  }
+}
+
+@media (max-width: 860px) {
+  .cr-login {
+    flex-direction: column;
+  }
+  .cr-panel {
+    flex: 0 0 auto;
+    padding: 22px 24px;
+  }
+  .cr-copy,
+  .cr-art,
+  .cr-logo {
+    display: none;
+  }
+  .cr-main {
+    justify-content: flex-start;
+    padding-top: 32px;
+  }
+  .cr-card {
+    padding: 28px 22px 24px;
+  }
+}

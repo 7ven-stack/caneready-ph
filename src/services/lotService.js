@@ -1,4 +1,4 @@
-﻿import { createClient } from '@supabase/supabase-js';
+﻿import { supabase as sharedSupabase } from '../supabaseClient.js';
 import { INITIAL_LOTS } from '../data/initialLots';
 import {
   computeCropAgeMonths,
@@ -6,24 +6,46 @@ import {
   buildPolygonFromLatLng,
 } from '../utils/caneCalculations';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 export const LOTS_CACHE_KEY = 'caneready_lots_v1';
 export const PENDING_OPS_KEY = 'caneready_pending_ops_v1';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
+const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
+
+export function getKnownDbLotIds() {
+  try {
+    const raw = localStorage.getItem(KNOWN_DB_IDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.map((id) => String(id).trim().toUpperCase())
+        : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveKnownDbLotIds(ids = []) {
+  try {
+    const current = getKnownDbLotIds();
+    for (const id of ids) {
+      if (id) current.add(String(id).trim().toUpperCase());
+    }
+    localStorage.setItem(KNOWN_DB_IDS_KEY, JSON.stringify(Array.from(current)));
+  } catch {}
+}
 
 // Required once in the Supabase SQL editor so merged lots can store every slice:
 //   alter table farm_lots add column if not exists multi_coordinates jsonb;
 export const MULTI_COORDINATES_SQL =
   'alter table farm_lots add column if not exists multi_coordinates jsonb;';
 
-export const supabase =
-  SUPABASE_URL && SUPABASE_KEY && !SUPABASE_KEY.includes('PASTE_YOUR')
-    ? createClient(SUPABASE_URL, SUPABASE_KEY)
-    : null;
+// One shared Supabase client for the whole app (created in supabaseClient.js),
+// so the login session is the same everywhere.
+export const supabase = sharedSupabase;
 
 export function safeJsonParse(raw, fallback = null) {
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
@@ -110,30 +132,88 @@ export function enqueuePendingOperation(op) {
 
 // Also looks at IDs that were absorbed by a merge, so a freshly registered lot
 // can never reuse an ID that is hidden by the absorbed list.
-export function generateSequentialLotId(existingLots = [], cityOrSector = 'Silay City') {
-  const match = String(cityOrSector).match(/^([A-Z])/i);
-  const letter = match ? match[1].toUpperCase() : 'A';
-  let maxNum = 100;
-  const regex = /^LOT-[A-Z](\d+)$/i;
+export function getAllKnownLotIds(existingLots = []) {
+  const cached = loadCachedLots().lots || [];
+  const pending = getPendingOperations() || [];
+  const absorbed = Array.from(getAbsorbedLotIds());
+  const dbIds = Array.from(getKnownDbLotIds());
 
-  const knownIds = [
-    ...existingLots.filter((lot) => lot?.id).map((lot) => String(lot.id).trim()),
-    ...Array.from(getAbsorbedLotIds()),
-  ];
+  const set = new Set();
+  for (const l of INITIAL_LOTS) {
+    if (l?.id) set.add(String(l.id).trim().toUpperCase());
+  }
+  for (const l of existingLots) {
+    if (l?.id) set.add(String(l.id).trim().toUpperCase());
+  }
+  for (const l of cached) {
+    if (l?.id) set.add(String(l.id).trim().toUpperCase());
+  }
+  for (const op of pending) {
+    if (op?.lotId) set.add(String(op.lotId).trim().toUpperCase());
+    if (op?.payload?.id) set.add(String(op.payload.id).trim().toUpperCase());
+  }
+  for (const id of absorbed) {
+    if (id) set.add(String(id).trim().toUpperCase());
+  }
+  for (const id of dbIds) {
+    if (id) set.add(String(id).trim().toUpperCase());
+  }
+  return set;
+}
 
-  for (const id of knownIds) {
-    const m = id.match(regex);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (!isNaN(n) && n > maxNum) maxNum = n;
+export function nextAvailableLotId(baseId, extraKnownIds = []) {
+  const taken = getAllKnownLotIds();
+  for (const id of extraKnownIds) {
+    if (id) taken.add(String(id).trim().toUpperCase());
+  }
+
+  const clean = String(baseId || 'LOT-S100').trim().toUpperCase();
+  if (!taken.has(clean)) {
+    return clean;
+  }
+
+  const match = clean.match(/^(.*?)(\d+)$/);
+  const prefix = match ? match[1] : `${clean}-`;
+  let maxNum = match ? parseInt(match[2], 10) : 100;
+
+  for (const existing of taken) {
+    if (existing.startsWith(prefix)) {
+      const rest = existing.slice(prefix.length);
+      if (/^\d+$/.test(rest)) {
+        const n = parseInt(rest, 10);
+        if (n > maxNum) maxNum = n;
+      }
     }
   }
 
-  let candidate = `LOT-${letter}${maxNum + 1}`;
-  const existingIds = new Set(knownIds.map((id) => id.toUpperCase()));
+  let candidateNum = maxNum + 1;
+  while (taken.has(`${prefix}${candidateNum}`)) {
+    candidateNum++;
+  }
+  return `${prefix}${candidateNum}`;
+}
+
+export function generateSequentialLotId(existingLots = [], cityOrSector = 'Silay City') {
+  const match = String(cityOrSector).match(/^([A-Z])/i);
+  const letter = match ? match[1].toUpperCase() : 'A';
+  const prefix = `LOT-${letter}`;
+  const taken = getAllKnownLotIds(existingLots);
+
+  let maxNum = 100;
+  for (const id of taken) {
+    if (id.startsWith(prefix)) {
+      const rest = id.slice(prefix.length);
+      if (/^\d+$/.test(rest)) {
+        const n = parseInt(rest, 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  }
+
+  let candidate = `${prefix}${maxNum + 1}`;
   let step = 2;
-  while (existingIds.has(candidate.toUpperCase())) {
-    candidate = `LOT-${letter}${maxNum + step}`;
+  while (taken.has(candidate)) {
+    candidate = `${prefix}${maxNum + step}`;
     step++;
   }
   return candidate;
@@ -152,6 +232,13 @@ function parseCoordinates(row, labelPos, areaHa) {
   }
   const fallback = INITIAL_LOTS.find((l) => l.id === row.id);
   return fallback ? fallback.coordinates : null;
+}
+
+// Optional numeric field (Tons Net Cane, LKG/TC): blank or invalid -> null
+function toOptionalNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function fromSqlRow(row) {
@@ -217,10 +304,26 @@ function fromSqlRow(row) {
     fallbackSeed.city ??
     'Silay City';
 
+  // Stored inside the label_pos JSON (same place as contactNumber / association),
+  // so no new database column is needed.
+  const tonsNetCane = toOptionalNumber(
+    row.tonsNetCane ?? row.tons_net_cane ?? labelPos?.tonsNetCane ?? dispatchObj?.tonsNetCane
+  );
+  const lkgTc = toOptionalNumber(
+    row.lkgTc ?? row.lkg_tc ?? labelPos?.lkgTc ?? dispatchObj?.lkgTc
+  );
+
   const plannedHarvestDate =
     row.plannedHarvestDate ?? dispatchObj?.scheduledDate ?? null;
   const harvestNotes =
     row.harvestNotes ?? dispatchObj?.notes ?? dispatchObj?.brigadeLeader ?? '';
+  // "week" = the planter only gave a week of the month (stored date = first day of that week)
+  const harvestPrecision =
+    (row.harvestPrecision ?? dispatchObj?.precision) === 'week' ? 'week' : 'exact';
+  const harvestWeek =
+    harvestPrecision === 'week'
+      ? Number(row.harvestWeek ?? dispatchObj?.week) || null
+      : null;
 
   return {
     id: row.id,
@@ -235,9 +338,13 @@ function fromSqlRow(row) {
     cropClass: row.crop_class ?? row.cropClass ?? 'Plant Cane',
     areaHa,
     expectedTcHa: Number(row.expected_tc_ha ?? row.expectedTcHa ?? 75),
+    tonsNetCane,
+    lkgTc,
     plantingDate,
     cropAgeMonths,
     plannedHarvestDate,
+    harvestPrecision,
+    harvestWeek,
     harvestNotes,
     latitude: centroid.latitude,
     longitude: centroid.longitude,
@@ -245,6 +352,8 @@ function fromSqlRow(row) {
     multiCoordinates,
     dispatch: {
       scheduledDate: plannedHarvestDate,
+      precision: harvestPrecision,
+      week: harvestWeek,
       notes: harvestNotes,
       contactNumber,
       association,
@@ -286,6 +395,8 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
         lotMap.set(lotId, {
           ...current,
           plannedHarvestDate: payload.dispatch?.scheduledDate ?? null,
+          harvestPrecision: payload.dispatch?.precision === 'week' ? 'week' : 'exact',
+          harvestWeek: payload.dispatch?.precision === 'week' ? payload.dispatch?.week ?? null : null,
           harvestNotes: payload.dispatch?.notes ?? '',
           dispatch: { ...current.dispatch, ...payload.dispatch },
           pendingSync: true,
@@ -298,10 +409,20 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 2200) {
+  // Attach the signed-in user's token so the Express API can verify who is calling.
+  const headers = new Headers(options.headers || {});
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  } catch {
+    // no session available: send the request without a token (the server will reject it)
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
+    const res = await fetch(url, { ...options, headers, signal: controller.signal });
     clearTimeout(timer);
     return res;
   } catch (err) {
@@ -332,6 +453,7 @@ export async function fetchAllLots() {
       if (error) {
         lastErrorMsg = `Supabase read error: ${formatSupabaseError(error)}`;
       } else if (Array.isArray(data)) {
+        saveKnownDbLotIds(data.map((r) => r?.id).filter(Boolean));
         const merged = mergeLotsWithPendingOps(data.map(fromSqlRow), pendingOps);
         saveCachedLots(merged);
         return {
@@ -384,6 +506,9 @@ export async function fetchAllLots() {
 export async function createFarmLot(newLot) {
   let supabaseError = null;
   const todayIso = new Date().toISOString().split('T')[0];
+  let finalId = nextAvailableLotId(newLot.id);
+
+  const normalizedMulti = normalizeMultiCoordinates(newLot.multiCoordinates);
 
   const metaPayload = {
     lat: Number(newLot.latitude) || 10.8185,
@@ -392,59 +517,83 @@ export async function createFarmLot(newLot) {
     association: newLot.association || 'APSSI',
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
+    tonsNetCane: toOptionalNumber(newLot.tonsNetCane),
+    lkgTc: toOptionalNumber(newLot.lkgTc),
+    ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
   const dispatchPayload = {
     scheduledDate: newLot.plannedHarvestDate || null,
+    precision: newLot.harvestPrecision === 'week' ? 'week' : 'exact',
+    week: newLot.harvestPrecision === 'week' ? newLot.harvestWeek ?? null : null,
     notes: newLot.harvestNotes || '',
     contactNumber: newLot.contactNumber || '',
     association: newLot.association || 'APSSI',
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
+    ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
   if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('farm_lots')
-        .insert([
-          {
-            id: newLot.id,
-            hacienda: newLot.hacienda,
-            planter: newLot.planter,
-            sector: newLot.city
-              ? `${newLot.city} - ${newLot.barangay || ''}`
-              : newLot.sector || 'Silay City',
-            variety: newLot.variety || 'Phil 2006-2289',
-            crop_class: newLot.cropClass || 'Plant Cane',
-            area_ha: newLot.areaHa,
-            expected_tc_ha: newLot.expectedTcHa || 75,
-            planting_date: newLot.plantingDate || todayIso,
-            crop_age_months: newLot.cropAgeMonths || 0,
-            svg_points: newLot.coordinates ? JSON.stringify(newLot.coordinates) : null,
-            label_pos: metaPayload,
-            dispatch: dispatchPayload,
-          },
-        ])
-        .select();
+    const extraCollisionIds = [];
 
-      if (error) {
-        if (error.code === '23505') {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const { data, error } = await supabase
+          .from('farm_lots')
+          .insert([
+            {
+              id: finalId,
+              hacienda: newLot.hacienda,
+              planter: newLot.planter,
+              sector: newLot.city
+                ? `${newLot.city} - ${newLot.barangay || ''}`
+                : newLot.sector || 'Silay City',
+              variety: newLot.variety || 'Phil 2006-2289',
+              crop_class: newLot.cropClass || 'Plant Cane',
+              area_ha: newLot.areaHa,
+              expected_tc_ha: newLot.expectedTcHa || 75,
+              planting_date: newLot.plantingDate || todayIso,
+              crop_age_months: newLot.cropAgeMonths || 0,
+              svg_points: newLot.coordinates ? JSON.stringify(newLot.coordinates) : null,
+              label_pos: metaPayload,
+              dispatch: dispatchPayload,
+            },
+          ])
+          .select();
+
+        if (error) {
+          if (error.code === '23505') {
+            extraCollisionIds.push(finalId);
+            const { data: dbRows } = await supabase.from('farm_lots').select('id');
+            if (Array.isArray(dbRows)) {
+              for (const r of dbRows) {
+                if (r?.id) extraCollisionIds.push(r.id);
+              }
+            }
+            saveKnownDbLotIds(extraCollisionIds);
+            finalId = nextAvailableLotId(finalId, extraCollisionIds);
+            continue;
+          }
+          supabaseError = formatSupabaseError(error);
+          break;
+        } else if (!data || data.length === 0) {
+          supabaseError = 'Insert blocked by Supabase RLS policy (0 rows returned).';
+          break;
+        } else {
+          saveKnownDbLotIds([finalId]);
           return {
-            ok: false,
-            code: '23505',
-            error: formatSupabaseError(error),
+            ok: true,
+            id: finalId,
+            error: null,
             source: 'Supabase Cloud DB',
+            data: data[0],
           };
         }
-        supabaseError = formatSupabaseError(error);
-      } else if (!data || data.length === 0) {
-        supabaseError = 'Insert blocked by Supabase RLS policy (0 rows returned).';
-      } else {
-        return { ok: true, error: null, source: 'Supabase Cloud DB', data: data[0] };
+      } catch (err) {
+        supabaseError = err.message;
+        break;
       }
-    } catch (err) {
-      supabaseError = err.message;
     }
   }
 
@@ -452,22 +601,29 @@ export async function createFarmLot(newLot) {
     const res = await fetchWithTimeout(`${API_URL}/lots`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newLot),
+      body: JSON.stringify({ ...newLot, id: finalId }),
     });
     if (res.status === 409) {
-      return {
-        ok: false,
-        code: '23505',
-        error: `Lot ID "${newLot.id}" already exists.`,
-        source: 'Express API Server',
-      };
+      saveKnownDbLotIds([finalId]);
+      finalId = nextAvailableLotId(finalId, [finalId]);
+      const retryRes = await fetchWithTimeout(`${API_URL}/lots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...newLot, id: finalId }),
+      });
+      if (retryRes.ok) {
+        saveKnownDbLotIds([finalId]);
+        return { ok: true, id: finalId, error: null, source: 'Express API Server' };
+      }
     }
     if (res.ok) {
-      return { ok: true, error: null, source: 'Express API Server' };
+      saveKnownDbLotIds([finalId]);
+      return { ok: true, id: finalId, error: null, source: 'Express API Server' };
     }
   } catch (err) {
     return {
       ok: false,
+      id: finalId,
       error: supabaseError || `Write failed while offline (${err.message})`,
       source: supabase ? 'Supabase Cloud DB' : 'Express API Server',
     };
@@ -475,6 +631,7 @@ export async function createFarmLot(newLot) {
 
   return {
     ok: false,
+    id: finalId,
     error: supabaseError || 'Failed to save lot',
     source: 'Supabase Cloud DB',
   };
@@ -490,10 +647,14 @@ export async function updateLotDetails(lotId, updates) {
     association: updates.association || 'APSSI',
     barangay: updates.barangay || '',
     city: updates.city || 'Silay City',
+    tonsNetCane: toOptionalNumber(updates.tonsNetCane),
+    lkgTc: toOptionalNumber(updates.lkgTc),
   };
 
   const dispatchPayload = {
     scheduledDate: updates.plannedHarvestDate || null,
+    precision: updates.harvestPrecision === 'week' ? 'week' : 'exact',
+    week: updates.harvestPrecision === 'week' ? updates.harvestWeek ?? null : null,
     notes: updates.harvestNotes || '',
     contactNumber: updates.contactNumber || '',
     association: updates.association || 'APSSI',
@@ -580,6 +741,8 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     association: existingLot?.association || 'APSSI',
     barangay: existingLot?.barangay || '',
     city: existingLot?.city || 'Silay City',
+    tonsNetCane: toOptionalNumber(existingLot?.tonsNetCane),
+    lkgTc: toOptionalNumber(existingLot?.lkgTc),
   };
 
   if (supabase) {

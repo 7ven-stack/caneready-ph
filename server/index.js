@@ -5,6 +5,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
 import mongoose from 'mongoose';
+import { createClient } from '@supabase/supabase-js';
 import { INITIAL_LOTS } from '../src/data/initialLots.js';
 
 dotenv.config();
@@ -13,8 +14,69 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const DB_ENGINE = (process.env.DB_ENGINE || 'json').toLowerCase();
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+
+// ---------------------------------------------------------------------------
+// Security
+// ---------------------------------------------------------------------------
+
+// Only the websites listed here may call this API from a browser.
+// In Vercel, set CORS_ORIGINS to your site address, e.g. https://your-site.vercel.app
+const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // No Origin header = same-site request or a tool like curl. Login is still required below.
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  })
+);
+app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+// Verifying a login only needs the public (publishable) key. The secret key is NOT used here.
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+const authClient =
+  SUPABASE_URL && SUPABASE_ANON_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
+
+// Rejects every request that does not carry a valid Supabase login token.
+async function requireAuth(req, res, next) {
+  if (!authClient) {
+    // Fail closed: if auth is not configured, nobody gets in.
+    console.error('Auth not configured: set SUPABASE_URL and SUPABASE_ANON_KEY');
+    return res.status(500).json({ error: 'Server auth is not configured' });
+  }
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) return res.status(401).json({ error: 'Not signed in' });
+  try {
+    const { data, error } = await authClient.auth.getUser(token);
+    if (error || !data || !data.user) {
+      return res.status(401).json({ error: 'Invalid or expired session' });
+    }
+    req.user = data.user;
+    return next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Could not verify session' });
+  }
+}
+
+// Every /api route below is protected. New routes added later are protected automatically.
+app.use('/api', requireAuth);
 
 const DB_FILE = path.resolve(process.cwd(), 'server/database.json');
 function readJsonDb() {

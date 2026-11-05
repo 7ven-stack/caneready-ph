@@ -12,6 +12,25 @@ import {
   RotateCcw,
 } from 'lucide-react';
 
+// True while the viewport is phone-sized (re-evaluates on rotate/resize)
+function useIsNarrow(maxWidth = 639) {
+  const query = '(max-width: ' + maxWidth + 'px)';
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(query);
+    const onChange = (e) => setIsNarrow(e.matches);
+    setIsNarrow(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return isNarrow;
+}
+
 function CustomFilterDropdown({
   icon: Icon,
   value,
@@ -19,6 +38,7 @@ function CustomFilterDropdown({
   onChange,
   align = 'left',
   minWidth = '165px',
+  className = '',
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
@@ -37,16 +57,20 @@ function CustomFilterDropdown({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') setIsOpen(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
   return (
-    <div ref={containerRef} className="relative select-none" style={{ minWidth }}>
+    <div
+      ref={containerRef}
+      className={'relative select-none sm:min-w-[var(--mw)] ' + className}
+      style={{ '--mw': minWidth }}
+    >
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
@@ -83,7 +107,7 @@ function CustomFilterDropdown({
       {isOpen && (
         <div
           className={
-            'absolute z-50 mt-1.5 min-w-full w-56 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200/90 dark:border-slate-700 py-1.5 max-h-64 overflow-y-auto animate-drawer-item ' +
+            'absolute z-50 mt-1.5 min-w-full w-56 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200/90 dark:border-slate-700 py-1.5 max-h-[min(16rem,50vh)] overflow-y-auto animate-drawer-item ' +
             (align === 'right' ? 'right-0' : 'left-0')
           }
         >
@@ -98,7 +122,7 @@ function CustomFilterDropdown({
                   setIsOpen(false);
                 }}
                 className={
-                  'w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ' +
+                  'w-full px-3 py-2.5 sm:py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ' +
                   (active
                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold'
                     : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70 font-medium')
@@ -150,6 +174,7 @@ export default function FilterToolbar({
   onDensityChange,
 }) {
   const searchInputRef = useRef(null);
+  const isNarrow = useIsNarrow();
 
   // Build City options with live lot counts
   const cityOptions = useMemo(() => {
@@ -216,7 +241,7 @@ export default function FilterToolbar({
           type="text"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search planter, Lot ID, contact, hacienda, brgy, or city..."
+          placeholder={isNarrow ? 'Search planter, lot, place…' : 'Search planter, Lot ID, contact, hacienda, brgy, or city...'}
           className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/15 transition-all"
         />
         {searchQuery && (
@@ -227,7 +252,7 @@ export default function FilterToolbar({
               searchInputRef.current?.focus();
             }}
             title="Clear search"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 transition-colors"
+            className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 p-1.5 sm:p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -235,7 +260,7 @@ export default function FilterToolbar({
       </div>
 
       {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count Badge */}
-      <div className="flex flex-wrap items-center gap-2 shrink-0">
+      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0">
         <CustomFilterDropdown
           icon={MapPin}
           value={cityFilter}
@@ -249,6 +274,7 @@ export default function FilterToolbar({
           value={associationFilter}
           options={associationOptions}
           onChange={onAssociationChange}
+          align="right"
           minWidth="170px"
         />
 
@@ -259,6 +285,7 @@ export default function FilterToolbar({
           onChange={onSortChange}
           align="right"
           minWidth="215px"
+          className="col-span-2 sm:col-span-1"
         />
 
         {/* Row Density Toggle */}
@@ -273,7 +300,7 @@ export default function FilterToolbar({
                 ? 'Switch to Comfortable row spacing'
                 : 'Switch to Compact row spacing'
             }
-            className="h-9 px-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+            className="h-9 px-2.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hidden lg:inline-flex items-center gap-1.5 transition-colors"
           >
             {density === 'compact' ? (
               <>
@@ -294,7 +321,7 @@ export default function FilterToolbar({
           <button
             type="button"
             onClick={handleResetAll}
-            className="h-9 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+            className="col-span-2 sm:col-span-1 justify-center h-9 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset</span>

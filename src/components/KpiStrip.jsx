@@ -4,6 +4,7 @@ import { getCanonicalStatusBucket } from '../utils/caneCalculations';
 const STATUS_CATEGORIES = [
   {
     key: 'Harvest Due',
+    mobileLabel: 'Due ≤7d',
     label: 'Harvest Due (≤ 7D)',
     shortLabel: 'Due ≤7d',
     dotClass: 'bg-emerald-500',
@@ -16,6 +17,7 @@ const STATUS_CATEGORIES = [
   },
   {
     key: 'Upcoming',
+    mobileLabel: 'Upcoming',
     label: 'Upcoming (8–30D)',
     shortLabel: 'Upcoming',
     dotClass: 'bg-amber-500',
@@ -28,6 +30,7 @@ const STATUS_CATEGORIES = [
   },
   {
     key: 'Planned Later',
+    mobileLabel: 'Later',
     label: 'Planned Later (> 30D)',
     shortLabel: 'Planned Later',
     dotClass: 'bg-sky-500',
@@ -40,6 +43,7 @@ const STATUS_CATEGORIES = [
   },
   {
     key: 'No Date Set',
+    mobileLabel: 'No date',
     label: 'No Date Set',
     shortLabel: 'Unscheduled',
     dotClass: 'bg-slate-400 dark:bg-slate-500',
@@ -103,6 +107,14 @@ export default function KpiStrip({
     [metrics.byStatus, hoveredKey]
   );
 
+  // Mouse-only hover: on touch screens a tap would otherwise leave the tooltip stuck open
+  const hoverProps = (key) => ({
+    onPointerEnter: (e) => {
+      if (e.pointerType === 'mouse') setHoveredKey(key);
+    },
+    onPointerLeave: () => setHoveredKey(null),
+  });
+
   const handleCardClick = (key) => {
     if (!onSelectStatus) return;
     if (key === 'ALL') {
@@ -113,9 +125,9 @@ export default function KpiStrip({
   };
 
   return (
-    <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-3 shadow-2xs space-y-2.5 select-none">
+    <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-2.5 sm:p-3 shadow-2xs space-y-2 sm:space-y-2.5 select-none">
       {/* Top 5 Executive KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
         {/* Card 1: ALL PLANTER LOTS */}
         {(() => {
           const isActive = statusFilter === 'ALL';
@@ -124,7 +136,7 @@ export default function KpiStrip({
               type="button"
               onClick={() => handleCardClick('ALL')}
               className={
-                'relative text-left rounded-xl p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
+                'col-span-2 sm:col-span-1 relative text-left rounded-xl p-2.5 sm:p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
                 (isActive
                   ? 'bg-slate-900 dark:bg-slate-800 text-white border-slate-900 dark:border-emerald-500/70 shadow-xs'
                   : 'bg-slate-50/60 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800 text-slate-900 dark:text-white border-slate-200/80 dark:border-slate-700/80')
@@ -181,8 +193,8 @@ export default function KpiStrip({
                   </div>
                   <div
                     className={
-                      'text-[10px] leading-tight mt-0.5 ' +
-                      (isActive ? 'text-slate-400' : 'text-slate-400')
+                      'sm:hidden text-[10px] font-semibold leading-tight mt-0.5 ' +
+                      (isActive ? 'text-slate-300' : 'text-slate-400')
                     }
                   >
                     ~{metrics.totalTons.toLocaleString()} MT
@@ -203,10 +215,9 @@ export default function KpiStrip({
               key={stat.key}
               type="button"
               onClick={() => handleCardClick(stat.key)}
-              onMouseEnter={() => setHoveredKey(stat.key)}
-              onMouseLeave={() => setHoveredKey(null)}
+              {...hoverProps(stat.key)}
               className={
-                'relative text-left rounded-xl p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
+                'relative text-left rounded-xl p-2.5 sm:p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
                 (isActive
                   ? `${stat.activeBg} ${stat.accentBorder} ring-2 ring-emerald-500/15 shadow-2xs`
                   : isZero
@@ -219,8 +230,9 @@ export default function KpiStrip({
                   <span
                     className={'w-2 h-2 rounded-full shrink-0 ' + stat.dotClass}
                   />
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">
-                    {stat.label}
+                  <span className="text-[10px] font-bold uppercase tracking-wide sm:tracking-wider text-slate-600 dark:text-slate-300 truncate">
+                    <span className="sm:hidden">{stat.mobileLabel}</span>
+                    <span className="hidden sm:inline">{stat.label}</span>
                   </span>
                 </div>
 
@@ -257,9 +269,6 @@ export default function KpiStrip({
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-200 leading-tight">
                     {stat.ha.toFixed(2)} ha
                   </div>
-                  <div className="text-[10px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
-                    ~{stat.tons.toLocaleString()} MT
-                  </div>
                 </div>
               </div>
             </button>
@@ -269,7 +278,7 @@ export default function KpiStrip({
 
       {/* Bottom Hectarage Mix & Tonnage Distribution Bar */}
       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Total Field Hectarage Mix:
           </span>
@@ -283,7 +292,7 @@ export default function KpiStrip({
           </div>
         </div>
 
-        <div className="flex-1 min-w-[200px] h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex p-0.5 gap-0.5 border border-slate-200/60 dark:border-slate-700/60">
+        <div className="flex-1 min-w-[160px] sm:min-w-[200px] h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex p-0.5 gap-0.5 border border-slate-200/60 dark:border-slate-700/60">
           {metrics.byStatus.map((stat) => {
             if (stat.ha <= 0) return null;
             const isSelected = statusFilter === stat.key;
@@ -292,8 +301,7 @@ export default function KpiStrip({
                 key={stat.key}
                 type="button"
                 onClick={() => handleCardClick(stat.key)}
-                onMouseEnter={() => setHoveredKey(stat.key)}
-                onMouseLeave={() => setHoveredKey(null)}
+                {...hoverProps(stat.key)}
                 style={{ width: `${Math.max(stat.pct, 2)}%` }}
                 title={`${stat.label}: ${stat.count} lot(s) • ${stat.ha.toFixed(2)} ha • ~${stat.tons.toLocaleString()} MT (${stat.pct.toFixed(1)}%)`}
                 className={
@@ -306,9 +314,9 @@ export default function KpiStrip({
           })}
         </div>
 
-        <div className="shrink-0 min-w-[230px] flex items-center justify-end text-[11px] tabular-nums">
+        <div className="w-full lg:w-auto lg:shrink-0 lg:min-w-[230px] flex items-center lg:justify-end text-[11px] tabular-nums">
           {hoveredSegment ? (
-            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-800 text-white font-medium animate-drawer-item">
+            <div className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-800 text-white font-medium animate-drawer-item">
               <span
                 className={'w-2 h-2 rounded-full ' + hoveredSegment.dotClass}
               />
@@ -324,15 +332,14 @@ export default function KpiStrip({
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400">
+            <div className="w-full grid grid-cols-2 gap-x-3 gap-y-0.5 sm:flex sm:flex-wrap sm:items-center sm:gap-y-1 sm:w-auto text-slate-500 dark:text-slate-400">
               {metrics.byStatus.map((stat) => (
                 <button
                   key={stat.key}
                   type="button"
                   onClick={() => handleCardClick(stat.key)}
-                  onMouseEnter={() => setHoveredKey(stat.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                  className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                  {...hoverProps(stat.key)}
+                  className="inline-flex items-center gap-1 py-1.5 sm:py-0 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <span
                     className={'w-2 h-2 rounded-full ' + stat.dotClass}

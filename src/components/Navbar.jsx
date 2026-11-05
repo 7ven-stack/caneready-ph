@@ -1,7 +1,6 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+﻿import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Sprout,
-  Plus,
   RefreshCw,
   Database,
   Download,
@@ -12,7 +11,9 @@ import {
   Bell,
   CheckCircle2,
   X,
+  LogOut,
 } from 'lucide-react';
+import { supabase } from '../supabaseClient.js';
 
 export default function Navbar({
   onOpenNewLotModal,
@@ -27,6 +28,7 @@ export default function Navbar({
   lots = [],
   onQuickScheduleCut,
   onSelectLot,
+  isReadOnly = false,
 }) {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState('ALL');
@@ -47,7 +49,7 @@ export default function Navbar({
           badgeTone:
             'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80',
           subtext: `${lot.hacienda}, ${lot.barangay} • ${Number(lot.areaHa).toFixed(2)} ha`,
-          dateInfo: `Scheduled: ${lot.plannedHarvestDate}`,
+          dateInfo: `Scheduled: ${lot.harvestPrecision === 'week' ? lot.formattedHarvestDate : lot.plannedHarvestDate}`,
         });
       } else if (!lot.plannedHarvestDate) {
         items.push({
@@ -97,10 +99,10 @@ export default function Navbar({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') setIsNotifOpen(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isNotifOpen]);
@@ -113,7 +115,12 @@ export default function Navbar({
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 flex items-center justify-center text-white shadow-sm shrink-0">
             <Sprout className="w-4 h-4" />
           </div>
-          <div className="truncate">
+          {isReadOnly && (
+            <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+              View Only
+            </span>
+          )}
+          <div className="hidden sm:block truncate">
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                 CaneReadyPH
@@ -121,6 +128,11 @@ export default function Navbar({
               <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 CY 2026-2027
               </span>
+              {isReadOnly && (
+                <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  View Only
+                </span>
+              )}
               <button
                 onClick={onRefresh}
                 title="Click to re-sync database"
@@ -150,15 +162,37 @@ export default function Navbar({
           </div>
         </div>
 
-        {/* Right Controls: Table/Map Switcher + Notification Bell + Theme + CSV + Register */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right Controls: Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Phone-only sync button: status dot + refresh icon (full pill shows from sm up) */}
+          <button
+            type="button"
+            onClick={onRefresh}
+            title={'Data source: ' + dataSource + ' (tap to re-sync)'}
+            aria-label={'Re-sync database. Data source: ' + dataSource}
+            className={
+              'sm:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ' +
+              (isOnline
+                ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700')
+            }
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span
+              className={
+                'absolute top-1 right-1 w-1.5 h-1.5 rounded-full ' +
+                (isOnline ? 'bg-emerald-400' : 'bg-amber-500')
+              }
+            />
+          </button>
+
           {onViewModeChange && (
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => onViewModeChange('table')}
                 className={
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ' +
+                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-[7px] sm:py-1.5 rounded-md text-xs font-bold transition-all ' +
                   (viewMode === 'table'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white')
@@ -171,13 +205,12 @@ export default function Navbar({
                 type="button"
                 onClick={() => onViewModeChange('map')}
                 className={
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ' +
+                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-[7px] sm:py-1.5 rounded-md text-xs font-bold transition-all ' +
                   (viewMode === 'map'
                     ? 'bg-emerald-700 text-white shadow-2xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white')
                 }
               >
-                <Map className="w-3.5 h-3.5" />
                 <span>Map</span>
               </button>
             </div>
@@ -210,7 +243,7 @@ export default function Navbar({
             </button>
 
             {isNotifOpen && (
-              <div className="absolute right-0 mt-2 w-[390px] sm:w-[430px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200/90 dark:border-slate-700 overflow-hidden z-[1300] animate-drawer-item">
+              <div className="fixed inset-x-3 top-[3.75rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[430px] bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200/90 dark:border-slate-700 overflow-hidden z-[1300] animate-drawer-item">
                 {/* Header & Segmented Filter Tabs */}
                 <div className="px-4 pt-3.5 pb-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -296,7 +329,7 @@ export default function Navbar({
                     </p>
                   </div>
                 ) : (
-                  <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                  <div className="max-h-[min(340px,55vh)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
                     {visibleNotifItems.map((item) => {
                       const lot = item.lot;
                       return (
@@ -308,7 +341,7 @@ export default function Navbar({
                           }}
                           className="group px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                         >
-                          {/* Left Content: Non-Wrapping Lot ID + Full Planter Name + Location */}
+                          {/* Left Content */}
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-2 min-w-0">
                               <span
@@ -345,27 +378,29 @@ export default function Navbar({
                             </div>
                           </div>
 
-                          {/* Right Action: Single Clean Tactile Button */}
-                          <div
-                            className="shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIsNotifOpen(false);
-                                if (onQuickScheduleCut) onQuickScheduleCut(lot);
-                              }}
-                              className={
-                                'min-w-[78px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all ' +
-                                (lot.plannedHarvestDate
-                                  ? 'bg-white dark:bg-slate-800 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs')
-                              }
+                          {/* Right Action: Only shown for Admin */}
+                          {!isReadOnly && (
+                            <div
+                              className="shrink-0"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {lot.plannedHarvestDate ? 'Reschedule' : 'Set Date'}
-                            </button>
-                          </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsNotifOpen(false);
+                                  if (onQuickScheduleCut) onQuickScheduleCut(lot);
+                                }}
+                                className={
+                                  'min-w-[78px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all ' +
+                                  (lot.plannedHarvestDate
+                                    ? 'bg-white dark:bg-slate-800 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs')
+                                }
+                              >
+                                {lot.plannedHarvestDate ? 'Reschedule' : 'Set Date'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -387,7 +422,7 @@ export default function Navbar({
             type="button"
             onClick={onToggleDarkMode}
             title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all active:scale-95"
+            className="inline-flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-2.5 md:py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all active:scale-95"
           >
             {darkMode ? (
               <>
@@ -404,16 +439,25 @@ export default function Navbar({
 
           <button
             onClick={onExportCsv}
-            title="Export planter harvest schedule & coordinates to CSV"
+            title="Export planter harvest schedule & coordinates"
             className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => supabase.auth.signOut()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="inline-flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-2.5 md:py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Sign out</span>
           </button>
         </div>
       </div>
     </header>
   );
 }
-
-

@@ -36,6 +36,7 @@ import {
   pointInRing,
   PLANTER_ASSOCIATIONS,
 } from '../utils/caneCalculations';
+import { getAllKnownLotIds } from '../services/lotService';
 
 const KML_STORAGE_KEY = 'caneready_kml_overlays_v1';
 const PANEL_WIDTH_KEY = 'caneready_map_panel_width_v1';
@@ -118,16 +119,34 @@ function formatPlanterTitleCase(rawName) {
 }
 
 function generateUniqueLotId(planterName, existingIdsSet) {
-  const clean = String(planterName || 'P')
+  const words = String(planterName || 'P')
     .trim()
-    .replace(/[^a-zA-Z]/g, '')
-    .toUpperCase();
-  const prefix = clean.charAt(0) || 'L';
-  let num = 100;
-  while (existingIdsSet.has(`LOT-${prefix}${num}`)) {
+    .replace(/[^a-zA-Z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const initials =
+    words.length >= 2
+      ? (words[0][0] + words[words.length - 1][0]).toUpperCase()
+      : (words[0]?.[0] || 'L').toUpperCase();
+  const prefix = `LOT-${initials}`;
+
+  let maxNum = 99;
+  for (const id of existingIdsSet) {
+    const upper = String(id).toUpperCase();
+    if (upper.startsWith(prefix)) {
+      const rest = upper.slice(prefix.length);
+      if (/^\d+$/.test(rest)) {
+        const n = parseInt(rest, 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  }
+
+  let num = maxNum + 1;
+  while (existingIdsSet.has(`${prefix}${num}`)) {
     num++;
   }
-  const newId = `LOT-${prefix}${num}`;
+  const newId = `${prefix}${num}`;
   existingIdsSet.add(newId);
   return newId;
 }
@@ -690,7 +709,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                   onQuickRegisterKmlFolder(folderName, feats);
                 }}
                 title={`1-Click Register all ${feats.length} plot(s) in "${folderName}" (auto-merges slices by planter name)`}
-                className="opacity-0 group-hover:opacity-100 p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 transition-opacity cursor-pointer shrink-0"
+                className="opacity-60 lg:opacity-0 lg:group-hover:opacity-100 p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 transition-opacity cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -706,7 +725,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                   'p-1 rounded transition-opacity cursor-pointer shrink-0 ' +
                   (allFolderHidden
                     ? 'opacity-100 text-slate-400 hover:text-white'
-                    : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                    : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                 }
               >
                 {allFolderHidden ? (
@@ -732,7 +751,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                       onClick={(e) => onFocus(feat, e, shown)}
                       title="Click to inspect • Ctrl/Shift+Click to multi-select • + to instant register • Eye to hide"
                       className={
-                        'group w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
+                        'group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
                         (isMulti
                           ? 'bg-sky-700/90 text-white font-bold ring-1 ring-sky-400/50'
                           : isSel
@@ -787,7 +806,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                             'p-0.5 rounded transition-opacity cursor-pointer ' +
                             (isSel
                               ? 'opacity-90 hover:opacity-100 text-white hover:bg-white/20'
-                              : 'opacity-0 group-hover:opacity-100 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15')
+                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15')
                           }
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -809,7 +828,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-white')
                               : isSel
                               ? 'opacity-90 hover:opacity-100 text-white'
-                              : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                           }
                         >
                           {isHidden ? (
@@ -945,7 +964,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                   'p-1 rounded transition-opacity cursor-pointer shrink-0 ' +
                   (allFolderHidden
                     ? 'opacity-100 text-slate-400 hover:text-white'
-                    : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                    : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                 }
               >
                 {allFolderHidden ? (
@@ -975,7 +994,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                       onClick={(e) => onLotClick(lot, e, visibleLotsFlat)}
                       title={`${lot.planter} — ${lot.id} • ${lot.hacienda} (${Number(lot.areaHa).toFixed(2)} ha) • Ctrl/Shift+Click to multi-select`}
                       className={
-                        'group w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
+                        'group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
                         (isSel
                           ? (isMergeMode
                               ? 'bg-violet-700'
@@ -1039,7 +1058,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-white')
                               : isSel
                               ? 'opacity-90 hover:opacity-100 text-white'
-                              : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                           }
                         >
                           {isHidden ? (
@@ -1072,8 +1091,12 @@ export default function ParcelMapView({
   onQuickAddLot,
   onBatchAddLots,
   isActive = true,
+  isReadOnly = false,
 }) {
-  const [isSidePanelOpen, setIsSidePanelOpen] = useState(true);
+  // On phones and small tablets the list panel starts closed so the map is visible
+  const [isSidePanelOpen, setIsSidePanelOpen] = useState(
+    () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
+  );
   const [panelWidth, setPanelWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(PANEL_WIDTH_KEY));
@@ -1082,6 +1105,27 @@ export default function ParcelMapView({
       return 330;
     }
   });
+  const [viewportW, setViewportW] = useState(() =>
+    typeof window === 'undefined' ? 1280 : window.innerWidth
+  );
+  useEffect(() => {
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  // The panel can never be wider than the screen (leave room for its handle tab)
+  const shownPanelWidth = Math.min(panelWidth, Math.max(220, viewportW - 56));
+  // Below 1024px the list panel is an overlay drawer, not a side-by-side column
+  const isDesktop = viewportW >= 1024;
+  const isCompact = viewportW < 640;
+  // The initial open/closed state is only read once at mount. If the screen later crosses
+  // the breakpoint (rotating a phone, resizing, DevTools device mode) re-apply the default.
+  const wasDesktopRef = useRef(isDesktop);
+  useEffect(() => {
+    if (wasDesktopRef.current === isDesktop) return;
+    wasDesktopRef.current = isDesktop;
+    setIsSidePanelOpen(isDesktop);
+  }, [isDesktop]);
   const [isResizing, setIsResizing] = useState(false);
   const [panelSearch, setPanelSearch] = useState('');
   const [openFolders, setOpenFolders] = useState({});
@@ -1181,15 +1225,15 @@ export default function ParcelMapView({
   const isMergeModeRef = useRef(isMergeMode);
   const onSelectLotRef = useRef(onSelectLot);
   const activePopupLotIdRef = useRef(activePopupLotId);
-  const leftInsetRef = useRef(isSidePanelOpen ? panelWidth : 0);
+  const leftInsetRef = useRef(isSidePanelOpen && isDesktop ? shownPanelWidth : 0);
   const activeKmlFeatureRef = useRef(activeKmlFeature);
   useEffect(() => {
     isMergeModeRef.current = isMergeMode;
     onSelectLotRef.current = onSelectLot;
     activePopupLotIdRef.current = activePopupLotId;
-    leftInsetRef.current = isSidePanelOpen ? panelWidth : 0;
+    leftInsetRef.current = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
     activeKmlFeatureRef.current = activeKmlFeature;
-  }, [isMergeMode, onSelectLot, activePopupLotId, activeKmlFeature, isSidePanelOpen, panelWidth]);
+  }, [isMergeMode, onSelectLot, activePopupLotId, activeKmlFeature, isSidePanelOpen, isDesktop, shownPanelWidth]);
 
   // Convert inner containerPoint to outer viewport (screen) pixel coordinates (pure 2D rotation)
   const containerPtToViewportPt = useCallback((pt) => {
@@ -1363,9 +1407,14 @@ export default function ParcelMapView({
     } catch {}
   }, [kmlDefaults]);
 
+  const kmlDefaultsRef = useRef(kmlDefaults);
+  kmlDefaultsRef.current = kmlDefaults;
+
+  // Find nearest registered lot to a KML coordinate without depending on kmlDefaults state
   const findNearestLotDefaults = useCallback(
     (lat, lng) => {
-      if (!Array.isArray(lots) || lots.length === 0) return kmlDefaults;
+      const currentDefaults = kmlDefaultsRef.current;
+      if (!Array.isArray(lots) || lots.length === 0) return currentDefaults;
       let bestLot = null;
       let bestDist = Infinity;
       for (const l of lots) {
@@ -1379,17 +1428,20 @@ export default function ParcelMapView({
       }
       if (bestLot && bestDist < 0.002) {
         return {
-          hacienda: bestLot.hacienda || kmlDefaults.hacienda,
-          barangay: bestLot.barangay || kmlDefaults.barangay,
-          city: bestLot.city || kmlDefaults.city,
-          association: bestLot.association || kmlDefaults.association,
-          plannedHarvestDate: kmlDefaults.plannedHarvestDate || '',
+          hacienda: bestLot.hacienda || currentDefaults.hacienda,
+          barangay: bestLot.barangay || currentDefaults.barangay,
+          city: bestLot.city || currentDefaults.city,
+          association: bestLot.association || currentDefaults.association,
+          plannedHarvestDate: currentDefaults.plannedHarvestDate || '',
         };
       }
-      return kmlDefaults;
+      return currentDefaults;
     },
-    [lots, kmlDefaults]
+    [lots]
   );
+
+  const activeKmlFeatureId = activeKmlFeature ? activeKmlFeature.id : null;
+  const firstMultiKmlId = multiSelectedKmlIds[0] || null;
 
   useEffect(() => {
     if (activeKmlFeature) {
@@ -1398,20 +1450,30 @@ export default function ParcelMapView({
         activeKmlFeature.latitude,
         activeKmlFeature.longitude
       );
-      setKmlDefaults((prev) => ({
-        ...prev,
-        hacienda: nearest.hacienda,
-        barangay: nearest.barangay,
-        city: nearest.city,
-        association: nearest.association,
-      }));
-    } else if (multiSelectedKmlIds.length > 0) {
-      const firstKml = importedFeatures.find((f) => f.id === multiSelectedKmlIds[0]);
+      setKmlDefaults((prev) => {
+        if (
+          prev.hacienda === nearest.hacienda &&
+          prev.barangay === nearest.barangay &&
+          prev.city === nearest.city &&
+          prev.association === nearest.association
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          hacienda: nearest.hacienda,
+          barangay: nearest.barangay,
+          city: nearest.city,
+          association: nearest.association,
+        };
+      });
+    } else if (firstMultiKmlId) {
+      const firstKml = importedFeatures.find((f) => f.id === firstMultiKmlId);
       if (firstKml) {
         setQuickPlanterName(formatPlanterTitleCase(firstKml.name));
       }
     }
-  }, [activeKmlFeature, multiSelectedKmlIds, importedFeatures, findNearestLotDefaults]);
+  }, [activeKmlFeatureId, firstMultiKmlId, findNearestLotDefaults]);
 
   const mergeSet = useMemo(
     () => new Set(Array.isArray(mergeSelectedIds) ? mergeSelectedIds : []),
@@ -1512,15 +1574,16 @@ export default function ParcelMapView({
         formatPlanterTitleCase(primaryFeat.name);
 
       const newLotId = generateUniqueLotId(finalPlanter, existingIdsSet);
-      const city = kmlDefaults.city?.trim() || locDefaults.city || 'Talisay City';
+      const curDef = kmlDefaultsRef.current;
+      const city = curDef.city?.trim() || locDefaults.city || 'Talisay City';
       const barangay =
-        kmlDefaults.barangay?.trim() || locDefaults.barangay || 'Brgy. Dos Hermanas';
+        curDef.barangay?.trim() || locDefaults.barangay || 'Brgy. Dos Hermanas';
       const hacienda =
-        kmlDefaults.hacienda?.trim() ||
+        curDef.hacienda?.trim() ||
         locDefaults.hacienda ||
         `Hda. ${primaryFeat.folder.replace(/^[*._,-]+/, '').trim() || 'San Juan'}`;
       const association =
-        kmlDefaults.association || locDefaults.association || 'Private';
+        curDef.association || locDefaults.association || 'Private';
 
       return {
         id: newLotId,
@@ -1537,7 +1600,7 @@ export default function ParcelMapView({
         parcelCount: allRings.length,
         latitude: centroid.latitude,
         longitude: centroid.longitude,
-        plannedHarvestDate: kmlDefaults.plannedHarvestDate || null,
+        plannedHarvestDate: curDef.plannedHarvestDate || null,
         harvestNotes:
           allRings.length > 1
             ? `Imported & merged ${allRings.length} KML slices (${primaryFeat.folder})`
@@ -1548,14 +1611,14 @@ export default function ParcelMapView({
         cropAgeMonths: 11,
       };
     },
-    [kmlDefaults, findNearestLotDefaults]
+    [findNearestLotDefaults]
   );
 
   const executeQuickRegisterKml = useCallback(
     async (kmlFeatsToRegister = [], mergeIntoOne = true, overridePlanterName = null) => {
       if (!Array.isArray(kmlFeatsToRegister) || kmlFeatsToRegister.length === 0) return;
 
-      const existingIdsSet = new Set(lots.map((l) => String(l.id).toUpperCase()));
+      const existingIdsSet = getAllKnownLotIds(lots);
       const createdLots = [];
 
       if (mergeIntoOne) {
@@ -1587,8 +1650,8 @@ export default function ParcelMapView({
       }
 
       if (createdLots.length === 1 && onQuickAddLot) {
-        await onQuickAddLot(createdLots[0]);
-        setActivePopupLotId(createdLots[0].id);
+        const res = await onQuickAddLot(createdLots[0]);
+        setActivePopupLotId(res?.id || createdLots[0].id);
       } else if (onBatchAddLots) {
         await onBatchAddLots(createdLots);
         setActivePopupLotId(createdLots[0].id);
@@ -1628,7 +1691,7 @@ export default function ParcelMapView({
         byPlanter.get(key).push(feat);
       });
 
-      const existingIdsSet = new Set(lots.map((l) => String(l.id).toUpperCase()));
+      const existingIdsSet = getAllKnownLotIds(lots);
       const newLots = [];
 
       byPlanter.forEach((groupFeats) => {
@@ -2251,7 +2314,7 @@ export default function ParcelMapView({
         });
       }
     },
-    [clearMultiSelection]
+    [clearMultiSelection, flyToVisiblePoints]
   );
 
   const handleKmlTreeFocus = useCallback(
@@ -2316,6 +2379,7 @@ export default function ParcelMapView({
       flyToVisiblePoints(pts, { padding: 64, maxZoom: 18, duration: 0.45 });
     }
   }, [multiSelectionSummary, flyToVisiblePoints]);
+
   const handleClearKml = useCallback(() => {
     setImportedFeatures([]);
     setActiveKmlFeature(null);
@@ -2765,8 +2829,6 @@ export default function ParcelMapView({
     }, 50);
     return () => clearTimeout(timer);
   }, [isActive, scheduleLabelRefresh, syncScreenLabelsPosition]);
-
-
 
   useEffect(() => {
     if (activePopupLot && mapMode === 'view') {
@@ -3486,6 +3548,14 @@ export default function ParcelMapView({
   };
   const activePopupIsMerged = isMultiRingLot(activePopupLot);
 
+  // After tapping a lot/KML row on a phone, close the drawer so the map and popup are visible.
+  // Multi-select (Ctrl/Shift) and merge mode keep it open.
+  const closePanelAfterPick = (e) => {
+    if (isDesktop || isMergeMode) return;
+    if (e && (e.shiftKey || e.ctrlKey || e.metaKey)) return;
+    setIsSidePanelOpen(false);
+  };
+
   return (
     <div className="flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
       <style>{
@@ -3507,7 +3577,7 @@ export default function ParcelMapView({
           onSubmit={handleCoordinateSearch}
           className="w-full sm:w-[360px] lg:w-[410px] shrink-0"
         >
-          <div className="relative flex items-center h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-all">
+          <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-all">
             <Compass className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
             <input
               type="text"
@@ -3516,8 +3586,8 @@ export default function ParcelMapView({
                 setCoordQuery(e.target.value);
                 if (coordError) setCoordError('');
               }}
-              placeholder="Search Lat, Long (10.8208, 123.0105) or Planter..."
-              className="w-full h-full pl-2 pr-2 text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
+              placeholder={isCompact ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
+              className="w-full h-full min-w-0 pl-2 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
             {coordQuery && (
               <button
@@ -3528,14 +3598,14 @@ export default function ParcelMapView({
                   setSearchedPin(null);
                 }}
                 title="Clear search"
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                className="p-2 sm:p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
             <button
               type="submit"
-              className="h-6 px-2.5 mr-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 transition-colors cursor-pointer"
+              className="h-7 sm:h-6 px-2.5 mr-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 transition-colors cursor-pointer"
             >
               Go
             </button>
@@ -3543,8 +3613,8 @@ export default function ParcelMapView({
         </form>
 
         {/* Center: Active Digitizer Controls (Only shown when Drawing or Reshaping) */}
-        {mapMode !== 'view' && (
-          <div className="flex flex-wrap items-center h-8 px-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1">
+        {!isReadOnly && mapMode !== 'view' && (
+          <div className="flex flex-wrap items-center w-full sm:w-auto min-h-8 py-0.5 px-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1">
             <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-bold text-[11px]">
               {mapMode === 'edit'
                 ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
@@ -3568,7 +3638,7 @@ export default function ParcelMapView({
               onClick={() => setDraftCoords((prev) => prev.slice(0, -1))}
               disabled={draftCoords.length === 0}
               title="Undo last vertex"
-              className="h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] disabled:opacity-40 cursor-pointer"
+              className="h-7 sm:h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] disabled:opacity-40 cursor-pointer"
             >
               <RotateCcw className="w-3 h-3 inline mr-1" />
               Undo
@@ -3577,7 +3647,7 @@ export default function ParcelMapView({
               type="button"
               onClick={() => setDraftCoords([])}
               title="Clear all vertices"
-              className="h-6 px-2 rounded-md hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold text-[11px] cursor-pointer"
+              className="h-7 sm:h-6 px-2 rounded-md hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold text-[11px] cursor-pointer"
             >
               Clear
             </button>
@@ -3586,7 +3656,7 @@ export default function ParcelMapView({
                 type="button"
                 disabled={draftCoords.length < 3}
                 onClick={handleSaveEditedBoundary}
-                className="h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
+                className="h-7 sm:h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
               >
                 Save {editingLot.id}
               </button>
@@ -3596,7 +3666,7 @@ export default function ParcelMapView({
                 type="button"
                 disabled={draftCoords.length < 3}
                 onClick={handleCreateNewLotFromDrawn}
-                className="h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
+                className="h-7 sm:h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
               >
                 Register ({draftAreaHa} ha)
               </button>
@@ -3604,7 +3674,7 @@ export default function ParcelMapView({
             <button
               type="button"
               onClick={handleCancelDigitize}
-              className="h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 font-semibold text-[11px] cursor-pointer"
+              className="h-7 sm:h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 font-semibold text-[11px] cursor-pointer"
             >
               Cancel
             </button>
@@ -3612,22 +3682,24 @@ export default function ParcelMapView({
         )}
 
         {/* Right: Unified Basemap Switcher + Segmented GIS Tools Dock */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto sm:shrink-0 sm:ml-auto">
           {searchedPin && (
-            <div className="flex items-center h-8 gap-1.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2.5 rounded-lg text-[11px]">
+            <div className="flex items-center h-9 sm:h-8 gap-1.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2.5 rounded-lg text-[11px]">
               <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
               <span className="font-mono font-bold text-rose-900 dark:text-rose-200">
                 {searchedPin.lat}°N, {searchedPin.lng}°E
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onCreateLotFromPolygon(null, null, searchedPin.lat, searchedPin.lng)
-                }
-                className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-              >
-                + Lot
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCreateLotFromPolygon(null, null, searchedPin.lat, searchedPin.lng)
+                  }
+                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  + Lot
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSearchedPin(null)}
@@ -3639,7 +3711,7 @@ export default function ParcelMapView({
           )}
 
           {/* Segmented Basemap Switcher */}
-          <div className="inline-flex items-center h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px]">
+          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px]">
             <button
               type="button"
               onClick={() => setBasemapKey('googleHybrid')}
@@ -3650,7 +3722,8 @@ export default function ParcelMapView({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
               }
             >
-              Google Earth
+              <span className="sm:hidden">Earth</span>
+              <span className="hidden sm:inline">Google Earth</span>
             </button>
             <button
               type="button"
@@ -3674,88 +3747,97 @@ export default function ParcelMapView({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
               }
             >
-              Clean Sat
+              <span className="sm:hidden">Sat</span>
+              <span className="hidden sm:inline">Clean Sat</span>
             </button>
           </div>
 
-          {/* Unified GIS Action Dock (Import, Merge, Fit All, Draw) */}
-          <div className="inline-flex items-center h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".kml,.geojson,.json,.xml"
-              onChange={handleKmlOrGeoJsonUpload}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={Boolean(importStatus)}
-              title="Import KML / GeoJSON file"
-              aria-label="Import KML / GeoJSON"
-              className="h-7 w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-            </button>
+          {/* Unified GIS Action Dock */}
+          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5">
+            {!isReadOnly && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".kml,.geojson,.json,.xml"
+                  onChange={handleKmlOrGeoJsonUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={Boolean(importStatus)}
+                  title="Import KML / GeoJSON file"
+                  aria-label="Import KML / GeoJSON"
+                  className="h-8 w-8 sm:h-7 sm:w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                </button>
 
-            <button
-              type="button"
-              onClick={handleMergeButtonClick}
-              title={
-                isMergeMode
-                  ? 'Exit Merge Mode'
-                  : 'Merge Fields (Combine road-sliced polygons)'
-              }
-              aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
-              className={
-                'h-7 w-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ' +
-                (isMergeMode
-                  ? 'bg-violet-600 text-white shadow-2xs'
-                  : 'hover:bg-white dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400')
-              }
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="w-3.5 h-3.5"
-              >
-                <rect x="3" y="4" width="8" height="16" rx="1.5" />
-                <rect x="13" y="4" width="8" height="16" rx="1.5" />
-                <path d="M8 12h8" />
-              </svg>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleMergeButtonClick}
+                  title={
+                    isMergeMode
+                      ? 'Exit Merge Mode'
+                      : 'Merge Fields (Combine road-sliced polygons)'
+                  }
+                  aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
+                  className={
+                    'h-8 w-8 sm:h-7 sm:w-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ' +
+                    (isMergeMode
+                      ? 'bg-violet-600 text-white shadow-2xs'
+                      : 'hover:bg-white dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400')
+                  }
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-3.5 h-3.5"
+                  >
+                    <rect x="3" y="4" width="8" height="16" rx="1.5" />
+                    <rect x="13" y="4" width="8" height="16" rx="1.5" />
+                    <path d="M8 12h8" />
+                  </svg>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
               onClick={handleFitAllBounds}
               title="Fit all polygons in view"
               aria-label="Fit All Polygons"
-              className="h-7 w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer"
+              className="h-8 w-8 sm:h-7 sm:w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer"
             >
               <Crosshair className="w-3.5 h-3.5" />
             </button>
 
-            <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5" />
+            {!isReadOnly && (
+              <>
+                <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5" />
 
-            <button
-              type="button"
-              onClick={handleStartDrawNew}
-              title="Draw New Polygon"
-              aria-label="Draw New Polygon"
-              className={
-                'h-7 px-2.5 rounded-md font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ' +
-                (mapMode === 'draw'
-                  ? 'bg-emerald-500 text-white shadow-2xs'
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs')
-              }
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Draw</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleStartDrawNew}
+                  title="Draw New Polygon"
+                  aria-label="Draw New Polygon"
+                  className={
+                    'h-8 sm:h-7 px-2.5 rounded-md font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ' +
+                    (mapMode === 'draw'
+                      ? 'bg-emerald-500 text-white shadow-2xs'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs')
+                  }
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Draw</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -3777,16 +3859,25 @@ export default function ParcelMapView({
           (isResizing ? 'select-none cursor-col-resize' : '')
         }
       >
+        {/* Dimmed backdrop behind the drawer (phones/tablets only). Tap to close. */}
+        {isSidePanelOpen && !isDesktop && (
+          <div
+            onClick={() => setIsSidePanelOpen(false)}
+            aria-hidden="true"
+            className="absolute inset-0 z-[415] bg-slate-900/40"
+          />
+        )}
+
         {/* LEFT SIDE PANEL */}
         <div
           style={{
-            width: isSidePanelOpen ? `${panelWidth}px` : '0px',
+            width: isSidePanelOpen ? `${shownPanelWidth}px` : '0px',
             transition: isResizing ? 'none' : 'width 200ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
           className={
             'relative z-[420] h-full bg-white dark:bg-slate-900 flex flex-col shrink-0 select-none ' +
             (isSidePanelOpen
-              ? 'border-r border-slate-200 dark:border-slate-800'
+              ? 'border-r border-slate-200 dark:border-slate-800 shadow-2xl lg:shadow-none'
               : 'border-r-0')
           }
         >
@@ -3825,7 +3916,7 @@ export default function ParcelMapView({
                     value={panelSearch}
                     onChange={(e) => setPanelSearch(e.target.value)}
                     placeholder="Filter planters, lots, or KML folders..."
-                    className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                   {panelSearch && (
                     <button
@@ -3848,7 +3939,10 @@ export default function ParcelMapView({
                   hiddenKmlSet={hiddenKmlSet}
                   openFolders={openFolders}
                   onToggleFolder={toggleFolder}
-                  onFocus={handleKmlTreeFocus}
+                  onFocus={(feat, e, list) => {
+                    handleKmlTreeFocus(feat, e, list);
+                    closePanelAfterPick(e);
+                  }}
                   onQuickRegisterSingleKml={(feat) =>
                     executeQuickRegisterKml([feat], true, null)
                   }
@@ -3870,7 +3964,10 @@ export default function ParcelMapView({
                   openFolders={openFolders}
                   onToggleFolder={toggleFolder}
                   onToggleAllFolders={handleToggleAllPlanterFolders}
-                  onLotClick={handlePlanterTreeLotClick}
+                  onLotClick={(lot, e, list) => {
+                    handlePlanterTreeLotClick(lot, e, list);
+                    closePanelAfterPick(e);
+                  }}
                   onToggleHideLot={handleToggleHideLot}
                   onToggleHideLotFolder={handleToggleHideLotFolder}
                 />
@@ -3886,7 +3983,7 @@ export default function ParcelMapView({
               onDoubleClick={() => setPanelWidth(330)}
               title="Drag left or right to resize panel • Double-click to reset width"
               className={
-                'absolute top-0 -right-1.5 bottom-0 w-3 z-[455] cursor-col-resize group flex items-center justify-center transition-colors ' +
+                'absolute top-0 -right-1.5 bottom-0 w-3 z-[455] cursor-col-resize group hidden lg:flex items-center justify-center transition-colors ' +
                 (isResizing ? 'bg-emerald-500/30' : 'hover:bg-emerald-500/20')
               }
             >
@@ -3912,12 +4009,12 @@ export default function ParcelMapView({
               onMouseDown={(e) => {
                 if (isSidePanelOpen) startResizingPanel(e);
               }}
-              className="w-3 h-4 text-slate-400 cursor-col-resize"
+              className="hidden lg:block w-3 h-4 text-slate-400 cursor-col-resize"
             />
             {isSidePanelOpen ? (
-              <ChevronLeft className="w-4 h-4 -ml-1" />
+              <ChevronLeft className="w-4 h-4 lg:-ml-1" />
             ) : (
-              <ChevronRight className="w-4 h-4 -ml-1" />
+              <ChevronRight className="w-4 h-4 lg:-ml-1" />
             )}
           </button>
         </div>
@@ -3956,7 +4053,10 @@ export default function ParcelMapView({
 
           {/* Live Heading HUD Pill (Appears when rotated) */}
           {mapBearing !== 0 && (
-            <div style={{ left: (isSidePanelOpen ? panelWidth + 14 : 14) + "px" }} className="absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold flex items-center gap-2 shadow-lg transition-[left] duration-200">
+            <div
+              style={{ left: (isSidePanelOpen && isDesktop ? shownPanelWidth + 14 : 14) + 'px' }}
+              className="absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold flex items-center gap-2 shadow-lg transition-[left] duration-200"
+            >
               <span>Heading: {mapBearing}°</span>
               <button
                 type="button"
@@ -3982,7 +4082,7 @@ export default function ParcelMapView({
               type="button"
               onClick={() => rotateByStep(-15)}
               title="Rotate Counter-Clockwise (-15°) • Or Right-Click + Drag on map"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -3993,7 +4093,7 @@ export default function ParcelMapView({
               type="button"
               onMouseDown={handleCompassMouseDown}
               title="Compass: Drag to rotate manually • Click to reset North (0°) • Right-click + drag on map"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-grab active:cursor-grabbing transition-colors"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-grab active:cursor-grabbing transition-colors"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -4015,7 +4115,7 @@ export default function ParcelMapView({
               type="button"
               onClick={() => rotateByStep(15)}
               title="Rotate Clockwise (+15°) • Or Right-Click + Drag on map"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
@@ -4027,7 +4127,7 @@ export default function ParcelMapView({
               type="button"
               onClick={() => mapInstanceRef.current?.zoomOut()}
               title="Zoom Out"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
             >
               −
             </button>
@@ -4037,7 +4137,7 @@ export default function ParcelMapView({
               type="button"
               onClick={() => mapInstanceRef.current?.zoomIn()}
               title="Zoom In"
-              className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
             >
               +
             </button>
@@ -4061,7 +4161,7 @@ export default function ParcelMapView({
           {multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute top-4 right-4 z-[455] w-[355px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden select-none"
+              className="absolute top-4 right-4 z-[455] w-[355px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-2rem)] select-none"
             >
               <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -4348,7 +4448,7 @@ export default function ParcelMapView({
           {activeKmlFeature && !multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute top-4 right-4 z-[450] w-[355px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-sky-300 dark:border-sky-700 overflow-hidden select-none"
+              className="absolute top-4 right-4 z-[450] w-[355px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-sky-300 dark:border-sky-700 overflow-y-auto overscroll-contain max-h-[calc(100%-2rem)] select-none"
             >
               <div className="h-1.5 w-full bg-sky-500" />
               <div className="p-4 space-y-3 text-xs">
@@ -4540,7 +4640,7 @@ export default function ParcelMapView({
                 top: Math.round(popupPos.y) + 'px',
               }}
               onClick={(e) => e.stopPropagation()}
-              className="absolute z-[450] w-[340px] sm:w-[360px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden select-none"
+              className="absolute z-[450] w-[340px] sm:w-[360px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-1.75rem)] select-none"
             >
               <div
                 className={
@@ -4620,7 +4720,7 @@ export default function ParcelMapView({
                     </div>
                   </div>
 
-                                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
                     <div className="text-[10px] text-slate-500 flex items-center gap-1">
                       <Calendar
                         className={
@@ -4659,21 +4759,7 @@ export default function ParcelMapView({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={activePopupIsMerged}
-                    title={
-                      activePopupIsMerged
-                        ? 'Reshape is not available for merged lots (several polygons)'
-                        : undefined
-                    }
-                    onClick={() => handleStartEditLot(activePopupLot)}
-                    className="py-2 px-3 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Reshape Area</span>
-                  </button>
+                {isReadOnly ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -4681,12 +4767,41 @@ export default function ParcelMapView({
                       setActivePopupLotId(null);
                       onSelectLot(target);
                     }}
-                    className="py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                    className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
                   >
-                    <span>Edit / Schedule</span>
+                    <span>View Lot Details</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </button>
-                </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={activePopupIsMerged}
+                      title={
+                        activePopupIsMerged
+                          ? 'Reshape is not available for merged lots (several polygons)'
+                          : undefined
+                      }
+                      onClick={() => handleStartEditLot(activePopupLot)}
+                      className="py-2 px-3 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Reshape Area</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = activePopupLot;
+                        setActivePopupLotId(null);
+                        onSelectLot(target);
+                      }}
+                      className="py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                    >
+                      <span>Edit / Schedule</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -4695,7 +4810,3 @@ export default function ParcelMapView({
     </div>
   );
 }
-
-
-
-

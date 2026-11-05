@@ -2,7 +2,6 @@
 import {
   X,
   Calendar,
-  FileText,
   MapPin,
   CheckCircle2,
   Layers,
@@ -10,16 +9,126 @@ import {
   Save,
   Trash2,
   User,
-  Compass,
   Phone,
   Building2,
+  ExternalLink,
+  Scale,
 } from 'lucide-react';
 import {
   getStatusStyles,
   computeCropAgeMonths,
   buildPolygonFromLatLng,
   PLANTER_ASSOCIATIONS,
+  harvestPickerFromLot,
+  harvestPayloadFromPicker,
+  describeHarvestPlan,
 } from '../utils/caneCalculations';
+import HarvestDatePicker from './HarvestDatePicker.jsx';
+
+/* ---------- Small helpers ---------- */
+
+const INPUT_CLASS =
+  'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
+
+const BTN_BASE =
+  'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40';
+const BTN_PRIMARY = BTN_BASE + ' bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm';
+const BTN_SECONDARY =
+  BTN_BASE +
+  ' bg-white border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50';
+
+function formatDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T00:00:00');
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// Readable text for a saved harvest plan (exact date or week of month)
+function planText(harvest) {
+  return harvest.precision === 'week'
+    ? describeHarvestPlan(harvest)
+    : formatDate(harvest.scheduledDate);
+}
+
+// True when a numeric field (Tons Net Cane, LKG/TC) has a real value
+function hasNumber(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+}
+
+function formatNumber(value, maxDecimals = 2) {
+  return Number(value).toLocaleString('en-PH', { maximumFractionDigits: maxDecimals });
+}
+
+// Blank or invalid input -> null (so "not entered yet" is saved as empty, not 0)
+function parseOptionalNumber(value) {
+  const text = String(value ?? '').trim();
+  if (text === '') return null;
+  const n = Number(text);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function hasPhone(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return v !== '' && v !== 'not provided';
+}
+
+// A titled card that groups related information
+function Section({ title, icon: Icon, onEdit, children }) {
+  return (
+    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white">
+      <div className="flex items-center justify-between px-4 pt-3.5 pb-1">
+        <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          {Icon && <Icon className="w-3.5 h-3.5 text-emerald-600" />}
+          {title}
+        </h3>
+        {onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+          >
+            <Pencil className="w-3 h-3" />
+            Edit
+          </button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+// One "label ... value" line inside a Section
+function Row({ label, children }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 px-4 py-2.5 border-t border-slate-100 dark:border-slate-800/70 first:border-t-0">
+      <dt className="text-xs text-slate-500 shrink-0">{label}</dt>
+      <dd className="min-w-0 text-sm font-semibold text-slate-900 dark:text-white text-right break-words">
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+// A labelled form field
+function Field({ id, label, optional, hint, children }) {
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="mb-1.5 flex items-baseline justify-between text-xs font-semibold text-slate-700 dark:text-slate-300"
+      >
+        <span>{label}</span>
+        {optional && <span className="font-normal text-slate-400">Optional</span>}
+      </label>
+      {children}
+      {hint && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
+/* ---------- Component ---------- */
 
 export default function LotInspectorDrawer({
   lot,
@@ -29,6 +138,7 @@ export default function LotInspectorDrawer({
   onDeleteLot,
   initialEditMode = false,
   initialTab = 'overview',
+  isReadOnly = false,
 }) {
   const [renderedLot, setRenderedLot] = useState(lot);
   const [isVisible, setIsVisible] = useState(false);
@@ -45,7 +155,8 @@ export default function LotInspectorDrawer({
     barangay: '',
     city: 'Silay City',
     areaHa: '10',
-    plannedHarvestDate: '',
+    tonsNetCane: '',
+    lkgTc: '',
     harvestNotes: '',
     latitude: '10.8185',
     longitude: '123.0145',
@@ -53,7 +164,8 @@ export default function LotInspectorDrawer({
     cropClass: 'Plant Cane',
   });
 
-  const [scheduledDate, setScheduledDate] = useState('');
+  const [plan, setPlan] = useState(() => harvestPickerFromLot(null));
+  const [editPlan, setEditPlan] = useState(() => harvestPickerFromLot(null));
   const [harvestNotes, setHarvestNotes] = useState('');
 
   useEffect(() => {
@@ -78,42 +190,62 @@ export default function LotInspectorDrawer({
         barangay: lot.barangay || '',
         city: lot.city || 'Silay City',
         areaHa: String(lot.areaHa ?? 10),
-        plannedHarvestDate: lot.plannedHarvestDate || '',
+        tonsNetCane: hasNumber(lot.tonsNetCane) ? String(lot.tonsNetCane) : '',
+        lkgTc: hasNumber(lot.lkgTc) ? String(lot.lkgTc) : '',
         harvestNotes: lot.harvestNotes || '',
         latitude: String(lot.latitude ?? 10.8185),
         longitude: String(lot.longitude ?? 123.0145),
         variety: lot.variety || 'Phil 2006-2289',
         cropClass: lot.cropClass || 'Plant Cane',
       });
-      setIsEditingInfo(Boolean(initialEditMode));
-      setActiveTab(initialTab === 'dispatch' ? 'dispatch' : 'overview');
+      setIsEditingInfo(Boolean(initialEditMode && !isReadOnly));
+      setActiveTab(!isReadOnly && initialTab === 'dispatch' ? 'dispatch' : 'overview');
       setConfirmDelete(false);
-      setScheduledDate(lot.plannedHarvestDate || '');
+      setPlan(harvestPickerFromLot(lot));
+      setEditPlan(harvestPickerFromLot(lot));
       setHarvestNotes(lot.harvestNotes || '');
       setSavedBanner('');
     }
-  }, [lot, initialEditMode, initialTab]);
+  }, [lot, initialEditMode, initialTab, isReadOnly]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && lot) {
-        if (isEditingInfo) setIsEditingInfo(false);
+        if (confirmDelete) setConfirmDelete(false);
+        else if (isEditingInfo) setIsEditingInfo(false);
         else onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lot, isEditingInfo, onClose]);
+  }, [lot, isEditingInfo, confirmDelete, onClose]);
 
   if (!renderedLot) return null;
 
   const styles = getStatusStyles(renderedLot.status);
+  const contactOk = hasPhone(renderedLot.contactNumber);
+  const lat = Number(renderedLot.latitude);
+  const lng = Number(renderedLot.longitude);
+
+  const setField = (key) => (e) =>
+    setEditForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  const coordsChanged =
+    Math.abs((parseFloat(editForm.latitude) || lat) - lat) > 0.00001 ||
+    Math.abs((parseFloat(editForm.longitude) || lng) - lng) > 0.00001;
+
+  const flashBanner = (text) => {
+    setSavedBanner(text);
+    setTimeout(() => setSavedBanner(''), 3500);
+  };
 
   const handleSaveInfoSubmit = (e) => {
     e.preventDefault();
+    if (isReadOnly) return;
     const newLat = parseFloat(editForm.latitude) || renderedLot.latitude;
     const newLng = parseFloat(editForm.longitude) || renderedLot.longitude;
     const newArea = Math.max(0.1, parseFloat(editForm.areaHa) || renderedLot.areaHa);
+    const harvest = harvestPayloadFromPicker(editPlan);
 
     const latChanged = Math.abs(newLat - renderedLot.latitude) > 0.00001;
     const lngChanged = Math.abs(newLng - renderedLot.longitude) > 0.00001;
@@ -132,7 +264,11 @@ export default function LotInspectorDrawer({
       city: editForm.city.trim() || renderedLot.city,
       sector: `${editForm.city.trim()} - ${editForm.barangay.trim()}`,
       areaHa: newArea,
-      plannedHarvestDate: editForm.plannedHarvestDate || null,
+      tonsNetCane: parseOptionalNumber(editForm.tonsNetCane),
+      lkgTc: parseOptionalNumber(editForm.lkgTc),
+      plannedHarvestDate: harvest.scheduledDate,
+      harvestPrecision: harvest.precision,
+      harvestWeek: harvest.week,
       harvestNotes: editForm.harvestNotes.trim(),
       latitude: newLat,
       longitude: newLng,
@@ -148,27 +284,58 @@ export default function LotInspectorDrawer({
 
     onUpdateLotDetails(renderedLot.id, cleanedUpdates);
     setIsEditingInfo(false);
-    setSavedBanner('Planter details, contact, location & harvest schedule saved.');
-    setTimeout(() => setSavedBanner(''), 3500);
+    flashBanner('Details saved.');
   };
 
   const handleHarvestDateSubmit = (e) => {
     e.preventDefault();
+    if (isReadOnly) return;
+    const harvest = harvestPayloadFromPicker(plan);
     onSaveDispatch(renderedLot.id, {
-      scheduledDate: scheduledDate || null,
+      scheduledDate: harvest.scheduledDate,
+      precision: harvest.precision,
+      week: harvest.week,
       notes: harvestNotes.trim(),
       contactNumber: renderedLot.contactNumber,
       association: renderedLot.association,
       barangay: renderedLot.barangay,
       city: renderedLot.city,
     });
-    setSavedBanner(
-      scheduledDate
-        ? `Planned harvest date set to ${scheduledDate}.`
-        : 'Planned harvest date cleared.'
+    flashBanner(
+      harvest.scheduledDate
+        ? `Harvest set to ${planText(harvest)}.`
+        : 'Harvest date cleared.'
     );
-    setTimeout(() => setSavedBanner(''), 3500);
   };
+
+  const handleClearHarvestDate = () => {
+    if (isReadOnly) return;
+    setPlan(harvestPickerFromLot(null));
+    setEditPlan(harvestPickerFromLot(null));
+    setHarvestNotes('');
+    onSaveDispatch(renderedLot.id, {
+      scheduledDate: null,
+      precision: 'exact',
+      week: null,
+      notes: '',
+      contactNumber: renderedLot.contactNumber,
+      association: renderedLot.association,
+      barangay: renderedLot.barangay,
+      city: renderedLot.city,
+    });
+    flashBanner('Harvest date cleared.');
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditingInfo(false);
+    setConfirmDelete(false);
+  };
+
+  const tabClass = (isActive) =>
+    'h-9 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all ' +
+    (isActive
+      ? 'bg-white text-slate-900 shadow-sm'
+      : 'text-slate-500 hover:text-slate-800');
 
   return (
     <div
@@ -181,185 +348,292 @@ export default function LotInspectorDrawer({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lot-drawer-title"
         onClick={(e) => e.stopPropagation()}
         style={{ transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)' }}
         className={
-          'w-full max-w-xl bg-white dark:bg-slate-900 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col justify-between transform transition-all duration-300 ' +
+          'w-full sm:max-w-[520px] bg-white dark:bg-slate-900 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col transform transition-all duration-300 ' +
           (isVisible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0')
         }
       >
         <div className={'h-1.5 w-full shrink-0 ' + styles.bar} />
 
-        {/* Drawer Header */}
-        <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 bg-white dark:bg-slate-900 shrink-0">
-          <div className="min-w-0">
+        {/* ---------- Header ---------- */}
+        <header className="px-5 pt-4 pb-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="flex items-start justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
                 {renderedLot.id}
               </span>
-              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                <Building2 className="w-3 h-3" />
-                {renderedLot.association}
-              </span>
               <span
                 className={
-                  'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ' +
+                  'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ' +
                   styles.badge
                 }
               >
                 <span className={'w-1.5 h-1.5 rounded-full ' + styles.dot} />
                 {renderedLot.status}
               </span>
+              {isReadOnly && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  View Only
+                </span>
+              )}
             </div>
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1.5 truncate">
-              {renderedLot.planter}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
-                <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                {renderedLot.contactNumber}
-              </span>
-              <span>•</span>
-              <span>
-                {renderedLot.hacienda}, {renderedLot.barangay}, {renderedLot.city}
-              </span>
-            </p>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('overview');
-                setIsEditingInfo((prev) => !prev);
-              }}
-              className={
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ' +
-                (isEditingInfo
-                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50')
-              }
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>{isEditingInfo ? 'Editing Info' : 'Edit Planter'}</span>
-            </button>
-
-            <button
               onClick={onClose}
               title="Close (Esc)"
-              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+              aria-label="Close"
+              className="-mr-2 -mt-1 p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-        </div>
 
-        {/* 2 Tabs */}
-        <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-xs font-bold shrink-0">
-          <button
-            onClick={() => setActiveTab('overview')}
-            className={
-              'py-3 flex items-center justify-center gap-1.5 border-b-2 transition-all ' +
-              (activeTab === 'overview'
-                ? 'border-emerald-700 text-emerald-800 dark:text-emerald-400 bg-white dark:bg-slate-900 shadow-2xs'
-                : 'border-transparent text-slate-500 hover:text-slate-800')
-            }
+          <h2
+            id="lot-drawer-title"
+            className="mt-3 text-xl font-bold tracking-tight text-slate-900 dark:text-white truncate"
           >
-            <FileText className="w-3.5 h-3.5" />
-            <span>Planter & Location Details</span>
-          </button>
-          <button
-            onClick={() => {
-              setIsEditingInfo(false);
-              setActiveTab('dispatch');
-            }}
-            className={
-              'py-3 flex items-center justify-center gap-1.5 border-b-2 transition-all ' +
-              (activeTab === 'dispatch'
-                ? 'border-emerald-700 text-emerald-800 dark:text-emerald-400 bg-white dark:bg-slate-900 shadow-2xs'
-                : 'border-transparent text-slate-500 hover:text-slate-800')
-            }
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            <span>Planned Harvest Date</span>
-          </button>
-        </div>
+            {renderedLot.planter}
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-500">
+            {renderedLot.hacienda} · {renderedLot.barangay}, {renderedLot.city}
+          </p>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <Building2 className="w-3.5 h-3.5" />
+              {renderedLot.association || 'No association'}
+            </span>
+            {contactOk ? (
+              <a
+                href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 transition-colors"
+              >
+                <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                {renderedLot.contactNumber}
+              </a>
+            ) : (
+              <span className="text-xs text-slate-400">No contact number</span>
+            )}
+          </div>
+        </header>
+
+        {/* ---------- Tabs (hidden in read-only mode since Overview shows all info) ---------- */}
+        {!isReadOnly && (
+          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+            <div
+              role="tablist"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'overview'}
+                onClick={() => setActiveTab('overview')}
+                className={tabClass(activeTab === 'overview')}
+              >
+                <Layers className="w-4 h-4" />
+                <span>Details</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'dispatch'}
+                onClick={() => {
+                  setIsEditingInfo(false);
+                  setConfirmDelete(false);
+                  setActiveTab('dispatch');
+                }}
+                className={tabClass(activeTab === 'dispatch')}
+              >
+                <Calendar className="w-4 h-4" />
+                <span>Harvest date</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ---------- Body ---------- */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-4">
           {savedBanner && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+            <div
+              role="status"
+              className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium flex items-center gap-2"
+            >
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{savedBanner}</span>
             </div>
           )}
 
-          {activeTab === 'overview' && (
-            <div className="space-y-4">
-              {isEditingInfo ? (
-                <form
-                  onSubmit={handleSaveInfoSubmit}
-                  className="p-4 rounded-xl border-2 border-emerald-600/30 bg-emerald-50/20 space-y-3.5 text-xs"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Pencil className="w-4 h-4 text-emerald-700" />
-                      Edit Planter Profile & Location
-                    </h3>
-                    <span className="font-mono font-bold text-slate-500">
-                      {renderedLot.id}
-                    </span>
+          {/* Details: view */}
+          {(activeTab === 'overview' || isReadOnly) && !isEditingInfo && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                    <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                    Planned harvest
+                    {renderedLot.harvestPrecision === 'week' && (
+                      <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        Week only
+                      </span>
+                    )}
                   </div>
+                  <p className="mt-2 text-lg font-bold leading-tight text-slate-900 dark:text-white">
+                    {renderedLot.formattedHarvestDate ||
+                      renderedLot.plannedHarvestDate ||
+                      'Not scheduled'}
+                  </p>
+                  {renderedLot.plannedHarvestDate && renderedLot.harvestTimelineLabel && (
+                    <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                      {renderedLot.harvestTimelineLabel}
+                    </p>
+                  )}
+                </div>
 
-                  {/* Planter Name, Contact Number, Planter's Association */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Planter Full Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editForm.planter}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, planter: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
-                      />
-                    </div>
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                    <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                    Field area
+                  </div>
+                  <p className="mt-2 text-lg font-bold leading-tight text-slate-900 dark:text-white tabular-nums">
+                    {renderedLot.areaHa} <span className="text-sm font-semibold text-slate-500">ha</span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    ~{Number(renderedLot.estimatedTons || 0).toLocaleString()} MT estimated cane
+                  </p>
+                </div>
+              </div>
 
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Contact Number *
-                      </label>
+              <Section
+                title="Planter"
+                icon={User}
+                onEdit={!isReadOnly ? () => setIsEditingInfo(true) : undefined}
+              >
+                <dl>
+                  <Row label="Name">{renderedLot.planter}</Row>
+                  <Row label="Contact number">
+                    {contactOk ? (
+                      <a
+                        href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
+                        className="text-emerald-700 hover:underline tabular-nums"
+                      >
+                        {renderedLot.contactNumber}
+                      </a>
+                    ) : (
+                      <span className="font-normal text-slate-400">Not provided</span>
+                    )}
+                  </Row>
+                  <Row label="Association">{renderedLot.association || '—'}</Row>
+                </dl>
+              </Section>
+
+              <Section
+                title="Location"
+                icon={MapPin}
+                onEdit={!isReadOnly ? () => setIsEditingInfo(true) : undefined}
+              >
+                <dl>
+                  <Row label="Hacienda">{renderedLot.hacienda}</Row>
+                  <Row label="Barangay">{renderedLot.barangay}</Row>
+                  <Row label="City or municipality">{renderedLot.city}</Row>
+                  <Row label="Coordinates">
+                    <span className="font-mono tabular-nums text-[13px]">
+                      {lat.toFixed(5)}°N, {lng.toFixed(5)}°E
+                    </span>
+                    <a
+                      href={`https://www.google.com/maps?q=${lat},${lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 flex items-center justify-end gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                    >
+                      Open in Google Maps
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </Row>
+                </dl>
+              </Section>
+
+              <Section
+                title="Production"
+                icon={Scale}
+                onEdit={!isReadOnly ? () => setIsEditingInfo(true) : undefined}
+              >
+                <dl>
+                  <Row label="Tons net cane">
+                    {hasNumber(renderedLot.tonsNetCane) ? (
+                      <span className="tabular-nums">
+                        {formatNumber(renderedLot.tonsNetCane, 2)}{' '}
+                        <span className="text-xs font-semibold text-slate-500">MT</span>
+                      </span>
+                    ) : (
+                      <span className="font-normal text-slate-400">Not provided</span>
+                    )}
+                  </Row>
+                  <Row label="LKG/TC">
+                    {hasNumber(renderedLot.lkgTc) ? (
+                      <span className="tabular-nums">{formatNumber(renderedLot.lkgTc, 3)}</span>
+                    ) : (
+                      <span className="font-normal text-slate-400">Not provided</span>
+                    )}
+                  </Row>
+                </dl>
+              </Section>
+
+              <Section title="Crop and notes" icon={Layers}>
+                <dl>
+                  <Row label="Variety">{renderedLot.variety || '—'}</Row>
+                  <Row label="Crop class">{renderedLot.cropClass || '—'}</Row>
+                  <Row label="Notes">
+                    {renderedLot.harvestNotes ? (
+                      <span className="font-medium">{renderedLot.harvestNotes}</span>
+                    ) : (
+                      <span className="font-normal text-slate-400">No notes</span>
+                    )}
+                  </Row>
+                </dl>
+              </Section>
+            </>
+          )}
+
+          {/* Details: edit */}
+          {!isReadOnly && activeTab === 'overview' && isEditingInfo && (
+            <form id="lot-edit-form" onSubmit={handleSaveInfoSubmit} className="space-y-4">
+              <Section title="Planter" icon={User}>
+                <div className="px-4 pb-4 pt-2 space-y-3.5">
+                  <Field id="lot-planter" label="Full name">
+                    <input
+                      id="lot-planter"
+                      type="text"
+                      required
+                      autoComplete="off"
+                      value={editForm.planter}
+                      onChange={setField('planter')}
+                      className={INPUT_CLASS}
+                    />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field id="lot-contact" label="Contact number">
                       <input
+                        id="lot-contact"
                         type="tel"
                         required
-                        placeholder="e.g. 0917-552-8410"
+                        placeholder="0917 555 0123"
                         value={editForm.contactNumber}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({
-                            ...prev,
-                            contactNumber: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('contactNumber')}
+                        className={INPUT_CLASS}
                       />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Planter's Association *
-                      </label>
+                    </Field>
+                    <Field id="lot-association" label="Association">
                       <select
+                        id="lot-association"
                         value={editForm.association}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({
-                            ...prev,
-                            association: e.target.value,
-                          }))
-                        }
-                        className="w-full px-2.5 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('association')}
+                        className={INPUT_CLASS}
                       >
                         {PLANTER_ASSOCIATIONS.map((assoc) => (
                           <option key={assoc} value={assoc}>
@@ -367,417 +641,318 @@ export default function LotInspectorDrawer({
                           </option>
                         ))}
                       </select>
-                    </div>
+                    </Field>
                   </div>
+                </div>
+              </Section>
 
-                  {/* Hacienda, Brgy., City */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Hacienda *
-                      </label>
+              <Section title="Location" icon={MapPin}>
+                <div className="px-4 pb-4 pt-2 space-y-3.5">
+                  <Field id="lot-hacienda" label="Hacienda">
+                    <input
+                      id="lot-hacienda"
+                      type="text"
+                      required
+                      placeholder="e.g. Hda. Santa Maria"
+                      value={editForm.hacienda}
+                      onChange={setField('hacienda')}
+                      className={INPUT_CLASS}
+                    />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field id="lot-barangay" label="Barangay">
                       <input
-                        type="text"
-                        required
-                        placeholder="e.g. Hda. Santa Maria"
-                        value={editForm.hacienda}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, hacienda: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Barangay (Brgy.) *
-                      </label>
-                      <input
+                        id="lot-barangay"
                         type="text"
                         required
                         placeholder="e.g. Brgy. Guimbala-on"
                         value={editForm.barangay}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, barangay: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('barangay')}
+                        className={INPUT_CLASS}
                       />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        City / Municipality *
-                      </label>
+                    </Field>
+                    <Field id="lot-city" label="City or municipality">
                       <input
+                        id="lot-city"
                         type="text"
                         required
                         placeholder="e.g. Silay City"
                         value={editForm.city}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, city: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('city')}
+                        className={INPUT_CLASS}
                       />
-                    </div>
+                    </Field>
                   </div>
-
-                  {/* Hectarage & Planned Date of Harvest */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Field Hectarage (ha) *
-                      </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field id="lot-lat" label="Latitude">
                       <input
-                        type="number"
-                        step="0.01"
-                        min="0.1"
-                        required
-                        value={editForm.areaHa}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, areaHa: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-bold rounded-lg border border-slate-300 bg-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Planned Date of Harvest
-                      </label>
-                      <input
-                        type="date"
-                        value={editForm.plannedHarvestDate}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({
-                            ...prev,
-                            plannedHarvestDate: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-semibold rounded-lg border border-slate-300 bg-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Lat / Long */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Latitude (°N) *
-                      </label>
-                      <input
+                        id="lot-lat"
                         type="number"
                         step="0.000001"
                         required
                         value={editForm.latitude}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, latitude: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('latitude')}
+                        className={INPUT_CLASS + ' font-mono tabular-nums'}
                       />
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Longitude (°E) *
-                      </label>
+                    </Field>
+                    <Field id="lot-lng" label="Longitude">
                       <input
+                        id="lot-lng"
                         type="number"
                         step="0.000001"
                         required
                         value={editForm.longitude}
-                        onChange={(e) =>
-                          setEditForm((prev) => ({ ...prev, longitude: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                        onChange={setField('longitude')}
+                        className={INPUT_CLASS + ' font-mono tabular-nums'}
                       />
-                    </div>
+                    </Field>
                   </div>
+                  {coordsChanged ? (
+                    <p className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] leading-snug text-amber-800">
+                      The field outline on the map will be redrawn as a simple shape around
+                      this new point.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Only change the coordinates if the field was placed in the wrong spot.
+                    </p>
+                  )}
+                </div>
+              </Section>
 
-                  <div>
-                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Planter Notes / Remarks
-                    </label>
+              <Section title="Production" icon={Scale}>
+                <div className="px-4 pb-4 pt-2 space-y-3.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field id="lot-tons-net-cane" label="Tons net cane (MT)" optional>
+                      <input
+                        id="lot-tons-net-cane"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        placeholder="0.00"
+                        value={editForm.tonsNetCane}
+                        onChange={setField('tonsNetCane')}
+                        className={INPUT_CLASS + ' tabular-nums'}
+                      />
+                    </Field>
+                    <Field id="lot-lkg-tc" label="LKG/TC" optional>
+                      <input
+                        id="lot-lkg-tc"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        placeholder="0.00"
+                        value={editForm.lkgTc}
+                        onChange={setField('lkgTc')}
+                        className={INPUT_CLASS + ' tabular-nums'}
+                      />
+                    </Field>
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-500">
+                    Actual figures from the planter. Leave blank if not known yet.
+                  </p>
+                </div>
+              </Section>
+
+              <Section title="Field and harvest" icon={Layers}>
+                <div className="px-4 pb-4 pt-2 space-y-3.5">
+                  <Field id="lot-area" label="Field area (ha)">
                     <input
-                      type="text"
-                      placeholder="Optional notes from planter..."
-                      value={editForm.harvestNotes}
-                      onChange={(e) =>
-                        setEditForm((prev) => ({
-                          ...prev,
-                          harvestNotes: e.target.value,
-                        }))
-                      }
-                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 bg-white"
+                      id="lot-area"
+                      type="number"
+                      step="0.01"
+                      min="0.1"
+                      required
+                      value={editForm.areaHa}
+                      onChange={setField('areaHa')}
+                      className={INPUT_CLASS + ' tabular-nums'}
+                    />
+                  </Field>
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      <span>Planned harvest</span>
+                      <span className="font-normal text-slate-400">Optional</span>
+                    </div>
+                    <HarvestDatePicker
+                      idPrefix="lot-edit-harvest"
+                      value={editPlan}
+                      onChange={setEditPlan}
+                      required={false}
                     />
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-                    {!confirmDelete ? (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete(true)}
-                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-rose-700 hover:bg-rose-50 font-semibold"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete Lot</span>
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteLot(renderedLot.id);
-                            onClose();
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold"
-                        >
-                          Confirm Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(false)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 font-semibold"
-                        >
-                          Keep
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingInfo(false)}
-                        className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-xs"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>Save Changes</span>
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  {/* Main Highlight Card: Planned Date of Harvest & Hectarage */}
-                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 grid grid-cols-2 gap-4">
-                    <div>
-                      <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
-                        <Calendar className="w-4 h-4 text-emerald-600" />
-                        Planned Date of Harvest
-                      </span>
-                      <p className="text-xl font-black text-slate-900 dark:text-white mt-1">
-                        {renderedLot.formattedHarvestDate || renderedLot.plannedHarvestDate || 'Not Scheduled'}
-                      </p>
-                      <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                        {renderedLot.harvestTimelineLabel}
-                      </span>
-                    </div>
-
-                    <div className="border-l border-slate-200 dark:border-slate-700 pl-4">
-                      <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
-                        <Layers className="w-4 h-4 text-indigo-600" />
-                        Field Hectarage
-                      </span>
-                      <p className="text-xl font-black text-slate-900 dark:text-white mt-1">
-                        {renderedLot.areaHa} Hectares
-                      </p>
-                      <span className="text-xs text-slate-500">
-                        ~{renderedLot.estimatedTons.toLocaleString()} MT Est. Cane
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Detailed Cards (Click any card to edit) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div
-                      onClick={() => setIsEditingInfo(true)}
-                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-500 cursor-pointer"
-                    >
-                      <span className="text-slate-500 flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <User className="w-3.5 h-3.5 text-emerald-600" />
-                          Planter & Contact Number
-                        </span>
-                        <Pencil className="w-3 h-3 text-slate-400" />
-                      </span>
-                      <p className="text-sm font-extrabold text-slate-900 dark:text-white mt-1">
-                        {renderedLot.planter}
-                      </p>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                        <Phone className="w-3 h-3" />
-                        {renderedLot.contactNumber}
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() => setIsEditingInfo(true)}
-                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-500 cursor-pointer"
-                    >
-                      <span className="text-slate-500 flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <Building2 className="w-3.5 h-3.5 text-emerald-600" />
-                          Planter's Association
-                        </span>
-                        <Pencil className="w-3 h-3 text-slate-400" />
-                      </span>
-                      <p className="text-sm font-extrabold text-slate-900 dark:text-white mt-1">
-                        {renderedLot.association}
-                      </p>
-                      <span className="text-[11px] text-slate-500">
-                        {renderedLot.variety} ({renderedLot.cropClass})
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() => setIsEditingInfo(true)}
-                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-500 cursor-pointer"
-                    >
-                      <span className="text-slate-500 flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                          Hacienda, Brgy. & City
-                        </span>
-                        <Pencil className="w-3 h-3 text-slate-400" />
-                      </span>
-                      <p className="text-sm font-extrabold text-slate-900 dark:text-white mt-1">
-                        {renderedLot.hacienda}
-                      </p>
-                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        {renderedLot.barangay}, {renderedLot.city}
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() => setIsEditingInfo(true)}
-                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-500 cursor-pointer"
-                    >
-                      <span className="text-slate-500 flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <Compass className="w-3.5 h-3.5 text-rose-500" />
-                          Area Coordinates (Lat, Lng)
-                        </span>
-                        <Pencil className="w-3 h-3 text-slate-400" />
-                      </span>
-                      <p className="text-sm font-mono font-extrabold text-slate-900 dark:text-white mt-1">
-                        {renderedLot.latitude.toFixed(5)}° N, {renderedLot.longitude.toFixed(5)}° E
-                      </p>
-                      <span className="text-[11px] text-slate-500">
-                        GPS Field Centroid
-                      </span>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
+                  <Field id="lot-notes" label="Notes" optional>
+                    <textarea
+                      id="lot-notes"
+                      rows={3}
+                      placeholder="Anything the planter or hauler should know"
+                      value={editForm.harvestNotes}
+                      onChange={setField('harvestNotes')}
+                      className={INPUT_CLASS + ' h-auto py-2 resize-none'}
+                    />
+                  </Field>
+                </div>
+              </Section>
+            </form>
           )}
 
-          {activeTab === 'dispatch' && (
+          {/* Harvest date tab */}
+          {!isReadOnly && activeTab === 'dispatch' && (
             <form
+              id="lot-harvest-form"
               onSubmit={handleHarvestDateSubmit}
-              className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4 text-xs"
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white p-4 space-y-4"
             >
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  Set Planter's Planned Harvest Date
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Planned harvest date
                 </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Record when <strong>{renderedLot.planter}</strong> ({renderedLot.association}) plans to harvest{' '}
-                  <strong>{renderedLot.hacienda}</strong> ({renderedLot.barangay}, {renderedLot.city}).
+                <p className="mt-1 text-sm text-slate-500 leading-snug">
+                  When does <strong className="text-slate-700 dark:text-slate-200">{renderedLot.planter}</strong>{' '}
+                  plan to harvest{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">{renderedLot.hacienda}</strong>?
                 </p>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Planned Date of Harvest *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={scheduledDate}
-                  onChange={(e) => setScheduledDate(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-bold rounded-lg border border-slate-300 dark:border-slate-700"
-                />
-              </div>
+              {renderedLot.plannedHarvestDate && (
+                <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                  Currently set to{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {renderedLot.formattedHarvestDate || formatDate(renderedLot.plannedHarvestDate)}
+                  </strong>
+                  {renderedLot.harvestTimelineLabel ? ` · ${renderedLot.harvestTimelineLabel}` : ''}
+                </div>
+              )}
 
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Planter Notes / Remarks (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Planter requested morning hauling..."
+                <div className="mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Planned harvest
+                </div>
+                <HarvestDatePicker idPrefix="lot-schedule" value={plan} onChange={setPlan} />
+              </div>
+
+              <Field id="lot-schedule-notes" label="Notes" optional>
+                <textarea
+                  id="lot-schedule-notes"
+                  rows={3}
+                  placeholder="e.g. Planter asked for morning hauling"
                   value={harvestNotes}
                   onChange={(e) => setHarvestNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700"
+                  className={INPUT_CLASS + ' h-auto py-2 resize-none'}
                 />
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2">
-                {renderedLot.plannedHarvestDate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScheduledDate('');
-                      setHarvestNotes('');
-                      onSaveDispatch(renderedLot.id, {
-                        scheduledDate: null,
-                        notes: '',
-                        contactNumber: renderedLot.contactNumber,
-                        association: renderedLot.association,
-                        barangay: renderedLot.barangay,
-                        city: renderedLot.city,
-                      });
-                      setSavedBanner('Planned harvest date cleared.');
-                    }}
-                    className="px-3 py-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold"
-                  >
-                    Clear Date
-                  </button>
-                )}
-
-                <button
-                  type="submit"
-                  className="ml-auto px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-xs"
-                >
-                  Save Planned Harvest Date
-                </button>
-              </div>
+              </Field>
             </form>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between gap-3 text-xs shrink-0">
-          <div className="text-slate-500 truncate">
-            {renderedLot.plannedHarvestDate ? (
-              <span>
-                Planned Harvest:{' '}
-                <strong className="text-emerald-700 dark:text-emerald-400">
-                  {renderedLot.plannedHarvestDate}
-                </strong>
+        {/* ---------- Footer: actions always stay in view ---------- */}
+        <footer className="shrink-0 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+          {isReadOnly ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-slate-500">
+                Read-only account — editing is disabled
               </span>
-            ) : (
-              <span>No harvest date set by planter yet</span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold"
-          >
-            Close
-          </button>
-        </div>
+              <button type="button" onClick={onClose} className={BTN_SECONDARY}>
+                Close
+              </button>
+            </div>
+          ) : confirmDelete ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-medium text-rose-700">
+                Delete lot {renderedLot.id}? This can't be undone.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className={BTN_SECONDARY}
+                >
+                  Keep lot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteLot(renderedLot.id);
+                    onClose();
+                  }}
+                  className={BTN_BASE + ' bg-rose-600 hover:bg-rose-700 text-white shadow-sm'}
+                >
+                  Yes, delete
+                </button>
+              </div>
+            </div>
+          ) : activeTab === 'overview' && isEditingInfo ? (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className={BTN_BASE + ' px-2.5 text-rose-700 hover:bg-rose-50'}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Delete lot</span>
+              </button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={handleCancelEdit} className={BTN_SECONDARY}>
+                  Cancel
+                </button>
+                <button type="submit" form="lot-edit-form" className={BTN_PRIMARY}>
+                  <Save className="w-4 h-4" />
+                  <span>Save changes</span>
+                </button>
+              </div>
+            </div>
+          ) : activeTab === 'overview' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingInfo(true)}
+                className={BTN_SECONDARY}
+              >
+                <Pencil className="w-4 h-4" />
+                <span>Edit details</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('dispatch')}
+                className={BTN_PRIMARY}
+              >
+                <Calendar className="w-4 h-4" />
+                <span>
+                  {renderedLot.plannedHarvestDate ? 'Reschedule' : 'Set harvest date'}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              {renderedLot.plannedHarvestDate ? (
+                <button
+                  type="button"
+                  onClick={handleClearHarvestDate}
+                  className={BTN_BASE + ' px-2.5 text-rose-700 hover:bg-rose-50'}
+                >
+                  Clear date
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('overview')}
+                  className={BTN_SECONDARY}
+                >
+                  Back
+                </button>
+                <button type="submit" form="lot-harvest-form" className={BTN_PRIMARY}>
+                  <Save className="w-4 h-4" />
+                  <span>Save date</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </footer>
       </div>
     </div>
   );
 }
-
-
-
