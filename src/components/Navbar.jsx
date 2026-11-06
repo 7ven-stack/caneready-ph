@@ -15,6 +15,10 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient.js';
 
+// Hidden for now: the "View Only" badge and the database/sync status pill.
+// Change to true to show them again (the pill is also the re-sync button).
+const SHOW_STATUS_BADGES = false;
+
 export default function Navbar({
   onOpenNewLotModal,
   dataSource,
@@ -115,7 +119,7 @@ export default function Navbar({
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 flex items-center justify-center text-white shadow-sm shrink-0">
             <Sprout className="w-4 h-4" />
           </div>
-          {isReadOnly && (
+          {SHOW_STATUS_BADGES && isReadOnly && (
             <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               View Only
             </span>
@@ -128,11 +132,12 @@ export default function Navbar({
               <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 CY 2026-2027
               </span>
-              {isReadOnly && (
+              {SHOW_STATUS_BADGES && isReadOnly && (
                 <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                   View Only
                 </span>
               )}
+              {SHOW_STATUS_BADGES && (
               <button
                 onClick={onRefresh}
                 title="Click to re-sync database"
@@ -155,6 +160,7 @@ export default function Navbar({
                 </span>
                 <RefreshCw className="w-2.5 h-2.5 opacity-70" />
               </button>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
               Planter Harvest Schedule, Field Hectarage & GIS Coordinate Monitor
@@ -165,6 +171,7 @@ export default function Navbar({
         {/* Right Controls: Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Phone-only sync button: status dot + refresh icon (full pill shows from sm up) */}
+          {SHOW_STATUS_BADGES && (
           <button
             type="button"
             onClick={onRefresh}
@@ -185,6 +192,7 @@ export default function Navbar({
               }
             />
           </button>
+          )}
 
           {onViewModeChange && (
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800">

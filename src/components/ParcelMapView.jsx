@@ -1120,12 +1120,31 @@ export default function ParcelMapView({
   const isCompact = viewportW < 640;
   // The initial open/closed state is only read once at mount. If the screen later crosses
   // the breakpoint (rotating a phone, resizing, DevTools device mode) re-apply the default.
+  // ---- Phones/tablets: Google Earth-style bottom sheet instead of a side drawer ----------
+  // 'peek' = just the handle + title, 'half' = list takes the lower half, 'full' = list fills the map area
+  const SHEET_PEEK_H = 72;
+  const [sheetSnap, setSheetSnap] = useState('peek');
+  const [sheetDragH, setSheetDragH] = useState(null); // live height in px while a finger is dragging
+  const [workH, setWorkH] = useState(0); // height of the map workspace (below the toolbar)
+  const sheetDragRef = useRef(null);
+  const bottomInsetRef = useRef(0); // how much of the map's bottom edge the sheet covers
   const wasDesktopRef = useRef(isDesktop);
   useEffect(() => {
     if (wasDesktopRef.current === isDesktop) return;
     wasDesktopRef.current = isDesktop;
     setIsSidePanelOpen(isDesktop);
+    setSheetSnap('peek');
+    setSheetDragH(null);
   }, [isDesktop]);
+  const sheetFullH = Math.max(SHEET_PEEK_H + 120, workH);
+  const sheetHalfH = Math.round(Math.max(SHEET_PEEK_H + 120, workH * 0.5));
+  const sheetSnapPx =
+    sheetSnap === 'full' ? sheetFullH : sheetSnap === 'half' ? sheetHalfH : SHEET_PEEK_H;
+  const sheetHeight = sheetDragH != null ? sheetDragH : sheetSnapPx;
+  const showSheetBody = sheetHeight > SHEET_PEEK_H + 24;
+  useEffect(() => {
+    bottomInsetRef.current = isDesktop ? 0 : sheetSnapPx;
+  }, [isDesktop, sheetSnapPx]);
   const [isResizing, setIsResizing] = useState(false);
   const [panelSearch, setPanelSearch] = useState('');
   const [openFolders, setOpenFolders] = useState({});
@@ -1199,6 +1218,14 @@ export default function ParcelMapView({
   const [autoUpdateArea, setAutoUpdateArea] = useState(true);
 
   const splitWrapperRef = useRef(null);
+  useEffect(() => {
+    const el = splitWrapperRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWorkH(el.clientHeight));
+    ro.observe(el);
+    setWorkH(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
   const mapViewportRef = useRef(null);
   const mapContainerRef = useRef(null);
   const screenLabelsContainerRef = useRef(null);
@@ -1294,7 +1321,8 @@ export default function ParcelMapView({
       const leftInset = leftInsetRef.current || 0;
 
       const availW = Math.max(180, vw - leftInset - padding * 2);
-      const availH = Math.max(180, vh - padding * 2);
+      const bottomInset = bottomInsetRef.current || 0;
+      const availH = Math.max(180, vh - bottomInset - padding * 2);
 
       const REF_Z = 18;
       const deg = bearingRef.current || 0;
@@ -1337,8 +1365,10 @@ export default function ParcelMapView({
 
       // Shift camera left by half of the open side panel so polygons center in the unobstructed area
       const screenDx = -Math.round(leftInset / 2);
-      const mapDx = screenDx * cos;
-      const mapDy = -screenDx * sin;
+      // The bottom sheet hides the lower part of the map: nudge the camera so shapes sit in the visible part
+      const screenDy = Math.round(bottomInset / 2);
+      const mapDx = screenDx * cos + screenDy * sin;
+      const mapDy = -screenDx * sin + screenDy * cos;
 
       const centerPtAtTarget = map.project(polyCenterLatLng, targetZoom);
       const shiftedPt = L.point(
@@ -2130,7 +2160,8 @@ export default function ParcelMapView({
       const screenCenterPt = containerPtToViewportPt(rawCenterPt);
 
       const containerWidth = viewport.clientWidth || 900;
-      const containerHeight = viewport.clientHeight || 660;
+      // Popup must stay above the bottom sheet (bottomInset is 0 on desktop)
+      const containerHeight = (viewport.clientHeight || 660) - (bottomInsetRef.current || 0);
       const cardWidth = popupCardRef.current?.offsetWidth || 352;
       const cardHeight = popupCardRef.current?.offsetHeight || 275;
 
@@ -3548,13 +3579,164 @@ export default function ParcelMapView({
   };
   const activePopupIsMerged = isMultiRingLot(activePopupLot);
 
-  // After tapping a lot/KML row on a phone, close the drawer so the map and popup are visible.
+  // After tapping a lot/KML row on a phone, drop the sheet back to its handle so the map and popup are visible.
   // Multi-select (Ctrl/Shift) and merge mode keep it open.
   const closePanelAfterPick = (e) => {
     if (isDesktop || isMergeMode) return;
     if (e && (e.shiftKey || e.ctrlKey || e.metaKey)) return;
-    setIsSidePanelOpen(false);
+    setSheetSnap('peek');
+    setSheetDragH(null);
   };
+
+  // Drag handling for the bottom sheet handle
+  const sheetSnapPoints = [
+    ['peek', SHEET_PEEK_H],
+    ['half', sheetHalfH],
+    ['full', sheetFullH],
+  ];
+  const startSheetDrag = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    sheetDragRef.current = {
+      startY: e.clientY,
+      startH: sheetHeight,
+      lastY: e.clientY,
+      lastT: e.timeStamp,
+      v: 0,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer capture is a nicety, not a requirement */
+    }
+  };
+  const moveSheetDrag = (e) => {
+    const d = sheetDragRef.current;
+    if (!d) return;
+    const dy = d.startY - e.clientY;
+    if (!d.moved && Math.abs(dy) < 5) return;
+    d.moved = true;
+    const dt = Math.max(1, e.timeStamp - d.lastT);
+    d.v = (d.lastY - e.clientY) / dt; // px per ms, positive = moving up
+    d.lastY = e.clientY;
+    d.lastT = e.timeStamp;
+    setSheetDragH(Math.max(SHEET_PEEK_H, Math.min(sheetFullH, d.startH + dy)));
+  };
+  const finishSheetDrag = (e, cancelled) => {
+    const d = sheetDragRef.current;
+    sheetDragRef.current = null;
+    if (!d) return;
+    if (!d.moved) {
+      // a plain tap on the handle toggles between handle-only and half
+      setSheetDragH(null);
+      if (!cancelled) setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
+      return;
+    }
+    const endY = cancelled ? d.lastY : e.clientY;
+    const dropH = Math.max(SHEET_PEEK_H, Math.min(sheetFullH, d.startH + (d.startY - endY)));
+    const projected = dropH + d.v * 160; // a quick flick carries the sheet a little further
+    let best = sheetSnapPoints[0];
+    for (const p of sheetSnapPoints) {
+      if (Math.abs(p[1] - projected) < Math.abs(best[1] - projected)) best = p;
+    }
+    setSheetSnap(best[0]);
+    setSheetDragH(null);
+  };
+
+  // Contents of the polygon list (search + KML/lot trees). Shown in the desktop side panel or the phone bottom sheet.
+  const panelBody = (
+            <div className="flex flex-col h-full w-full overflow-hidden">
+              <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50/70 dark:bg-slate-800/50">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
+                    Field Polygons & KML Tree
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {totalHiddenCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHiddenLotIds([]);
+                          setHiddenKmlIds([]);
+                        }}
+                        title="Show all hidden plotted areas"
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Show {totalHiddenCount}</span>
+                      </button>
+                    )}
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                      {(lots.length + importedFeatures.length).toLocaleString()} items
+                    </span>
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={panelSearch}
+                    onChange={(e) => setPanelSearch(e.target.value)}
+                    placeholder="Filter planters, lots, or KML folders..."
+                    className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  {panelSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPanelSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto py-2 divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+                <KmlTreeSection
+                  groups={groupedKmlFolders}
+                  totalCount={importedFeatures.length}
+                  activeId={activeKmlFeature ? activeKmlFeature.id : null}
+                  multiKmlSet={multiKmlSet}
+                  hiddenKmlSet={hiddenKmlSet}
+                  openFolders={openFolders}
+                  onToggleFolder={toggleFolder}
+                  onFocus={(feat, e, list) => {
+                    handleKmlTreeFocus(feat, e, list);
+                    closePanelAfterPick(e);
+                  }}
+                  onQuickRegisterSingleKml={(feat) =>
+                    executeQuickRegisterKml([feat], true, null)
+                  }
+                  onQuickRegisterKmlFolder={handleQuickRegisterKmlFolder}
+                  onToggleHideKml={handleToggleHideKml}
+                  onToggleHideKmlFolder={handleToggleHideKmlFolder}
+                  onClear={handleClearKml}
+                  notPersisted={kmlNotPersisted}
+                />
+
+                <PlanterTreeSection
+                  groups={groupedPlanterFolders}
+                  totalLotsCount={lots.length}
+                  isMergeMode={isMergeMode}
+                  mergeSet={mergeSet}
+                  multiLotSet={multiLotSet}
+                  hiddenLotSet={hiddenLotSet}
+                  activePopupLotId={activePopupLotId}
+                  openFolders={openFolders}
+                  onToggleFolder={toggleFolder}
+                  onToggleAllFolders={handleToggleAllPlanterFolders}
+                  onLotClick={(lot, e, list) => {
+                    handlePlanterTreeLotClick(lot, e, list);
+                    closePanelAfterPick(e);
+                  }}
+                  onToggleHideLot={handleToggleHideLot}
+                  onToggleHideLotFolder={handleToggleHideLotFolder}
+                />
+              </div>
+            </div>
+  );
 
   return (
     <div className="flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
@@ -3859,16 +4041,8 @@ export default function ParcelMapView({
           (isResizing ? 'select-none cursor-col-resize' : '')
         }
       >
-        {/* Dimmed backdrop behind the drawer (phones/tablets only). Tap to close. */}
-        {isSidePanelOpen && !isDesktop && (
-          <div
-            onClick={() => setIsSidePanelOpen(false)}
-            aria-hidden="true"
-            className="absolute inset-0 z-[415] bg-slate-900/40"
-          />
-        )}
-
-        {/* LEFT SIDE PANEL */}
+        {/* LEFT SIDE PANEL (desktop only; phones and tablets use the bottom sheet below) */}
+        {isDesktop && (
         <div
           style={{
             width: isSidePanelOpen ? `${shownPanelWidth}px` : '0px',
@@ -3881,99 +4055,7 @@ export default function ParcelMapView({
               : 'border-r-0')
           }
         >
-          {isSidePanelOpen && (
-            <div className="flex flex-col h-full w-full overflow-hidden">
-              <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50/70 dark:bg-slate-800/50">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
-                    Field Polygons & KML Tree
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {totalHiddenCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHiddenLotIds([]);
-                          setHiddenKmlIds([]);
-                        }}
-                        title="Show all hidden plotted areas"
-                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                      >
-                        <Eye className="w-3 h-3" />
-                        <span>Show {totalHiddenCount}</span>
-                      </button>
-                    )}
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                      {(lots.length + importedFeatures.length).toLocaleString()} items
-                    </span>
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={panelSearch}
-                    onChange={(e) => setPanelSearch(e.target.value)}
-                    placeholder="Filter planters, lots, or KML folders..."
-                    className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                  {panelSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setPanelSearch('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto py-2 divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
-                <KmlTreeSection
-                  groups={groupedKmlFolders}
-                  totalCount={importedFeatures.length}
-                  activeId={activeKmlFeature ? activeKmlFeature.id : null}
-                  multiKmlSet={multiKmlSet}
-                  hiddenKmlSet={hiddenKmlSet}
-                  openFolders={openFolders}
-                  onToggleFolder={toggleFolder}
-                  onFocus={(feat, e, list) => {
-                    handleKmlTreeFocus(feat, e, list);
-                    closePanelAfterPick(e);
-                  }}
-                  onQuickRegisterSingleKml={(feat) =>
-                    executeQuickRegisterKml([feat], true, null)
-                  }
-                  onQuickRegisterKmlFolder={handleQuickRegisterKmlFolder}
-                  onToggleHideKml={handleToggleHideKml}
-                  onToggleHideKmlFolder={handleToggleHideKmlFolder}
-                  onClear={handleClearKml}
-                  notPersisted={kmlNotPersisted}
-                />
-
-                <PlanterTreeSection
-                  groups={groupedPlanterFolders}
-                  totalLotsCount={lots.length}
-                  isMergeMode={isMergeMode}
-                  mergeSet={mergeSet}
-                  multiLotSet={multiLotSet}
-                  hiddenLotSet={hiddenLotSet}
-                  activePopupLotId={activePopupLotId}
-                  openFolders={openFolders}
-                  onToggleFolder={toggleFolder}
-                  onToggleAllFolders={handleToggleAllPlanterFolders}
-                  onLotClick={(lot, e, list) => {
-                    handlePlanterTreeLotClick(lot, e, list);
-                    closePanelAfterPick(e);
-                  }}
-                  onToggleHideLot={handleToggleHideLot}
-                  onToggleHideLotFolder={handleToggleHideLotFolder}
-                />
-              </div>
-            </div>
-          )}
+          {isSidePanelOpen && panelBody}
 
           {/* DRAGGABLE VERTICAL RESIZE SPLITTER BAR */}
           {isSidePanelOpen && (
@@ -4018,6 +4100,61 @@ export default function ParcelMapView({
             )}
           </button>
         </div>
+        )}
+
+        {/* BOTTOM SHEET (phones and tablets): drag the handle up for the list, down to see the map */}
+        {!isDesktop && (
+          <div
+            style={{
+              height: sheetHeight + 'px',
+              transition:
+                sheetDragH != null ? 'none' : 'height 240ms cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+            className="absolute inset-x-0 bottom-0 z-[430] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] overflow-hidden"
+          >
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={showSheetBody ? 'Drag to resize the polygon list' : 'Open the polygon list'}
+              onPointerDown={startSheetDrag}
+              onPointerMove={moveSheetDrag}
+              onPointerUp={(e) => finishSheetDrag(e, false)}
+              onPointerCancel={(e) => finishSheetDrag(e, true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
+                }
+              }}
+              className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
+            >
+              <div className="flex justify-center pt-2.5 pb-2">
+                <span className="block w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+              </div>
+              {!showSheetBody && (
+                <div className="px-4 pb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Layers className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                      Field polygons
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 tabular-nums">
+                      {(lots.length + importedFeatures.length).toLocaleString()} items
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-slate-400 rotate-180" />
+                  </div>
+                </div>
+              )}
+            </div>
+            {showSheetBody && (
+              <div className="relative flex-1 min-h-0">
+                <div className="absolute inset-0">{panelBody}</div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Right Side: Interactive Rotatable Satellite Map Viewport */}
         <div
@@ -4075,6 +4212,15 @@ export default function ParcelMapView({
           <div
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
+            style={
+              isDesktop
+                ? undefined
+                : {
+                    bottom: sheetHeight + 16 + 'px',
+                    transition:
+                      sheetDragH != null ? 'none' : 'bottom 240ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  }
+            }
             className="absolute bottom-4 right-4 z-[460] flex items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
           >
             {/* Rotate Left (-15°) */}

@@ -10,6 +10,7 @@ import {
   Rows3,
   Rows4,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 // True while the viewport is phone-sized (re-evaluates on rotate/resize)
@@ -175,6 +176,7 @@ export default function FilterToolbar({
 }) {
   const searchInputRef = useRef(null);
   const isNarrow = useIsNarrow();
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Build City options with live lot counts
   const cityOptions = useMemo(() => {
@@ -217,6 +219,11 @@ export default function FilterToolbar({
     { value: 'city', label: 'Sort: City / Municipality' },
   ];
 
+  const activeDropdownCount =
+    (cityFilter !== 'ALL' ? 1 : 0) +
+    (associationFilter !== 'ALL' ? 1 : 0) +
+    (sortBy !== 'harvestDate' ? 1 : 0);
+
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
     cityFilter !== 'ALL' ||
@@ -232,35 +239,99 @@ export default function FilterToolbar({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 px-3 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
-      {/* Left: Search Input */}
-      <div className="relative flex-1 min-w-[240px]">
-        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          ref={searchInputRef}
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={isNarrow ? 'Search planter, lot, place…' : 'Search planter, Lot ID, contact, hacienda, brgy, or city...'}
-          className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/15 transition-all"
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            onClick={() => {
-              onSearchChange('');
-              searchInputRef.current?.focus();
-            }}
-            title="Clear search"
-            className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 p-1.5 sm:p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 px-3 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2">
+      {/* Top Row on Mobile / Left Side on Desktop: Search Input + Mobile Filter Toggle */}
+      <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[240px]">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={
+              isNarrow
+                ? 'Search planter, lot, place…'
+                : 'Search planter, Lot ID, contact, hacienda, brgy, or city...'
+            }
+            className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/80 focus:bg-white dark:focus:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/15 transition-all"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                onSearchChange('');
+                searchInputRef.current?.focus();
+              }}
+              title="Clear search"
+              className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 p-1.5 sm:p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Mobile-only compact Filters button so dropdowns don't push the list down */}
+        <button
+          type="button"
+          onClick={() => setMobileFiltersOpen((prev) => !prev)}
+          className={
+            'sm:hidden h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-all ' +
+            (mobileFiltersOpen || activeDropdownCount > 0
+              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300'
+              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200')
+          }
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>Filters</span>
+          {activeDropdownCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+              {activeDropdownCount}
+            </span>
+          )}
+        </button>
       </div>
 
+      {/* Active filter chips on mobile when drawer is closed */}
+      {isNarrow && !mobileFiltersOpen && hasActiveFilters && (
+        <div className="w-full flex items-center gap-1.5 overflow-x-auto py-0.5 text-[11px]">
+          {cityFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => onCityChange('ALL')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold shrink-0"
+            >
+              <span>{cityFilter}</span>
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          {associationFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => onAssociationChange('ALL')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold shrink-0"
+            >
+              <span>{associationFilter}</span>
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="ml-auto text-rose-600 dark:text-rose-400 font-semibold shrink-0 px-1"
+          >
+            Reset all
+          </button>
+        </div>
+      )}
+
       {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count Badge */}
-      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0">
+      <div
+        className={
+          (isNarrow && !mobileFiltersOpen ? 'hidden ' : 'grid ') +
+          'grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0'
+        }
+      >
         <CustomFilterDropdown
           icon={MapPin}
           value={cityFilter}
