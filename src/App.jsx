@@ -886,6 +886,7 @@ export default function App({ session, user, isReadOnly = false }) {
               harvestPrecision: dispatchData?.precision === 'week' ? 'week' : 'exact',
               harvestWeek: dispatchData?.precision === 'week' ? dispatchData?.week ?? null : null,
               harvestNotes: dispatchData?.notes || '',
+              harvestEntries: dispatchData?.harvestEntries !== undefined ? dispatchData.harvestEntries : lot.harvestEntries,
               dispatch: { ...lot.dispatch, ...dispatchData },
               pendingSync: true,
             }
@@ -1325,6 +1326,7 @@ export default function App({ session, user, isReadOnly = false }) {
             onSelectLot={handleSelectLotOrMerge}
             onUpdateLotBoundary={handleUpdateLotBoundary}
             onCreateLotFromPolygon={handleCreateLotFromPolygon}
+            onSaveDispatch={handleSaveDispatch}
             onQuickAddLot={handleAddLot}
             onBatchAddLots={handleBatchAddLots}
           />

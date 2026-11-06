@@ -3,6 +3,17 @@ import { getCanonicalStatusBucket } from '../utils/caneCalculations';
 
 const STATUS_CATEGORIES = [
   {
+    key: 'Partially Harvested',
+    label: 'Partially Harvested',
+    shortLabel: 'Partial Cut',
+    dotClass: 'bg-amber-500',
+    barClass: 'bg-gradient-to-r from-emerald-500 to-amber-500',
+    accentBorder: 'border-amber-500/80 dark:border-amber-500',
+    activeBg: 'bg-amber-50/60 dark:bg-amber-950/35',
+    badgeClass: 'bg-amber-100/80 dark:bg-amber-950 text-amber-800 dark:text-amber-300',
+    numColor: 'text-amber-700 dark:text-amber-400',
+  },
+  {
     key: 'Harvest Due',
     mobileLabel: 'Due ≤7d',
     label: 'Harvest Due (≤ 7D)',
@@ -127,7 +138,7 @@ export default function KpiStrip({
   return (
     <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-2.5 sm:p-3 shadow-2xs space-y-2 sm:space-y-2.5 select-none">
       {/* Top 5 Executive KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
         {/* Card 1: ALL PLANTER LOTS */}
         {(() => {
           const isActive = statusFilter === 'ALL';

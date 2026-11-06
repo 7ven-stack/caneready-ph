@@ -2,41 +2,117 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
-  Upload,
-  Pencil,
-  Plus,
-  Check,
-  X,
-  RotateCcw,
-  RotateCw,
-  Trash2,
-  Crosshair,
-  ExternalLink,
   Calendar,
-  Compass,
-  Folder,
-  FolderOpen,
-  ChevronRight,
   ChevronDown,
   ChevronLeft,
-  Search,
-  MapPin,
-  GripVertical,
+  ChevronRight,
   ChevronsUpDown,
-  Layers,
+  Compass,
+  Crosshair,
+  ExternalLink,
   Eye,
   EyeOff,
-  Zap,
+  Folder,
+  FolderOpen,
+  GripVertical,
+  Layers,
+  MapPin,
+  Pencil,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Search,
   SlidersHorizontal,
+  Upload,
+  X,
+  Zap,
 } from 'lucide-react';
 import {
-  getStatusStyles,
   calculatePolygonAreaHa,
   computeCentroidLatLng,
+  getStatusStyles,
   pointInRing,
   PLANTER_ASSOCIATIONS,
 } from '../utils/caneCalculations';
 import { getAllKnownLotIds } from '../services/lotService';
+
+// Diagonal stripe hatch overlay on Leaflet Canvas for Partially Harvested lots
+if (typeof L !== 'undefined' && L.Canvas) {
+  if (!L.Canvas.prototype._origFillStrokeCane) {
+    L.Canvas.prototype._origFillStrokeCane = L.Canvas.prototype._fillStroke;
+  }
+  L.Canvas.prototype._fillStroke = function (ctx, layer) {
+    L.Canvas.prototype._origFillStrokeCane.call(this, ctx, layer);
+    if (!layer || !layer._pxBounds) return;
+    const b = layer._pxBounds;
+    const w = b.max.x - b.min.x;
+    const h = b.max.y - b.min.y;
+    if (w < 4 || h < 4) return;
+
+    // Case A: Exact drawn cut sub-polygon inside a lot
+    if (layer.options && layer.options.isCutSubPolygon) {
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.92)';
+      ctx.lineWidth = 2.5;
+      const step = 9;
+      const minX = Math.floor(b.min.x) - h;
+      const maxX = Math.ceil(b.max.x) + h;
+      ctx.beginPath();
+      for (let x = minX; x <= maxX; x += step) {
+        ctx.moveTo(x, b.min.y);
+        ctx.lineTo(x + h, b.max.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Case B: Percentage-only partial harvest (no sub-polygon drawn yet)
+    // Clips the harvested shading to ONLY pct% of the polygon instead of 100%
+    const pct = Number(layer.options && layer.options.stripedProgress) || 0;
+    if (pct > 0 && pct < 100) {
+      const ratio = Math.max(0.05, Math.min(0.98, pct / 100));
+      const cutY = b.min.y + h * ratio;
+
+      ctx.save();
+      ctx.clip();
+
+      // Restrict drawing to the harvested pct% portion of the polygon
+      ctx.beginPath();
+      ctx.rect(b.min.x - 4, b.min.y - 4, w + 8, h * ratio + 4);
+      ctx.clip();
+
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+      ctx.fillRect(b.min.x - 4, b.min.y - 4, w + 8, h * ratio + 4);
+
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+      ctx.lineWidth = 2.2;
+      const step = 9;
+      const minX = Math.floor(b.min.x) - h;
+      const maxX = Math.ceil(b.max.x) + h;
+      ctx.beginPath();
+      for (let x = minX; x <= maxX; x += step) {
+        ctx.moveTo(x, b.min.y);
+        ctx.lineTo(x + h, b.max.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Draw a crisp amber progress line across the polygon at the exact cut boundary
+      ctx.save();
+      ctx.clip();
+      ctx.beginPath();
+      ctx.moveTo(b.min.x - 2, cutY);
+      ctx.lineTo(b.max.x + 2, cutY);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+}
 
 const KML_STORAGE_KEY = 'caneready_kml_overlays_v1';
 const PANEL_WIDTH_KEY = 'caneready_map_panel_width_v1';
@@ -322,12 +398,13 @@ function getLotStyle(lot, sel) {
           ? 0.68
           : 0.44,
       smoothFactor: 1.2,
+      stripedProgress: (Array.isArray(lot.harvestEntries) && lot.harvestEntries.some((e) => Array.isArray(e.coordinates) && e.coordinates.length >= 3)) ? 0 : (Number(lot.harvestProgress) > 0 && Number(lot.harvestProgress) < 100 ? Number(lot.harvestProgress) : 0),
     },
   };
 }
 
 function styleKey(style) {
-  return style.color + '|' + style.weight + '|' + style.fillColor + '|' + style.fillOpacity;
+  return style.color + '|' + style.weight + '|' + style.fillColor + '|' + style.fillOpacity + '|' + (style.stripedProgress || 0);
 }
 
 function getKmlStyle(isActive, isMultiSel = false) {
@@ -351,7 +428,10 @@ function getKmlStyle(isActive, isMultiSel = false) {
 
 // Restored dark pill background container (rendered in unrotated screen space so it never blurs or spins)
 function lotLabelHtml(lot, slices) {
-  const note = slices > 1 ? ` • ${slices} slices` : '';
+  const sliceNote = slices > 1 ? ` • ${slices} slices` : '';
+  const prog = Number(lot.harvestProgress) || 0;
+  const progNote = prog > 0 ? ` • ${prog}% harvested` : '';
+  const note = sliceNote + progNote;
   return (
     '<div class="cane-map-label-pill">' +
     '<div class="cane-map-label-title">' +
@@ -1088,6 +1168,7 @@ export default function ParcelMapView({
   onToggleMergeMode,
   onUpdateLotBoundary,
   onCreateLotFromPolygon,
+  onSaveDispatch,
   onQuickAddLot,
   onBatchAddLots,
   isActive = true,
@@ -1214,6 +1295,7 @@ export default function ParcelMapView({
 
   const [mapMode, setMapMode] = useState('view');
   const [editingLotId, setEditingLotId] = useState(null);
+  const [cuttingLotId, setCuttingLotId] = useState(null);
   const [draftCoords, setDraftCoords] = useState([]);
   const [autoUpdateArea, setAutoUpdateArea] = useState(true);
 
@@ -1547,6 +1629,10 @@ export default function ParcelMapView({
   const activePopupLot = useMemo(
     () => lots.find((l) => l.id === activePopupLotId) || null,
     [lots, activePopupLotId]
+  );
+  const cuttingLot = useMemo(
+    () => lots.find((l) => l.id === cuttingLotId) || null,
+    [lots, cuttingLotId]
   );
   const editingLot = useMemo(
     () => lots.find((l) => l.id === editingLotId) || null,
@@ -2939,7 +3025,7 @@ export default function ParcelMapView({
         setActivePopupLotId(null);
         setActiveKmlFeature(null);
         clearMultiSelection();
-      } else if (mapMode === 'draw' || mapMode === 'edit') {
+      } else if (mapMode === 'draw' || mapMode === 'edit' || mapMode === 'cut') {
         const pt = [
           Number(e.latlng.lat.toFixed(6)),
           Number(e.latlng.lng.toFixed(6)),
@@ -3026,7 +3112,7 @@ export default function ParcelMapView({
 
       const [lat, lng] = ringCentroid(rings[0]);
       labelItems.push({
-        key: `lot:${lot.id}:${lot.planter}:${lot.areaHa}:${rings.length}`,
+        key: `lot:${lot.id}:${lot.planter}:${lot.areaHa}:${rings.length}:${lot.harvestProgress || 0}`,
         kind: 'lot',
         ref: lot,
         slices: rings.length,
@@ -3496,7 +3582,78 @@ export default function ParcelMapView({
     setMapMode('draw');
   };
 
+  
+  const handleStartDrawCut = (targetLot) => {
+    if (!targetLot) return;
+    if (isMergeMode && onToggleMergeMode) onToggleMergeMode();
+    setCuttingLotId(targetLot.id);
+    setEditingLotId(null);
+    setActivePopupLotId(null);
+    clearMultiSelection();
+    setDraftCoords([]);
+    setMapMode('cut');
+
+    const map = mapInstanceRef.current;
+    const rings = getLotRings(targetLot, 0);
+    const bounds = getRingsBounds(rings);
+    if (map && bounds && bounds.isValid()) {
+      map.flyToBounds(bounds, { padding: [120, 120], maxZoom: 18, duration: 0.4 });
+    }
+  };
+
+  const handleSaveDrawnCut = () => {
+    if (!cuttingLot || draftCoords.length < 3 || !onSaveDispatch) return;
+    const cutHa = Math.max(0.01, Number(draftAreaHa.toFixed(2)));
+    const existingEntries = Array.isArray(cuttingLot.harvestEntries)
+      ? [...cuttingLot.harvestEntries]
+      : [];
+
+    // If the most recent cut entry has no drawn polygon yet, attach this drawn shape to it
+    // Otherwise create a new partial harvest cut entry with these exact coordinates
+    let nextEntries;
+    const lastIdx = existingEntries.length - 1;
+    if (lastIdx >= 0 && !existingEntries[lastIdx].coordinates) {
+      nextEntries = existingEntries.map((item, idx) =>
+        idx === lastIdx
+          ? { ...item, coordinates: draftCoords, areaHa: item.areaHa || cutHa }
+          : item
+      );
+    } else {
+      nextEntries = [
+        ...existingEntries,
+        {
+          id: 'cut-' + Date.now(),
+          date: new Date().toISOString().slice(0, 10),
+          areaHa: cutHa,
+          tonsNetCane: null,
+          lkgTc: null,
+          notes: 'Drawn harvested area on map',
+          coordinates: draftCoords,
+        },
+      ];
+    }
+
+    onSaveDispatch(cuttingLot.id, {
+      scheduledDate: cuttingLot.plannedHarvestDate || null,
+      precision: cuttingLot.harvestPrecision || 'exact',
+      week: cuttingLot.harvestWeek || null,
+      notes: cuttingLot.harvestNotes || '',
+      contactNumber: cuttingLot.contactNumber,
+      association: cuttingLot.association,
+      barangay: cuttingLot.barangay,
+      city: cuttingLot.city,
+      harvestEntries: nextEntries,
+    });
+
+    const target = cuttingLot;
+    setMapMode('view');
+    setCuttingLotId(null);
+    setDraftCoords([]);
+    setTimeout(() => focusPolygonWithPopupOffset(target), 80);
+  };
+
   const handleCancelDigitize = () => {
+    setCuttingLotId(null);
     setMapMode('view');
     setEditingLotId(null);
     setDraftCoords([]);
@@ -3841,6 +3998,16 @@ export default function ParcelMapView({
                 className="h-7 sm:h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
               >
                 Save {editingLot.id}
+              </button>
+            )}
+            {mapMode === 'cut' && cuttingLot && (
+              <button
+                type="button"
+                disabled={draftCoords.length < 3}
+                onClick={handleSaveDrawnCut}
+                className="h-6 px-2.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
+              >
+                Save Cut Shape ({draftAreaHa} ha)
               </button>
             )}
             {mapMode === 'draw' && (

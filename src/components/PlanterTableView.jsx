@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -16,7 +16,6 @@ import {
 import { getStatusStyles, harvestPickerFromLot, harvestPayloadFromPicker } from '../utils/caneCalculations';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 
-// Small tag shown when a planter only gave a week of the month
 function WeekTag() {
   return (
     <span className="ml-1 align-middle inline-flex items-center px-1.5 py-px rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -54,7 +53,6 @@ export default function PlanterTableView({
   const [bulkNotes, setBulkNotes] = useState('Planter group harvest schedule');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Mobile UX states: 'compact' (fast scan) | 'grouped' (by planter accordion)
   const [mobileLayout, setMobileLayout] = useState('compact');
   const [expandedPlanters, setExpandedPlanters] = useState({});
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
@@ -67,7 +65,6 @@ export default function PlanterTableView({
     if (isReadOnly) setSelectedIds([]);
   }, [isReadOnly]);
 
-  // Reset mobile progressive limit when lots filter changes
   useEffect(() => {
     setMobileLimit(MOBILE_INITIAL_STEP);
   }, [lots.length, sortCol, sortDir]);
@@ -88,15 +85,12 @@ export default function PlanterTableView({
       if (sortCol === 'id') return a.id.localeCompare(b.id) * dir;
       if (sortCol === 'planter') return a.planter.localeCompare(b.planter) * dir;
       if (sortCol === 'association')
-        return (
-          String(a.association || '').localeCompare(String(b.association || '')) *
-          dir
-        );
+        return String(a.association || '').localeCompare(String(b.association || '')) * dir;
       if (sortCol === 'location')
-        return (
-          String(a.hacienda || '').localeCompare(String(b.hacienda || '')) * dir
-        );
+        return String(a.hacienda || '').localeCompare(String(b.hacienda || '')) * dir;
       if (sortCol === 'area') return ((a.areaHa || 0) - (b.areaHa || 0)) * dir;
+      if (sortCol === 'progress')
+        return ((Number(a.harvestProgress) || 0) - (Number(b.harvestProgress) || 0)) * dir;
       if (sortCol === 'tonsNetCane') {
         const valA = a.tonsNetCane ?? a.tons_net_cane;
         const valB = b.tonsNetCane ?? b.tons_net_cane;
@@ -130,13 +124,11 @@ export default function PlanterTableView({
       ? sortedLots
       : sortedLots.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  // On mobile, cap rendered lots when pageSize is 'ALL' so scrolling stays fast
   const mobileLots =
     pageSize === 'ALL' ? visibleLots.slice(0, mobileLimit) : visibleLots;
   const remainingMobileLots =
     pageSize === 'ALL' ? Math.max(0, visibleLots.length - mobileLimit) : 0;
 
-  // Group lots by planter for the "By Planter" mobile accordion view
   const planterGroups = useMemo(() => {
     const map = new Map();
     for (const lot of visibleLots) {
@@ -148,13 +140,15 @@ export default function PlanterTableView({
           contactNumber: lot.contactNumber,
           lots: [],
           totalHa: 0,
+          cutHa: 0,
           topLot: lot,
         });
       }
       const g = map.get(key);
       g.lots.push(lot);
       g.totalHa += Number(lot.areaHa) || 0;
-      if ((lot.statusPriority || 99) < (g.topLot.statusPriority || 99)) {
+      g.cutHa += Number(lot.harvestedAreaHa) || 0;
+      if ((lot.statusPriority ?? 99) < (g.topLot.statusPriority ?? 99)) {
         g.topLot = lot;
       }
     }
@@ -229,7 +223,6 @@ export default function PlanterTableView({
 
   const visibleHa = visibleLots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0);
 
-  // Renders a single compact mobile card (takes ~45% less vertical height)
   const renderCompactMobileCard = (lot, hidePlanterHeader = false) => {
     const styles = getStatusStyles(lot.status);
     const isChecked = !isReadOnly && selectedIds.includes(lot.id);
@@ -241,11 +234,13 @@ export default function PlanterTableView({
     const lkgVal = lot.lkgTc ?? lot.lkg_tc;
     const hasTons = hasNumber(tonsVal);
     const hasLkg = hasNumber(lkgVal);
+    const prog = Number(lot.harvestProgress) || 0;
+    const cutHa = Number(lot.harvestedAreaHa) || 0;
 
     const statusText = String(lot.status || '');
     const timelineTone = /due|ready/i.test(statusText)
       ? 'text-emerald-600 dark:text-emerald-400'
-      : /upcoming/i.test(statusText)
+      : /upcoming|partial/i.test(statusText)
       ? 'text-amber-600 dark:text-amber-400'
       : /later|planned/i.test(statusText)
       ? 'text-sky-600 dark:text-sky-400'
@@ -262,11 +257,9 @@ export default function PlanterTableView({
             : 'border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900')
         }
       >
-        {/* Left status accent bar */}
         <span aria-hidden="true" className={'absolute left-0 inset-y-0 w-1 ' + styles.dot} />
 
         <div className="pl-3.5 pr-3 py-2.5 space-y-1.5">
-          {/* Row 1: Checkbox + Planter/Lot + Status Badge + Call Button */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               {!isReadOnly && (
@@ -335,7 +328,6 @@ export default function PlanterTableView({
             </div>
           </div>
 
-          {/* Row 2: Location + Association */}
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-1 min-w-0 truncate">
               <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
@@ -350,7 +342,21 @@ export default function PlanterTableView({
             )}
           </div>
 
-          {/* Row 3: Compact Single-Line Metrics Bar (Area + Harvest + Tons/LKG + Admin Quick Actions) */}
+          {prog > 0 && (
+            <div className="pt-1 space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  style={{ width: `${Math.min(100, prog)}%` }}
+                  className={prog >= 100 ? 'h-full bg-slate-500' : 'h-full bg-gradient-to-r from-emerald-500 to-amber-500'}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                <span>{cutHa.toFixed(2)} / {Number(lot.areaHa).toFixed(2)} ha cut ({prog}%)</span>
+                <span>{(Number(lot.areaHa) - cutHa).toFixed(2)} ha left</span>
+              </div>
+            </div>
+          )}
+
           <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] tabular-nums">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span className="font-extrabold text-slate-900 dark:text-white text-[13.5px]">
@@ -419,7 +425,6 @@ export default function PlanterTableView({
 
   return (
     <div className="shrink-0 lg:shrink lg:flex-1 lg:min-h-0 flex flex-col gap-2">
-      {/* Bulk Selection Action Bar (Admin Only) */}
       {!isReadOnly && selectedIds.length > 0 && (
         <form
           onSubmit={handleApplyBulkDate}
@@ -483,9 +488,7 @@ export default function PlanterTableView({
         </form>
       )}
 
-      {/* Fixed-Height Flex Enterprise Table Card */}
       <div className="shrink-0 lg:shrink lg:flex-1 lg:min-h-0 flex flex-col bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-xs">
-        {/* Phones & tablets: Sticky Header with Compact vs. Group-by-Planter toggle */}
         <div className="lg:hidden">
           <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 text-[12px]">
             <div className="flex items-center gap-2.5">
@@ -505,7 +508,6 @@ export default function PlanterTableView({
               </span>
             </div>
 
-            {/* Segmented Mobile View Switcher: Compact List vs. Group by Planter */}
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900 text-[11px] font-semibold">
               <button
                 type="button"
@@ -536,7 +538,6 @@ export default function PlanterTableView({
             </div>
           </div>
 
-          {/* View 1: Compact Mobile Cards */}
           {mobileLayout === 'compact' && (
             <>
               <ul className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50/70 dark:bg-slate-950/30">
@@ -564,7 +565,6 @@ export default function PlanterTableView({
             </>
           )}
 
-          {/* View 2: Grouped by Planter Accordion (Cuts scrolling by ~50%) */}
           {mobileLayout === 'grouped' && (
             <ul className="p-2.5 space-y-2 bg-slate-50/70 dark:bg-slate-950/30">
               {planterGroups.map((group) => {
@@ -606,6 +606,11 @@ export default function PlanterTableView({
                           <span className="font-bold text-emerald-700 dark:text-emerald-400">
                             {formatNumber(group.totalHa, 2)} ha total
                           </span>
+                          {group.cutHa > 0 && (
+                            <span className="font-bold text-amber-700 dark:text-amber-400">
+                              • {formatNumber(group.cutHa, 2)} ha cut
+                            </span>
+                          )}
                           {group.association && <span>• {group.association}</span>}
                         </div>
                       </div>
@@ -654,7 +659,7 @@ export default function PlanterTableView({
           )}
         </div>
 
-        {/* Desktop Table View: Tightened numeric column widths so there is no excess horizontal gap */}
+        {/* Desktop Table View with Dedicated Harvest Progress Column */}
         <div className="hidden lg:block flex-1 min-h-0 overflow-x-auto overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-[0_1px_0_0_rgba(226,232,240,1)] dark:shadow-[0_1px_0_0_rgba(51,65,85,1)] text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
@@ -671,10 +676,7 @@ export default function PlanterTableView({
                 )}
                 <th
                   onClick={() => handleSortHeader('id')}
-                  className={
-                    cellPad +
-                    ' w-24 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-24 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Lot ID</span>
@@ -683,10 +685,7 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('planter')}
-                  className={
-                    cellPad +
-                    ' group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors'
-                  }
+                  className={cellPad + ' group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Planter & Contact</span>
@@ -695,10 +694,7 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('association')}
-                  className={
-                    cellPad +
-                    ' w-20 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-20 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Assoc.</span>
@@ -707,10 +703,7 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('location')}
-                  className={
-                    cellPad +
-                    ' group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors'
-                  }
+                  className={cellPad + ' group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Hacienda & Location</span>
@@ -719,10 +712,7 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('area')}
-                  className={
-                    cellPad +
-                    ' w-24 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-24 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center justify-end gap-1 w-full">
                     <span>Hectarage</span>
@@ -730,11 +720,17 @@ export default function PlanterTableView({
                   </div>
                 </th>
                 <th
+                  onClick={() => handleSortHeader('progress')}
+                  className={cellPad + ' w-36 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
+                >
+                  <div className="inline-flex items-center gap-1">
+                    <span>Harvest Progress</span>
+                    {renderSortIcon('progress')}
+                  </div>
+                </th>
+                <th
                   onClick={() => handleSortHeader('tonsNetCane')}
-                  className={
-                    cellPad +
-                    ' w-28 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-24 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center justify-end gap-1 w-full">
                     <span>Net Cane</span>
@@ -743,25 +739,16 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('lkgTc')}
-                  className={
-                    cellPad +
-                    ' w-20 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-20 text-right group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center justify-end gap-1 w-full">
                     <span>LKG/TC</span>
                     {renderSortIcon('lkgTc')}
                   </div>
                 </th>
-                <th className={cellPad + ' w-40 hidden xl:table-cell whitespace-nowrap'}>
-                  <span>Coordinates (Lat, Lng)</span>
-                </th>
                 <th
                   onClick={() => handleSortHeader('harvestDate')}
-                  className={
-                    cellPad +
-                    ' w-40 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-36 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Harvest Date</span>
@@ -770,10 +757,7 @@ export default function PlanterTableView({
                 </th>
                 <th
                   onClick={() => handleSortHeader('status')}
-                  className={
-                    cellPad +
-                    ' w-32 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'
-                  }
+                  className={cellPad + ' w-32 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
                 >
                   <div className="inline-flex items-center gap-1">
                     <span>Status</span>
@@ -798,6 +782,8 @@ export default function PlanterTableView({
                 const lkgVal = lot.lkgTc ?? lot.lkg_tc;
                 const hasTons = hasNumber(tonsVal);
                 const hasLkg = hasNumber(lkgVal);
+                const prog = Number(lot.harvestProgress) || 0;
+                const cutHa = Number(lot.harvestedAreaHa) || 0;
 
                 return (
                   <tr
@@ -838,13 +824,7 @@ export default function PlanterTableView({
                         {lot.planter}
                       </div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
-                        {hasContact ? (
-                          lot.contactNumber
-                        ) : (
-                          <span className="font-sans text-slate-400 dark:text-slate-600">
-                            —
-                          </span>
-                        )}
+                        {hasContact ? lot.contactNumber : <span className="font-sans text-slate-400 dark:text-slate-600">—</span>}
                       </div>
                     </td>
 
@@ -869,24 +849,44 @@ export default function PlanterTableView({
                     <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
                       <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-tight">
                         {Number(lot.areaHa).toFixed(2)}{' '}
-                        <span className="text-[11px] font-medium text-slate-500">
-                          ha
-                        </span>
+                        <span className="text-[11px] font-medium text-slate-500">ha</span>
                       </div>
+                    </td>
+
+                    {/* Dedicated Harvest Progress Column */}
+                    <td className={cellPad + ' whitespace-nowrap tabular-nums'}>
+                      {prog > 0 ? (
+                        <div className="w-32 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span className="text-amber-700 dark:text-amber-400">
+                              {prog}% cut
+                            </span>
+                            <span className="text-slate-600 dark:text-slate-300 font-mono text-[10.5px]">
+                              {cutHa.toFixed(2)}/{Number(lot.areaHa).toFixed(2)} ha
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div
+                              style={{ width: `${Math.min(100, prog)}%` }}
+                              className={prog >= 100 ? 'h-full bg-slate-500' : 'h-full bg-gradient-to-r from-emerald-500 to-amber-500'}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500 text-[11px]">
+                          0% (Not cut)
+                        </span>
+                      )}
                     </td>
 
                     <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
                       {hasTons ? (
                         <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-tight">
                           {formatNumber(tonsVal, 2)}{' '}
-                          <span className="text-[11px] font-medium text-slate-500">
-                            MT
-                          </span>
+                          <span className="text-[11px] font-medium text-slate-500">MT</span>
                         </div>
                       ) : (
-                        <span className="text-slate-400 dark:text-slate-500 text-[11px]">
-                          —
-                        </span>
+                        <span className="text-slate-400 dark:text-slate-500 text-[11px]">—</span>
                       )}
                     </td>
 
@@ -896,16 +896,8 @@ export default function PlanterTableView({
                           {formatNumber(lkgVal, 3)}
                         </div>
                       ) : (
-                        <span className="text-slate-400 dark:text-slate-500 text-[11px]">
-                          —
-                        </span>
+                        <span className="text-slate-400 dark:text-slate-500 text-[11px]">—</span>
                       )}
-                    </td>
-
-                    <td className={cellPad + ' whitespace-nowrap hidden xl:table-cell'}>
-                      <span className="inline-block font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 px-2 py-1 rounded-md border border-slate-200/70 dark:border-slate-700/70">
-                        {lot.latitude.toFixed(5)}°, {lot.longitude.toFixed(5)}°
-                      </span>
                     </td>
 
                     <td className={cellPad + ' whitespace-nowrap tabular-nums'}>
@@ -946,9 +938,7 @@ export default function PlanterTableView({
                         <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() =>
-                              onQuickScheduleCut && onQuickScheduleCut(lot)
-                            }
+                            onClick={() => onQuickScheduleCut && onQuickScheduleCut(lot)}
                             className={
                               'min-w-[82px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ' +
                               (lot.plannedHarvestDate
@@ -975,7 +965,6 @@ export default function PlanterTableView({
           </table>
         </div>
 
-        {/* Pinned Card Footer for Pagination */}
         <div className="shrink-0 px-4 py-2 bg-slate-50/90 dark:bg-slate-800/70 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 text-slate-500 dark:text-slate-400">
             <span>

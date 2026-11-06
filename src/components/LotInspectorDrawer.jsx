@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Calendar,
@@ -13,6 +13,8 @@ import {
   Building2,
   ExternalLink,
   Scale,
+  Plus,
+  Scissors,
 } from 'lucide-react';
 import {
   getStatusStyles,
@@ -22,20 +24,19 @@ import {
   harvestPickerFromLot,
   harvestPayloadFromPicker,
   describeHarvestPlan,
+  normalizeHarvestEntries,
 } from '../utils/caneCalculations';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 
-/* ---------- Small helpers ---------- */
-
 const INPUT_CLASS =
-  'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
+  'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
 
 const BTN_BASE =
   'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40';
 const BTN_PRIMARY = BTN_BASE + ' bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm';
 const BTN_SECONDARY =
   BTN_BASE +
-  ' bg-white border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50';
+  ' bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700';
 
 function formatDate(iso) {
   if (!iso) return '';
@@ -45,14 +46,12 @@ function formatDate(iso) {
     : d.toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-// Readable text for a saved harvest plan (exact date or week of month)
 function planText(harvest) {
   return harvest.precision === 'week'
     ? describeHarvestPlan(harvest)
     : formatDate(harvest.scheduledDate);
 }
 
-// True when a numeric field (Tons Net Cane, LKG/TC) has a real value
 function hasNumber(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 }
@@ -61,7 +60,6 @@ function formatNumber(value, maxDecimals = 2) {
   return Number(value).toLocaleString('en-PH', { maximumFractionDigits: maxDecimals });
 }
 
-// Blank or invalid input -> null (so "not entered yet" is saved as empty, not 0)
 function parseOptionalNumber(value) {
   const text = String(value ?? '').trim();
   if (text === '') return null;
@@ -74,10 +72,9 @@ function hasPhone(value) {
   return v !== '' && v !== 'not provided';
 }
 
-// A titled card that groups related information
 function Section({ title, icon: Icon, onEdit, children }) {
   return (
-    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white">
+    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
       <div className="flex items-center justify-between px-4 pt-3.5 pb-1">
         <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
           {Icon && <Icon className="w-3.5 h-3.5 text-emerald-600" />}
@@ -87,7 +84,7 @@ function Section({ title, icon: Icon, onEdit, children }) {
           <button
             type="button"
             onClick={onEdit}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800"
           >
             <Pencil className="w-3 h-3" />
             Edit
@@ -99,7 +96,6 @@ function Section({ title, icon: Icon, onEdit, children }) {
   );
 }
 
-// One "label ... value" line inside a Section
 function Row({ label, children }) {
   return (
     <div className="flex items-baseline justify-between gap-4 px-4 py-2.5 border-t border-slate-100 dark:border-slate-800/70 first:border-t-0">
@@ -111,7 +107,6 @@ function Row({ label, children }) {
   );
 }
 
-// A labelled form field
 function Field({ id, label, optional, hint, children }) {
   return (
     <div>
@@ -127,8 +122,6 @@ function Field({ id, label, optional, hint, children }) {
     </div>
   );
 }
-
-/* ---------- Component ---------- */
 
 export default function LotInspectorDrawer({
   lot,
@@ -146,6 +139,15 @@ export default function LotInspectorDrawer({
   const [isEditingInfo, setIsEditingInfo] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savedBanner, setSavedBanner] = useState('');
+
+  const [isCutFormOpen, setIsCutFormOpen] = useState(false);
+  const [cutForm, setCutForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    areaHa: '',
+    tonsNetCane: '',
+    lkgTc: '',
+    notes: '',
+  });
 
   const [editForm, setEditForm] = useState({
     planter: '',
@@ -201,6 +203,7 @@ export default function LotInspectorDrawer({
       setIsEditingInfo(Boolean(initialEditMode && !isReadOnly));
       setActiveTab(!isReadOnly && initialTab === 'dispatch' ? 'dispatch' : 'overview');
       setConfirmDelete(false);
+      setIsCutFormOpen(false);
       setPlan(harvestPickerFromLot(lot));
       setEditPlan(harvestPickerFromLot(lot));
       setHarvestNotes(lot.harvestNotes || '');
@@ -212,13 +215,14 @@ export default function LotInspectorDrawer({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && lot) {
         if (confirmDelete) setConfirmDelete(false);
+        else if (isCutFormOpen) setIsCutFormOpen(false);
         else if (isEditingInfo) setIsEditingInfo(false);
         else onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lot, isEditingInfo, confirmDelete, onClose]);
+  }, [lot, isEditingInfo, isCutFormOpen, confirmDelete, onClose]);
 
   if (!renderedLot) return null;
 
@@ -226,6 +230,12 @@ export default function LotInspectorDrawer({
   const contactOk = hasPhone(renderedLot.contactNumber);
   const lat = Number(renderedLot.latitude);
   const lng = Number(renderedLot.longitude);
+
+  const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
+  const totalAreaHa = Number(renderedLot.areaHa) || 0;
+  const harvestedHa = Number(renderedLot.harvestedAreaHa) || 0;
+  const remainingHa = Number(Math.max(0, totalAreaHa - harvestedHa).toFixed(2));
+  const progressPct = Number(renderedLot.harvestProgress) || 0;
 
   const setField = (key) => (e) =>
     setEditForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -237,6 +247,63 @@ export default function LotInspectorDrawer({
   const flashBanner = (text) => {
     setSavedBanner(text);
     setTimeout(() => setSavedBanner(''), 3500);
+  };
+
+  const persistHarvestEntries = (nextEntries, bannerMessage) => {
+    if (isReadOnly) return;
+    onSaveDispatch(renderedLot.id, {
+      scheduledDate: renderedLot.plannedHarvestDate || null,
+      precision: renderedLot.harvestPrecision || 'exact',
+      week: renderedLot.harvestWeek || null,
+      notes: renderedLot.harvestNotes || '',
+      contactNumber: renderedLot.contactNumber,
+      association: renderedLot.association,
+      barangay: renderedLot.barangay,
+      city: renderedLot.city,
+      harvestEntries: nextEntries,
+    });
+    flashBanner(bannerMessage);
+  };
+
+  const handleOpenCutForm = () => {
+    const defaultCutHa =
+      remainingHa > 0 ? Number((remainingHa / 2).toFixed(2)) : Number((totalAreaHa / 2).toFixed(2));
+    setCutForm({
+      date: new Date().toISOString().slice(0, 10),
+      areaHa: String(defaultCutHa > 0 ? defaultCutHa : ''),
+      tonsNetCane: '',
+      lkgTc: '',
+      notes: '',
+    });
+    setIsCutFormOpen(true);
+  };
+
+  const handleAddHarvestCut = () => {
+    if (isReadOnly) return;
+    const cutHa = parseFloat(cutForm.areaHa);
+    if (!Number.isFinite(cutHa) || cutHa <= 0) return;
+
+    const newEntry = {
+      id: `cut-${Date.now()}`,
+      date: cutForm.date || new Date().toISOString().slice(0, 10),
+      areaHa: Number(cutHa.toFixed(2)),
+      tonsNetCane: parseOptionalNumber(cutForm.tonsNetCane),
+      lkgTc: parseOptionalNumber(cutForm.lkgTc),
+      notes: cutForm.notes.trim(),
+    };
+
+    const nextEntries = [...entries, newEntry];
+    setIsCutFormOpen(false);
+    persistHarvestEntries(
+      nextEntries,
+      `Logged ${newEntry.areaHa.toFixed(2)} ha harvest cut.`
+    );
+  };
+
+  const handleRemoveHarvestCut = (entryId) => {
+    if (isReadOnly) return;
+    const nextEntries = entries.filter((e) => e.id !== entryId);
+    persistHarvestEntries(nextEntries, 'Removed harvest log entry.');
   };
 
   const handleSaveInfoSubmit = (e) => {
@@ -266,6 +333,7 @@ export default function LotInspectorDrawer({
       areaHa: newArea,
       tonsNetCane: parseOptionalNumber(editForm.tonsNetCane),
       lkgTc: parseOptionalNumber(editForm.lkgTc),
+      harvestEntries: entries,
       plannedHarvestDate: harvest.scheduledDate,
       harvestPrecision: harvest.precision,
       harvestWeek: harvest.week,
@@ -300,6 +368,7 @@ export default function LotInspectorDrawer({
       association: renderedLot.association,
       barangay: renderedLot.barangay,
       city: renderedLot.city,
+      harvestEntries: entries,
     });
     flashBanner(
       harvest.scheduledDate
@@ -322,6 +391,7 @@ export default function LotInspectorDrawer({
       association: renderedLot.association,
       barangay: renderedLot.barangay,
       city: renderedLot.city,
+      harvestEntries: entries,
     });
     flashBanner('Harvest date cleared.');
   };
@@ -334,8 +404,8 @@ export default function LotInspectorDrawer({
   const tabClass = (isActive) =>
     'h-9 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all ' +
     (isActive
-      ? 'bg-white text-slate-900 shadow-sm'
-      : 'text-slate-500 hover:text-slate-800');
+      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200');
 
   return (
     <div
@@ -374,7 +444,7 @@ export default function LotInspectorDrawer({
                 }
               >
                 <span className={'w-1.5 h-1.5 rounded-full ' + styles.dot} />
-                {renderedLot.status}
+                {renderedLot.statusBadgeLabel || renderedLot.status}
               </span>
               {isReadOnly && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -422,7 +492,7 @@ export default function LotInspectorDrawer({
           </div>
         </header>
 
-        {/* ---------- Tabs (hidden in read-only mode since Overview shows all info) ---------- */}
+        {/* ---------- Tabs ---------- */}
         {!isReadOnly && (
           <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
             <div
@@ -450,8 +520,8 @@ export default function LotInspectorDrawer({
                 }}
                 className={tabClass(activeTab === 'dispatch')}
               >
-                <Calendar className="w-4 h-4" />
-                <span>Harvest date</span>
+                <Scissors className="w-4 h-4" />
+                <span>Harvest & Cut Log</span>
               </button>
             </div>
           </div>
@@ -469,11 +539,248 @@ export default function LotInspectorDrawer({
             </div>
           )}
 
+          {/* ALWAYS-VISIBLE HARVEST PROGRESS & PARTIAL CUT LOGGER CARD */}
+          <section className="rounded-2xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/35 dark:bg-slate-800/60 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+                <Scissors className="w-3.5 h-3.5 text-amber-600" />
+                <span>Partial Harvest Progress</span>
+              </h3>
+              <span
+                className={
+                  'text-xs font-extrabold px-2 py-0.5 rounded-full border tabular-nums ' +
+                  (progressPct >= 100
+                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300'
+                    : progressPct > 0
+                    ? 'bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 border-amber-300'
+                    : 'bg-white dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700')
+                }
+              >
+                {progressPct}% harvested
+              </span>
+            </div>
+
+            <div>
+              <div className="h-2.5 w-full rounded-full bg-white dark:bg-slate-900 overflow-hidden border border-slate-200/80 dark:border-slate-700">
+                <div
+                  style={{ width: `${Math.min(100, progressPct)}%` }}
+                  className={
+                    'h-full transition-all duration-300 ' +
+                    (progressPct >= 100
+                      ? 'bg-slate-500'
+                      : 'bg-gradient-to-r from-emerald-500 to-amber-500')
+                  }
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-xs tabular-nums">
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {harvestedHa.toFixed(2)} / {totalAreaHa.toFixed(2)} ha cut
+                </span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {remainingHa > 0 ? `${remainingHa.toFixed(2)} ha remaining` : '100% Completed'}
+                </span>
+              </div>
+            </div>
+
+            {entries.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Logged Cuts ({entries.length})
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+                  {entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-3 py-2 flex items-start justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums">
+                          <span>{formatDate(entry.date)}</span>
+                          <span>—</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                            {Number(entry.areaHa).toFixed(2)} ha
+                          </span>
+                          {hasNumber(entry.tonsNetCane) && (
+                            <span className="text-slate-600 dark:text-slate-300">
+                              · {formatNumber(entry.tonsNetCane, 2)} MT
+                            </span>
+                          )}
+                          {hasNumber(entry.lkgTc) && (
+                            <span className="text-slate-600 dark:text-slate-300">
+                              · LKG {formatNumber(entry.lkgTc, 3)}
+                            </span>
+                          )}
+                        </div>
+                        {entry.notes && (
+                          <p className="mt-0.5 text-[11px] text-slate-500 break-words">
+                            {entry.notes}
+                          </p>
+                        )}
+                      </div>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveHarvestCut(entry.id)}
+                          title="Delete this harvest cut entry"
+                          className="p-1 rounded text-slate-400 hover:text-rose-600 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!isReadOnly && (
+              <>
+                {isCutFormOpen ? (
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Log Harvest Cut
+                      </span>
+                      <div className="flex items-center gap-1 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCutForm((p) => ({
+                              ...p,
+                              areaHa: String(Number((totalAreaHa / 2).toFixed(2))),
+                            }))
+                          }
+                          className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-bold"
+                        >
+                          50% ({Number((totalAreaHa / 2).toFixed(2))} ha)
+                        </button>
+                        {remainingHa > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCutForm((p) => ({
+                                ...p,
+                                areaHa: String(remainingHa),
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold"
+                          >
+                            All Remaining ({remainingHa} ha)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Cut Date
+                        </label>
+                        <input
+                          type="date"
+                          value={cutForm.date}
+                          onChange={(e) => setCutForm((p) => ({ ...p, date: e.target.value }))}
+                          className={INPUT_CLASS + ' h-9 text-xs'}
+                        />
+                      </div>
+                      <div>
+                        <label className="block mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Hectares Cut (ha)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={totalAreaHa}
+                          placeholder="e.g. 0.33"
+                          value={cutForm.areaHa}
+                          onChange={(e) => setCutForm((p) => ({ ...p, areaHa: e.target.value }))}
+                          className={INPUT_CLASS + ' h-9 text-xs tabular-nums'}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Tons Net Cane (MT) <span className="font-normal text-slate-400">Opt</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          value={cutForm.tonsNetCane}
+                          onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value }))}
+                          className={INPUT_CLASS + ' h-9 text-xs tabular-nums'}
+                        />
+                      </div>
+                      <div>
+                        <label className="block mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          LKG/TC <span className="font-normal text-slate-400">Opt</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          value={cutForm.lkgTc}
+                          onChange={(e) => setCutForm((p) => ({ ...p, lkgTc: e.target.value }))}
+                          className={INPUT_CLASS + ' h-9 text-xs tabular-nums'}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Notes <span className="font-normal text-slate-400">Optional</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. North half cut first"
+                        value={cutForm.notes}
+                        onChange={(e) => setCutForm((p) => ({ ...p, notes: e.target.value }))}
+                        className={INPUT_CLASS + ' h-9 text-xs'}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setIsCutFormOpen(false)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddHarvestCut}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Save Harvest Cut</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleOpenCutForm}
+                    className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Log Harvest Cut (Partial or Full)</span>
+                  </button>
+                )}
+              </>
+            )}
+          </section>
+
           {/* Details: view */}
           {(activeTab === 'overview' || isReadOnly) && !isEditingInfo && (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 p-4">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-4">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                     <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                     Planned harvest
@@ -488,14 +795,14 @@ export default function LotInspectorDrawer({
                       renderedLot.plannedHarvestDate ||
                       'Not scheduled'}
                   </p>
-                  {renderedLot.plannedHarvestDate && renderedLot.harvestTimelineLabel && (
+                  {renderedLot.harvestTimelineLabel && (
                     <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                       {renderedLot.harvestTimelineLabel}
                     </p>
                   )}
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 p-4">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-4">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                     <Layers className="w-3.5 h-3.5 text-indigo-600" />
                     Field area
@@ -503,9 +810,11 @@ export default function LotInspectorDrawer({
                   <p className="mt-2 text-lg font-bold leading-tight text-slate-900 dark:text-white tabular-nums">
                     {renderedLot.areaHa} <span className="text-sm font-semibold text-slate-500">ha</span>
                   </p>
-                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    ~{Number(renderedLot.estimatedTons || 0).toLocaleString()} MT estimated cane
-                  </p>
+                  {progressPct > 0 && (
+                    <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                      {harvestedHa.toFixed(2)} ha cut ({progressPct}%)
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -797,12 +1106,12 @@ export default function LotInspectorDrawer({
             </form>
           )}
 
-          {/* Harvest date tab */}
+          {/* Harvest & Cut Log tab */}
           {!isReadOnly && activeTab === 'dispatch' && (
             <form
               id="lot-harvest-form"
               onSubmit={handleHarvestDateSubmit}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white p-4 space-y-4"
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4"
             >
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -816,7 +1125,7 @@ export default function LotInspectorDrawer({
               </div>
 
               {renderedLot.plannedHarvestDate && (
-                <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
                   Currently set to{' '}
                   <strong className="text-slate-900 dark:text-white">
                     {renderedLot.formattedHarvestDate || formatDate(renderedLot.plannedHarvestDate)}
@@ -846,7 +1155,7 @@ export default function LotInspectorDrawer({
           )}
         </div>
 
-        {/* ---------- Footer: actions always stay in view ---------- */}
+        {/* ---------- Footer ---------- */}
         <footer className="shrink-0 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
           {isReadOnly ? (
             <div className="flex items-center justify-between gap-3">

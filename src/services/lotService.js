@@ -4,6 +4,7 @@ import {
   computeCropAgeMonths,
   computeCentroidLatLng,
   buildPolygonFromLatLng,
+  normalizeHarvestEntries,
 } from '../utils/caneCalculations';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
@@ -38,13 +39,9 @@ export function saveKnownDbLotIds(ids = []) {
   } catch {}
 }
 
-// Required once in the Supabase SQL editor so merged lots can store every slice:
-//   alter table farm_lots add column if not exists multi_coordinates jsonb;
 export const MULTI_COORDINATES_SQL =
   'alter table farm_lots add column if not exists multi_coordinates jsonb;';
 
-// One shared Supabase client for the whole app (created in supabaseClient.js),
-// so the login session is the same everywhere.
 export const supabase = sharedSupabase;
 
 export function safeJsonParse(raw, fallback = null) {
@@ -56,8 +53,6 @@ export function safeJsonParse(raw, fallback = null) {
   }
 }
 
-// Accepts an array (or JSON string) of rings. Returns an array of valid rings
-// when there are 2+ of them, otherwise null (a single ring is just `coordinates`).
 export function normalizeMultiCoordinates(raw) {
   const parsed = typeof raw === 'string' ? safeJsonParse(raw, null) : raw;
   if (!Array.isArray(parsed)) return null;
@@ -130,8 +125,6 @@ export function enqueuePendingOperation(op) {
   return next;
 }
 
-// Also looks at IDs that were absorbed by a merge, so a freshly registered lot
-// can never reuse an ID that is hidden by the absorbed list.
 export function getAllKnownLotIds(existingLots = []) {
   const cached = loadCachedLots().lots || [];
   const pending = getPendingOperations() || [];
@@ -234,7 +227,6 @@ function parseCoordinates(row, labelPos, areaHa) {
   return fallback ? fallback.coordinates : null;
 }
 
-// Optional numeric field (Tons Net Cane, LKG/TC): blank or invalid -> null
 function toOptionalNumber(value) {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
@@ -265,8 +257,6 @@ function fromSqlRow(row) {
     longitude: row.longitude ?? labelPos?.lng,
   });
 
-  // Merged lots: every slice ring lives in the multi_coordinates column
-  // (camelCase `multiCoordinates` is what cached / queued lots already use).
   const multiCoordinates = normalizeMultiCoordinates(
     row.multi_coordinates ??
       row.multiCoordinates ??
@@ -304,8 +294,6 @@ function fromSqlRow(row) {
     fallbackSeed.city ??
     'Silay City';
 
-  // Stored inside the label_pos JSON (same place as contactNumber / association),
-  // so no new database column is needed.
   const tonsNetCane = toOptionalNumber(
     row.tonsNetCane ?? row.tons_net_cane ?? labelPos?.tonsNetCane ?? dispatchObj?.tonsNetCane
   );
@@ -313,11 +301,27 @@ function fromSqlRow(row) {
     row.lkgTc ?? row.lkg_tc ?? labelPos?.lkgTc ?? dispatchObj?.lkgTc
   );
 
+  // Which copy of the harvest cuts to trust. The app writes cuts into `dispatch`, but the
+  // table also has a legacy `harvest_entries` column that is usually just an empty []. The
+  // old code read that column first, and because [] is not null it always won, so saved cuts
+  // looked lost after a refresh. Order now: app-shaped lot (cache / pending) -> dispatch
+  // (authoritative, even when empty) -> legacy column (only if it has data) -> label_pos.
+  const pickHarvestEntries = () => {
+    if (row.harvestEntries !== undefined && row.harvestEntries !== null) {
+      return row.harvestEntries;
+    }
+    const d = dispatchObj?.harvestEntries;
+    if (Array.isArray(d) || (typeof d === 'string' && d.trim())) return d;
+    const legacy = normalizeHarvestEntries(row.harvest_entries);
+    if (legacy.length > 0) return legacy;
+    return labelPos?.harvestEntries ?? [];
+  };
+  const harvestEntries = normalizeHarvestEntries(pickHarvestEntries());
+
   const plannedHarvestDate =
     row.plannedHarvestDate ?? dispatchObj?.scheduledDate ?? null;
   const harvestNotes =
     row.harvestNotes ?? dispatchObj?.notes ?? dispatchObj?.brigadeLeader ?? '';
-  // "week" = the planter only gave a week of the month (stored date = first day of that week)
   const harvestPrecision =
     (row.harvestPrecision ?? dispatchObj?.precision) === 'week' ? 'week' : 'exact';
   const harvestWeek =
@@ -340,6 +344,7 @@ function fromSqlRow(row) {
     expectedTcHa: Number(row.expected_tc_ha ?? row.expectedTcHa ?? 75),
     tonsNetCane,
     lkgTc,
+    harvestEntries,
     plantingDate,
     cropAgeMonths,
     plannedHarvestDate,
@@ -359,6 +364,7 @@ function fromSqlRow(row) {
       association,
       barangay,
       city,
+      harvestEntries,
     },
   };
 }
@@ -392,13 +398,22 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
           pendingSync: true,
         });
       } else if (type === 'UPDATE_DISPATCH') {
+        const nextEntries =
+          payload.dispatch?.harvestEntries !== undefined
+            ? normalizeHarvestEntries(payload.dispatch.harvestEntries)
+            : current.harvestEntries;
         lotMap.set(lotId, {
           ...current,
-          plannedHarvestDate: payload.dispatch?.scheduledDate ?? null,
-          harvestPrecision: payload.dispatch?.precision === 'week' ? 'week' : 'exact',
-          harvestWeek: payload.dispatch?.precision === 'week' ? payload.dispatch?.week ?? null : null,
-          harvestNotes: payload.dispatch?.notes ?? '',
-          dispatch: { ...current.dispatch, ...payload.dispatch },
+          plannedHarvestDate: payload.dispatch?.scheduledDate ?? current.plannedHarvestDate ?? null,
+          harvestPrecision:
+            payload.dispatch?.precision === 'week' ? 'week' : 'exact',
+          harvestWeek:
+            payload.dispatch?.precision === 'week'
+              ? payload.dispatch?.week ?? null
+              : null,
+          harvestNotes: payload.dispatch?.notes ?? current.harvestNotes ?? '',
+          harvestEntries: nextEntries,
+          dispatch: { ...current.dispatch, ...payload.dispatch, harvestEntries: nextEntries },
           pendingSync: true,
         });
       }
@@ -409,15 +424,12 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 2200) {
-  // Attach the signed-in user's token so the Express API can verify who is calling.
   const headers = new Headers(options.headers || {});
   try {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
     if (token) headers.set('Authorization', `Bearer ${token}`);
-  } catch {
-    // no session available: send the request without a token (the server will reject it)
-  }
+  } catch {}
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -436,7 +448,8 @@ function formatSupabaseError(error) {
   if (error.code === '23505') {
     return 'Lot ID already exists (PK conflict 23505). Please use the next sequential ID.';
   }
-  return error.message || String(error);
+  const base = error.message || String(error);
+  return error.code ? `${base} (code ${error.code})` : base;
 }
 
 export async function fetchAllLots() {
@@ -509,6 +522,7 @@ export async function createFarmLot(newLot) {
   let finalId = nextAvailableLotId(newLot.id);
 
   const normalizedMulti = normalizeMultiCoordinates(newLot.multiCoordinates);
+  const normalizedEntries = normalizeHarvestEntries(newLot.harvestEntries);
 
   const metaPayload = {
     lat: Number(newLot.latitude) || 10.8185,
@@ -519,6 +533,7 @@ export async function createFarmLot(newLot) {
     city: newLot.city || 'Silay City',
     tonsNetCane: toOptionalNumber(newLot.tonsNetCane),
     lkgTc: toOptionalNumber(newLot.lkgTc),
+    harvestEntries: normalizedEntries,
     ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
@@ -531,6 +546,7 @@ export async function createFarmLot(newLot) {
     association: newLot.association || 'APSSI',
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
+    harvestEntries: normalizedEntries,
     ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
@@ -597,25 +613,20 @@ export async function createFarmLot(newLot) {
     }
   }
 
+  // Supabase is the source of truth for reads. If it rejected this write, do NOT
+  // report success from the Express fallback: the next refresh would read Supabase
+  // again and the change would silently disappear. Fail so it is queued and shown.
+  if (supabase) {
+    console.error('[CaneReadyPH] create failed:', supabaseError);
+    return { ok: false, id: finalId, error: supabaseError || 'Failed to save lot', source: 'Supabase Cloud DB' };
+  }
+
   try {
     const res = await fetchWithTimeout(`${API_URL}/lots`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...newLot, id: finalId }),
     });
-    if (res.status === 409) {
-      saveKnownDbLotIds([finalId]);
-      finalId = nextAvailableLotId(finalId, [finalId]);
-      const retryRes = await fetchWithTimeout(`${API_URL}/lots`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newLot, id: finalId }),
-      });
-      if (retryRes.ok) {
-        saveKnownDbLotIds([finalId]);
-        return { ok: true, id: finalId, error: null, source: 'Express API Server' };
-      }
-    }
     if (res.ok) {
       saveKnownDbLotIds([finalId]);
       return { ok: true, id: finalId, error: null, source: 'Express API Server' };
@@ -639,6 +650,7 @@ export async function createFarmLot(newLot) {
 
 export async function updateLotDetails(lotId, updates) {
   let supabaseError = null;
+  const normalizedEntries = normalizeHarvestEntries(updates.harvestEntries);
 
   const metaPayload = {
     lat: Number(updates.latitude) || 10.8185,
@@ -649,6 +661,7 @@ export async function updateLotDetails(lotId, updates) {
     city: updates.city || 'Silay City',
     tonsNetCane: toOptionalNumber(updates.tonsNetCane),
     lkgTc: toOptionalNumber(updates.lkgTc),
+    harvestEntries: normalizedEntries,
   };
 
   const dispatchPayload = {
@@ -660,6 +673,7 @@ export async function updateLotDetails(lotId, updates) {
     association: updates.association || 'APSSI',
     barangay: updates.barangay || '',
     city: updates.city || 'Silay City',
+    harvestEntries: normalizedEntries,
   };
 
   const row = {
@@ -679,8 +693,6 @@ export async function updateLotDetails(lotId, updates) {
     dispatch: dispatchPayload,
   };
 
-  // Only touch the multi_coordinates column when the caller explicitly passes it,
-  // so ordinary edits never wipe (or require) the column.
   if (Object.prototype.hasOwnProperty.call(updates, 'multiCoordinates')) {
     row.multi_coordinates = normalizeMultiCoordinates(updates.multiCoordinates);
   }
@@ -705,6 +717,14 @@ export async function updateLotDetails(lotId, updates) {
     } catch (err) {
       supabaseError = err.message;
     }
+  }
+
+  // Supabase is the source of truth for reads. If it rejected this write, do NOT
+  // report success from the Express fallback: the next refresh would read Supabase
+  // again and the change would silently disappear. Fail so it is queued and shown.
+  if (supabase) {
+    console.error('[CaneReadyPH] update failed:', supabaseError);
+    return { ok: false, error: supabaseError || 'Update failed', source: 'Supabase Cloud DB' };
   }
 
   try {
@@ -743,6 +763,7 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     city: existingLot?.city || 'Silay City',
     tonsNetCane: toOptionalNumber(existingLot?.tonsNetCane),
     lkgTc: toOptionalNumber(existingLot?.lkgTc),
+    harvestEntries: normalizeHarvestEntries(existingLot?.harvestEntries),
   };
 
   if (supabase) {
@@ -767,6 +788,14 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     } catch (err) {
       supabaseError = err.message;
     }
+  }
+
+  // Supabase is the source of truth for reads. If it rejected this write, do NOT
+  // report success from the Express fallback: the next refresh would read Supabase
+  // again and the change would silently disappear. Fail so it is queued and shown.
+  if (supabase) {
+    console.error('[CaneReadyPH] boundary failed:', supabaseError);
+    return { ok: false, error: supabaseError || 'Boundary save failed', source: 'Supabase Cloud DB' };
   }
 
   try {
@@ -816,6 +845,14 @@ export async function updateLotDispatch(lotId, dispatchData) {
     }
   }
 
+  // Supabase is the source of truth for reads. If it rejected this write, do NOT
+  // report success from the Express fallback: the next refresh would read Supabase
+  // again and the change would silently disappear. Fail so it is queued and shown.
+  if (supabase) {
+    console.error('[CaneReadyPH] dispatch failed:', supabaseError);
+    return { ok: false, error: supabaseError || 'Harvest schedule save failed', source: 'Supabase Cloud DB' };
+  }
+
   try {
     const res = await fetchWithTimeout(`${API_URL}/lots/${lotId}/dispatch`, {
       method: 'PATCH',
@@ -854,8 +891,6 @@ export async function deleteFarmLot(lotId) {
       if (error) {
         supabaseError = formatSupabaseError(error);
       } else if (!data || data.length === 0) {
-        // 0 rows deleted: either the row is already gone (fine, delete is idempotent)
-        // or RLS blocked it. Check which, so a replayed delete cannot get stuck forever.
         const { data: stillThere, error: checkError } = await supabase
           .from('farm_lots')
           .select('id')
@@ -871,6 +906,14 @@ export async function deleteFarmLot(lotId) {
     } catch (err) {
       supabaseError = err.message;
     }
+  }
+
+  // Supabase is the source of truth for reads. If it rejected this write, do NOT
+  // report success from the Express fallback: the next refresh would read Supabase
+  // again and the change would silently disappear. Fail so it is queued and shown.
+  if (supabase) {
+    console.error('[CaneReadyPH] delete failed:', supabaseError);
+    return { ok: false, error: supabaseError || 'Delete failed', source: 'Supabase Cloud DB' };
   }
 
   try {
@@ -904,8 +947,6 @@ export async function replayPendingOperations() {
   let replayed = 0;
   const remainingOps = [];
   const errors = [];
-  // Lots whose op failed during this replay. An op with `dependsOn` (e.g. deleting a
-  // slice that was merged into another lot) waits until that lot has synced first.
   const failedLotIds = new Set();
 
   for (const op of queue) {
@@ -959,7 +1000,6 @@ export function clearPendingOperations() {
   try {
     Object.keys(localStorage).forEach((key) => {
       const k = key.toLowerCase();
-      // Only touch this app's keys (localhost is shared with other projects).
       if (k.startsWith('caneready_') && (k.includes('pending') || k.includes('cache'))) {
         localStorage.removeItem(key);
       }

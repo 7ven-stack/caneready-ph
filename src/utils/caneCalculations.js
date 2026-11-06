@@ -42,16 +42,39 @@ export function formatHarvestDateReadable(rawDate) {
   });
 }
 
-/* ---------------------------------------------------------------------------
-   Harvest timing: an exact date OR a week of the month.
+function toOptionalNum(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
 
-   Some planters only say "the 2nd week of November". Those lots are stored as
-   precision "week" plus a week number (1-4). The stored date is the FIRST DAY of
-   that week, so sorting and filtering keep working everywhere.
-
-   Weeks are fixed 7-day blocks:  1st = 1-7,  2nd = 8-14,  3rd = 15-21,
-   Last = 22 to the end of the month.
---------------------------------------------------------------------------- */
+export function normalizeHarvestEntries(raw) {
+  let list = raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try { list = JSON.parse(raw); } catch { list = []; }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item, idx) => {
+      if (!item || typeof item !== 'object') return null;
+      const areaHa = Number(item.areaHa);
+      if (!Number.isFinite(areaHa) || areaHa <= 0) return null;
+      const coordinates =
+        Array.isArray(item.coordinates) && item.coordinates.length >= 3
+          ? item.coordinates
+          : null;
+      return {
+        id: String(item.id || ('cut-' + idx + '-' + (item.date || 'log'))),
+        date: String(item.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+        areaHa: Number(areaHa.toFixed(2)),
+        tonsNetCane: toOptionalNum(item.tonsNetCane),
+        lkgTc: toOptionalNum(item.lkgTc),
+        notes: String(item.notes || '').trim(),
+        coordinates,
+      };
+    })
+    .filter(Boolean);
+}
 
 export const HARVEST_WEEKS = [
   { week: 1, label: '1st week', short: '1st' },
@@ -66,7 +89,6 @@ const MONTH_SHORT = [
 ];
 const pad2 = (n) => String(n).padStart(2, '0');
 
-// month is "YYYY-MM", week is 1-4. Returns null when either is invalid.
 export function getWeekWindow(month, week) {
   const m = /^(\d{4})-(\d{2})/.exec(String(month || ''));
   const w = Number(week);
@@ -88,7 +110,6 @@ export function getWeekWindow(month, week) {
   };
 }
 
-// "2nd week of Nov 2026"
 export function formatWeekLabel(month, week) {
   const win = getWeekWindow(month, week);
   const info = HARVEST_WEEKS.find((x) => x.week === Number(week));
@@ -96,14 +117,12 @@ export function formatWeekLabel(month, week) {
   return `${info.label} of ${MONTH_SHORT[win.month - 1]} ${win.year}`;
 }
 
-// "Nov 8–14"
 export function formatWeekRange(month, week) {
   const win = getWeekWindow(month, week);
   if (!win) return '';
   return `${MONTH_SHORT[win.month - 1]} ${win.startDay}–${win.endDay}`;
 }
 
-// Turns a lot into the value the HarvestDatePicker edits
 export function harvestPickerFromLot(lot) {
   const today = new Date();
   const thisMonth = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}`;
@@ -125,7 +144,6 @@ export function harvestPickerFromLot(lot) {
   };
 }
 
-// Turns the picker value into what gets saved: { scheduledDate, precision, week }
 export function harvestPayloadFromPicker(picker) {
   if (picker?.precision === 'week') {
     const win = getWeekWindow(picker.month, picker.week);
@@ -135,7 +153,6 @@ export function harvestPayloadFromPicker(picker) {
   return { scheduledDate: picker?.date || null, precision: 'exact', week: null };
 }
 
-// Short readable text for toasts: "2nd week of Nov 2026" or "Nov 18, 2026"
 export function describeHarvestPlan({ scheduledDate, precision, week } = {}) {
   if (!scheduledDate) return '';
   if (precision === 'week' && Number(week)) {
@@ -184,6 +201,15 @@ export function getCanonicalStatusBucket(
 ) {
   if (lotOrStatus && typeof lotOrStatus === 'object') {
     const lot = lotOrStatus;
+    if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') return 'Fully Harvested';
+    if (Number(lot.harvestProgress) > 0 || lot.status === 'Partially Harvested') return 'Partially Harvested';
+    if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') {
+      return 'Fully Harvested';
+    }
+    if (Number(lot.harvestProgress) > 0 || lot.status === 'Partially Harvested') {
+      return 'Partially Harvested';
+    }
+
     const hasDate = Boolean(
       lot.plannedHarvestDate && String(lot.plannedHarvestDate).trim()
     );
@@ -203,6 +229,14 @@ export function getCanonicalStatusBucket(
   }
 
   const rawStatus = String(lotOrStatus || '').trim();
+  if (/fully harvested|100% harvested/i.test(rawStatus)) return 'Fully Harvested';
+  if (/partially harvested|\d+%\s*harvested/i.test(rawStatus)) return 'Partially Harvested';
+  if (/fully harvested|completed|100% harvested/i.test(rawStatus)) {
+    return 'Fully Harvested';
+  }
+  if (/partially harvested|\d+%\s*harvested/i.test(rawStatus)) {
+    return 'Partially Harvested';
+  }
   if (plannedHarvestDate !== undefined && !plannedHarvestDate) {
     return 'No Date Set';
   }
@@ -350,6 +384,55 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     ? String(lot.plannedHarvestDate).trim()
     : null;
 
+  // Partial Harvest Progress evaluation
+  const harvestEntries = normalizeHarvestEntries(
+    lot?.harvestEntries ?? lot?.harvest_entries ?? lot?.dispatch?.harvestEntries
+  );
+  const rawCutHa = harvestEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
+  const harvestedAreaHa = Number(Math.min(areaHa || rawCutHa, rawCutHa).toFixed(2));
+  const remainingAreaHa = Number(Math.max(0, areaHa - harvestedAreaHa).toFixed(2));
+
+  let harvestProgress = 0;
+  if (harvestedAreaHa > 0 && areaHa > 0) {
+    if (harvestedAreaHa >= areaHa - 0.005) {
+      harvestProgress = 100;
+    } else {
+      harvestProgress = Math.max(
+        1,
+        Math.min(99, Math.round((harvestedAreaHa / areaHa) * 100))
+      );
+    }
+  }
+
+  // Auto-aggregate Tons Net Cane & LKG/TC from logged cuts when present
+  const entriesWithTons = harvestEntries.filter((e) => toOptionalNum(e.tonsNetCane) !== null);
+  const loggedTonsSum =
+    entriesWithTons.length > 0
+      ? Number(
+          entriesWithTons
+            .reduce((sum, e) => sum + Number(e.tonsNetCane), 0)
+            .toFixed(2)
+        )
+      : null;
+
+  const entriesWithLkg = harvestEntries.filter((e) => toOptionalNum(e.lkgTc) !== null);
+  let loggedLkgAvg = null;
+  if (entriesWithLkg.length > 0) {
+    let weightedSum = 0;
+    let weightTotal = 0;
+    for (const e of entriesWithLkg) {
+      const w = toOptionalNum(e.tonsNetCane) || Number(e.areaHa) || 1;
+      weightedSum += Number(e.lkgTc) * w;
+      weightTotal += w;
+    }
+    loggedLkgAvg = weightTotal > 0 ? Number((weightedSum / weightTotal).toFixed(3)) : null;
+  }
+
+  const effectiveTonsNetCane =
+    loggedTonsSum !== null ? loggedTonsSum : toOptionalNum(lot?.tonsNetCane ?? lot?.tons_net_cane);
+  const effectiveLkgTc =
+    loggedLkgAvg !== null ? loggedLkgAvg : toOptionalNum(lot?.lkgTc ?? lot?.lkg_tc);
+
   let daysUntilHarvest = null;
   let formattedHarvestDate = null;
   let harvestTimelineLabel = 'No date scheduled yet';
@@ -390,9 +473,6 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
         lot?.harvestPrecision === 'week' ? getWeekWindow(monthKey, lot?.harvestWeek) : null;
 
       if (weekWindow) {
-        // The planter only gave a week: the harvest can happen any day inside it.
-        // "Due" starts 7 days before the week opens, and it is only overdue once the
-        // whole week has passed.
         const winStart = new Date(weekWindow.year, weekWindow.month - 1, weekWindow.startDay);
         const winEnd = new Date(weekWindow.year, weekWindow.month - 1, weekWindow.endDay);
         const range = formatWeekRange(monthKey, lot.harvestWeek);
@@ -441,46 +521,59 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
           statusPriority = 3;
         }
       } else {
-      const diffMs = targetMidnight.getTime() - todayMidnight.getTime();
-      daysUntilHarvest = Math.round(diffMs / DAY_MS);
+        const diffMs = targetMidnight.getTime() - todayMidnight.getTime();
+        daysUntilHarvest = Math.round(diffMs / DAY_MS);
 
-      if (daysUntilHarvest < 0) {
-        const overdueDays = Math.abs(daysUntilHarvest);
-        harvestTimelineLabel =
-          overdueDays === 1
-            ? `${weekday} • 1 day overdue`
-            : `${weekday} • ${overdueDays} days overdue`;
-        status = 'Harvest Due';
-        statusBadgeLabel = 'Harvest Due';
-        statusPriority = 1;
-      } else if (daysUntilHarvest === 0) {
-        harvestTimelineLabel = `Today (${weekday}) • Ready to cut`;
-        status = 'Harvest Due';
-        statusBadgeLabel = 'Harvest Today';
-        statusPriority = 1;
-      } else if (daysUntilHarvest === 1) {
-        harvestTimelineLabel = `Tomorrow (${weekday}) • 1 day left`;
-        status = 'Harvest Due';
-        statusBadgeLabel = 'Harvest Due';
-        statusPriority = 1;
-      } else if (daysUntilHarvest <= 7) {
-        harvestTimelineLabel = `This week (${weekday}) • ${daysUntilHarvest} days left`;
-        status = 'Harvest Due';
-        statusBadgeLabel = 'Harvest Due';
-        statusPriority = 1;
-      } else if (daysUntilHarvest <= 30) {
-        harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
-        status = 'Upcoming';
-        statusBadgeLabel = 'Upcoming (30d)';
-        statusPriority = 2;
-      } else {
-        harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
-        status = 'Planned Later';
-        statusBadgeLabel = 'Scheduled';
-        statusPriority = 3;
-      }
+        if (daysUntilHarvest < 0) {
+          const overdueDays = Math.abs(daysUntilHarvest);
+          harvestTimelineLabel =
+            overdueDays === 1
+              ? `${weekday} • 1 day overdue`
+              : `${weekday} • ${overdueDays} days overdue`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Due';
+          statusPriority = 1;
+        } else if (daysUntilHarvest === 0) {
+          harvestTimelineLabel = `Today (${weekday}) • Ready to cut`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Today';
+          statusPriority = 1;
+        } else if (daysUntilHarvest === 1) {
+          harvestTimelineLabel = `Tomorrow (${weekday}) • 1 day left`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Due';
+          statusPriority = 1;
+        } else if (daysUntilHarvest <= 7) {
+          harvestTimelineLabel = `This week (${weekday}) • ${daysUntilHarvest} days left`;
+          status = 'Harvest Due';
+          statusBadgeLabel = 'Harvest Due';
+          statusPriority = 1;
+        } else if (daysUntilHarvest <= 30) {
+          harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
+          status = 'Upcoming';
+          statusBadgeLabel = 'Upcoming (30d)';
+          statusPriority = 2;
+        } else {
+          harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
+          status = 'Planned Later';
+          statusBadgeLabel = 'Scheduled';
+          statusPriority = 3;
+        }
       }
     }
+  }
+
+  // Override status when partial or full harvest cuts have been logged
+  if (harvestProgress >= 100) {
+    status = 'Fully Harvested';
+    statusBadgeLabel = 'Fully Harvested';
+    statusPriority = 5;
+    harvestTimelineLabel = `100% harvested (${harvestedAreaHa.toFixed(2)} ha cut)`;
+  } else if (harvestProgress > 0) {
+    status = 'Partially Harvested';
+    statusBadgeLabel = `${harvestProgress}% Harvested`;
+    statusPriority = 0;
+    harvestTimelineLabel = `${harvestedAreaHa.toFixed(2)} / ${areaHa.toFixed(2)} ha cut (${remainingAreaHa.toFixed(2)} ha left)`;
   }
 
   const latNum = Number(lot?.latitude ?? centroid.latitude);
@@ -492,6 +585,12 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     areaHa,
     expectedTcHa,
     estimatedTons,
+    tonsNetCane: effectiveTonsNetCane,
+    lkgTc: effectiveLkgTc,
+    harvestEntries,
+    harvestedAreaHa,
+    remainingAreaHa,
+    harvestProgress,
     latitude: latNum,
     longitude: lngNum,
     coordText: lot?.coordText || `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}`,
@@ -512,6 +611,36 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
 
 export function getStatusStyles(status) {
   const canonical = getCanonicalStatusBucket(status);
+
+  if (canonical === 'Partially Harvested') {
+    return {
+      bar: 'bg-gradient-to-r from-emerald-500 via-amber-500 to-emerald-500',
+      text: 'text-amber-700 dark:text-amber-400',
+      icon: 'text-amber-600 dark:text-amber-400',
+      badge:
+        'bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700',
+      dot: 'bg-amber-500',
+      stroke: '#f59e0b',
+      fill: '#10b981',
+      polygonStroke: '#f59e0b',
+      polygonFill: '#10b981',
+    };
+  }
+
+  if (canonical === 'Fully Harvested') {
+    return {
+      bar: 'bg-slate-500',
+      text: 'text-slate-600 dark:text-slate-300',
+      icon: 'text-slate-500 dark:text-slate-400',
+      badge:
+        'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700',
+      dot: 'bg-slate-500',
+      stroke: '#475569',
+      fill: '#64748b',
+      polygonStroke: '#475569',
+      polygonFill: '#64748b',
+    };
+  }
 
   if (canonical === 'Harvest Due') {
     return {
@@ -586,7 +715,10 @@ export function exportLotsToCsv(
     'Barangay',
     'City',
     'Area (ha)',
-    'Estimated Tons (MT)',
+    'Harvested (ha)',
+    'Progress (%)',
+    'Tons Net Cane (MT)',
+    'LKG/TC',
     'Latitude',
     'Longitude',
     'Planned Harvest Date',
@@ -607,7 +739,10 @@ export function exportLotsToCsv(
     lot.barangay || '',
     lot.city || '',
     Number(lot.areaHa || 0).toFixed(2),
-    Math.round(Number(lot.estimatedTons || 0)),
+    Number(lot.harvestedAreaHa || 0).toFixed(2),
+    Number(lot.harvestProgress || 0),
+    lot.tonsNetCane ?? '',
+    lot.lkgTc ?? '',
     Number(lot.latitude || 0).toFixed(6),
     Number(lot.longitude || 0).toFixed(6),
     lot.formattedHarvestDate || lot.plannedHarvestDate || 'Unscheduled',
