@@ -38,6 +38,29 @@ export default function Navbar({
   const [notifTab, setNotifTab] = useState('ALL');
   const notifRef = useRef(null);
 
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [isInstallable, setIsInstallable] = useState(false);
+
+useEffect(() => {
+  const handleBeforeInstallPrompt = (e) => {
+    e.preventDefault();
+    setDeferredPrompt(e);
+    setIsInstallable(true);
+  };
+  window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+  return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+}, []);
+
+const handleInstallClick = async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const { outcome } = await deferredPrompt.userChoice;
+  if (outcome === 'accepted') {
+    setDeferredPrompt(null);
+    setIsInstallable(false);
+  }
+};
+
   // Build notification items (Harvest Due <= 7d & Unscheduled Planter Lots)
   const attentionItems = useMemo(() => {
     const items = [];
@@ -464,6 +487,18 @@ export default function Navbar({
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Sign out</span>
           </button>
+            
+            {isInstallable && (
+  <button
+    type="button"
+    onClick={handleInstallClick}
+    title="Install CaneReady PH on your PC or mobile device"
+    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 transition-colors"
+  >
+    <Download className="w-3.5 h-3.5" />
+    <span>Install App</span>
+  </button>
+)}
         </div>
       </div>
     </header>
