@@ -63,13 +63,27 @@ function CaneArt() {
 
 function LogoMark() {
   return (
-    <span className="cr-logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" focusable="false">
-        <rect x="4.5" y="10" width="3.6" height="11" rx="1.8" fill="#fff" />
-        <rect x="10.2" y="3.5" width="3.6" height="17.5" rx="1.8" fill="#fff" />
-        <rect x="15.9" y="12" width="3.6" height="9" rx="1.8" fill="#fff" />
-        <circle cx="12" cy="13" r="1.3" fill="#E3AE3F" />
-      </svg>
+    <span
+      className="cr-logo"
+      style={{
+        background: '#ffffff',
+        boxShadow: '0 0 0 1px rgba(15,23,42,0.08), 0 4px 14px rgba(15,23,42,0.10)',
+        width: 56,
+        height: 56,
+        borderRadius: 14,
+        padding: 6,
+        boxSizing: 'border-box',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <img
+        src="/hpco-logo.png"
+        alt="HPCO"
+        style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+        draggable={false}
+      />
     </span>
   );
 }
@@ -161,7 +175,7 @@ export default function AuthGate({ children }) {
     return (
       <div className="cr-login">
         <aside className="cr-panel">
-          <div className="cr-brand">CaneReady PH</div>
+          <div className="cr-brand">HPCO Harvest Profile</div>
           <div className="cr-copy">
             <h1 className="cr-headline">Track every lot from field to dispatch.</h1>
             <p className="cr-sub">Lot status, parcel maps, and planter records in one place.</p>
@@ -173,7 +187,7 @@ export default function AuthGate({ children }) {
           <div className="cr-card">
             <LogoMark />
             <h2 className="cr-title">Welcome back</h2>
-            <p className="cr-hint">Sign in to continue to CaneReady PH.</p>
+            <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
 
             <form className="cr-form" onSubmit={handleLogin}>
               <div className="cr-field">
@@ -261,7 +275,7 @@ export default function AuthGate({ children }) {
               Accounts are created by your administrator. Need access? Contact them.
             </p>
           </div>
-          <p className="cr-footer">© {new Date().getFullYear()} CaneReady PH</p>
+          <p className="cr-footer">© {new Date().getFullYear()} HPCO Harvest Profile</p>
         </main>
       </div>
     );

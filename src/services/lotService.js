@@ -12,6 +12,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 export const LOTS_CACHE_KEY = 'caneready_lots_v1';
 export const PENDING_OPS_KEY = 'caneready_pending_ops_v1';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
+const HOLES_KEY = 'caneready_holes_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
 
@@ -51,6 +52,64 @@ export function safeJsonParse(raw, fallback = null) {
   } catch {
     return fallback;
   }
+}
+
+
+export function normalizeHoleRings(raw) {
+  const parsed = typeof raw === 'string' ? safeJsonParse(raw, null) : raw;
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (ring) =>
+      Array.isArray(ring) &&
+      ring.length >= 3 &&
+      ring.every(
+        (pt) =>
+          Array.isArray(pt) &&
+          pt.length >= 2 &&
+          Number.isFinite(Number(pt[0])) &&
+          Number.isFinite(Number(pt[1]))
+      )
+  );
+}
+
+export function getSavedHolesMap() {
+  try {
+    const raw = localStorage.getItem(HOLES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveHolesForLot(lotId, holes) {
+  try {
+    const map = getSavedHolesMap();
+    const clean = normalizeHoleRings(holes);
+    if (clean.length > 0) {
+      map[String(lotId)] = clean;
+    } else {
+      delete map[String(lotId)];
+    }
+    localStorage.setItem(HOLES_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function computeRingAreaHa(ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return 0;
+  const R = 6378137;
+  const lat0 = (Number(ring[0][0]) * Math.PI) / 180;
+  const cosLat = Math.cos(lat0);
+  let areaSqM = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [lat1, lng1] = ring[i];
+    const [lat2, lng2] = ring[(i + 1) % ring.length];
+    const x1 = ((Number(lng1) * Math.PI) / 180) * R * cosLat;
+    const y1 = ((Number(lat1) * Math.PI) / 180) * R;
+    const x2 = ((Number(lng2) * Math.PI) / 180) * R * cosLat;
+    const y2 = ((Number(lat2) * Math.PI) / 180) * R;
+    areaSqM += x1 * y2 - x2 * y1;
+  }
+  return Number((Math.abs(areaSqM) / 20000).toFixed(2));
 }
 
 export function normalizeMultiCoordinates(raw) {
@@ -1047,4 +1106,154 @@ export function markLotsAbsorbed(lotIds = []) {
     }
     localStorage.setItem(ABSORBED_IDS_KEY, JSON.stringify(Array.from(set)));
   } catch {}
+}
+
+export async function unmergeFarmLot(lot, existingLots = []) {
+  if (!lot || !lot.id) {
+    return { ok: false, error: 'No lot selected to unmerge.' };
+  }
+  const savedMulti = getSavedMultiPolygonsMap()[String(lot.id)];
+  const rings = normalizeMultiCoordinates(lot.multiCoordinates || savedMulti);
+  if (!rings || rings.length < 2) {
+    return { ok: false, error: `Lot ${lot.id} is a single polygon and cannot be unmerged.` };
+  }
+
+  const primaryRing = rings[0];
+  const primaryArea = Math.max(0.05, computeRingAreaHa(primaryRing) || Number((lot.areaHa / rings.length).toFixed(2)));
+  const primaryCentroid = computeCentroidLatLng({ coordinates: primaryRing });
+
+  saveMultiPolygonsForLot(lot.id, null);
+
+  const updatedPrimary = {
+    ...lot,
+    coordinates: primaryRing,
+    multiCoordinates: null,
+    areaHa: primaryArea,
+    latitude: primaryCentroid.latitude,
+    longitude: primaryCentroid.longitude,
+  };
+
+  await updateLotDetails(lot.id, updatedPrimary);
+
+  const createdLots = [];
+  const known = [...existingLots, updatedPrimary];
+
+  for (let i = 1; i < rings.length; i++) {
+    const ring = rings[i];
+    const partArea = Math.max(0.05, computeRingAreaHa(ring) || Number((lot.areaHa / rings.length).toFixed(2)));
+    const partCentroid = computeCentroidLatLng({ coordinates: ring });
+    const nextId = nextAvailableLotId(lot.id, known.map((l) => l.id));
+
+    const splitLot = {
+      ...lot,
+      id: nextId,
+      coordinates: ring,
+      multiCoordinates: null,
+      holes: [],
+      areaHa: partArea,
+      latitude: partCentroid.latitude,
+      longitude: partCentroid.longitude,
+      tonsNetCane: null,
+      harvestEntries: [],
+    };
+
+    const createRes = await createFarmLot(splitLot);
+    const finalLot = { ...splitLot, id: createRes.id || nextId };
+    createdLots.push(finalLot);
+    known.push(finalLot);
+  }
+
+  return {
+    ok: true,
+    updatedPrimary,
+    createdLots,
+  };
+}
+
+export async function cutHoleInFarmLot(lot, holeRing) {
+  if (!lot || !lot.id) {
+    return { ok: false, error: 'No lot selected.' };
+  }
+  const validHoles = normalizeHoleRings([holeRing]);
+  if (validHoles.length === 0) {
+    return { ok: false, error: 'Hole requires at least 3 valid coordinate points.' };
+  }
+
+  const cleanHole = validHoles[0];
+  const holeAreaHa = computeRingAreaHa(cleanHole);
+  const currentHoles = normalizeHoleRings(lot.holes || getSavedHolesMap()[String(lot.id)] || []);
+  const nextHoles = [...currentHoles, cleanHole];
+  const nextAreaHa = Math.max(0.01, Number(((Number(lot.areaHa) || 0) - holeAreaHa).toFixed(2)));
+
+  saveHolesForLot(lot.id, nextHoles);
+
+  const updatedLot = {
+    ...lot,
+    areaHa: nextAreaHa,
+    holes: nextHoles,
+  };
+
+  const res = await updateLotDetails(lot.id, updatedLot);
+  return {
+    ok: res.ok !== false,
+    holeAreaHa,
+    nextAreaHa,
+    holes: nextHoles,
+    updatedLot,
+    error: res.error || null,
+  };
+}
+
+export async function clearHolesInFarmLot(lot) {
+  if (!lot || !lot.id) return { ok: false, error: 'No lot selected.' };
+  const currentHoles = normalizeHoleRings(lot.holes || getSavedHolesMap()[String(lot.id)] || []);
+  const restoredHa = currentHoles.reduce((sum, r) => sum + computeRingAreaHa(r), 0);
+  const outerArea = computeRingAreaHa(lot.coordinates);
+  const nextAreaHa = Number(((Number(lot.areaHa) || 0) + restoredHa).toFixed(2)) || outerArea || lot.areaHa;
+
+  saveHolesForLot(lot.id, []);
+  const updatedLot = {
+    ...lot,
+    areaHa: nextAreaHa,
+    holes: [],
+  };
+
+  const res = await updateLotDetails(lot.id, updatedLot);
+  return {
+    ok: res.ok !== false,
+    nextAreaHa,
+    updatedLot,
+    error: res.error || null,
+  };
+}
+
+export async function batchDeleteFarmLots(lotIds = []) {
+  const uniqueIds = Array.from(new Set(lotIds.filter(Boolean).map(String)));
+  if (uniqueIds.length === 0) return { ok: true, deletedIds: [], errors: [] };
+
+  const deletedIds = [];
+  const errors = [];
+
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      saveMultiPolygonsForLot(id, null);
+      saveHolesForLot(id, []);
+      const res = await deleteFarmLot(id);
+      if (res.ok) {
+        deletedIds.push(id);
+      } else {
+        enqueuePendingOperation({ type: 'DELETE_LOT', lotId: id });
+        deletedIds.push(id);
+        if (res.error) errors.push({ id, error: res.error });
+      }
+    })
+  );
+
+  try {
+    const cached = loadCachedLots().lots || [];
+    const remaining = cached.filter((l) => !uniqueIds.includes(String(l.id)));
+    saveCachedLots(remaining);
+  } catch {}
+
+  return { ok: true, deletedIds, errors };
 }

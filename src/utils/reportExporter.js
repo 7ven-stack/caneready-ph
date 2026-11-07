@@ -1,4 +1,8 @@
-﻿// Format PH mobile numbers (e.g. 0928-521-1953) so Excel never turns them into 9.28E+09
+import { HPCO_LOGO_JPEG_HEX, HPCO_LOGO_W, HPCO_LOGO_H } from './hpcoLogoPdf.js';
+const PDF_LOGO_H_PT = 26;
+const PDF_LOGO_W_PT = PDF_LOGO_H_PT * (HPCO_LOGO_W / HPCO_LOGO_H);
+
+// Format PH mobile numbers (e.g. 0928-521-1953) so Excel never turns them into 9.28E+09
 export function formatPhoneReadable(raw) {
   if (!raw || raw === 'Not provided' || raw === '—') return '—';
   const cleaned = String(raw).replace(/^['"`’‘]+|['"`]+$/g, '').trim();
@@ -113,7 +117,7 @@ function triggerBlobDownload(blob, filename) {
 // ---------------------------------------------------------------------------
 // 1. CSV Exporter (.csv)
 // ---------------------------------------------------------------------------
-export function exportReportCsv(lots = [], baseFilename = 'CaneReadyPH_Harvest_Schedule') {
+export function exportReportCsv(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
   const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
 
   const escapeCsvField = (value) => {
@@ -294,7 +298,7 @@ function colIndexToLetter(colIdx) {
   return str;
 }
 
-export function exportReportXlsx(lots = [], baseFilename = 'CaneReadyPH_Harvest_Schedule') {
+export function exportReportXlsx(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
   const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
 
   // Column widths tailored so every header and cell fits cleanly in Excel
@@ -476,7 +480,7 @@ function clipText(str, maxChars) {
   return s.length > maxChars ? s.slice(0, maxChars - 1) + '...' : s;
 }
 
-export function exportReportPdf(lots = [], baseFilename = 'CaneReadyPH_Harvest_Schedule') {
+export function exportReportPdf(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
   const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
 
   // Landscape A4 dimensions in points (842 x 595)
@@ -520,18 +524,25 @@ export function exportReportPdf(lots = [], baseFilename = 'CaneReadyPH_Harvest_S
     cmds.push('0.024 0.373 0.275 rg');
     cmds.push(`${marginX} ${pageH - 58} ${tableW} 36 re f`);
 
+    // Company logo on a white tile at the left of the banner
+    cmds.push('q 1 1 1 rg');
+    cmds.push(`${marginX + 5} ${pageH - 55} 30 30 re f Q`);
+    cmds.push(
+      `q ${PDF_LOGO_W_PT.toFixed(2)} 0 0 ${PDF_LOGO_H_PT} ${(marginX + 5 + (30 - PDF_LOGO_W_PT) / 2).toFixed(2)} ${(pageH - 55 + (30 - PDF_LOGO_H_PT) / 2).toFixed(2)} cm /Im1 Do Q`
+    );
+
     // Banner Title
     cmds.push('BT /F2 13 Tf 1 1 1 rg');
     cmds.push(
-      `${marginX + 12} ${pageH - 38} Td (${pdfEscapeText(
-        'CaneReadyPH - Planter Harvest Schedule & Field Hectarage Report'
+      `${marginX + 46} ${pageH - 38} Td (${pdfEscapeText(
+        'HPCO Harvest Profile - Planter Harvest Schedule & Field Hectarage Report'
       )}) Tj ET`
     );
 
     // Banner Subtitle & KPI Summary
     cmds.push('BT /F1 8.5 Tf 0.82 0.98 0.90 rg');
     cmds.push(
-      `${marginX + 12} ${pageH - 51} Td (${pdfEscapeText(
+      `${marginX + 46} ${pageH - 51} Td (${pdfEscapeText(
         `Generated: ${generatedDate}   |   Registered Lots: ${totalLots}   |   Total Area: ${totalAreaHa.toFixed(
           2
         )} Ha   |   Est. Cane: ${totalEstTons.toLocaleString()} MT   |   Page ${
@@ -656,6 +667,10 @@ export function exportReportPdf(lots = [], baseFilename = 'CaneReadyPH_Harvest_S
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'
   );
 
+  const logoImageId = addObj(
+    `<< /Type /XObject /Subtype /Image /Width ${HPCO_LOGO_W} /Height ${HPCO_LOGO_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${HPCO_LOGO_JPEG_HEX.length + 1} >>\nstream\n${HPCO_LOGO_JPEG_HEX}>\nendstream`
+  );
+
   const pagesRootId = addObj(''); // placeholder for Pages catalog
   const pageIds = [];
 
@@ -664,7 +679,7 @@ export function exportReportPdf(lots = [], baseFilename = 'CaneReadyPH_Harvest_S
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
     );
     const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesRootId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`
+      `<< /Type /Page /Parent ${pagesRootId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> /XObject << /Im1 ${logoImageId} 0 R >> >> /Contents ${contentId} 0 R >>`
     );
     pageIds.push(pageId);
   }

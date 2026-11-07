@@ -5,3 +5,10 @@ dist/
 !.env.example
 server/database.json
 *.log
+
+# one-off helper scripts and backups
+*.bak*
+apply-*.mjs
+fix-*.mjs
+upgrade-*.mjs
+GisAdvancedTools.v*.jsx

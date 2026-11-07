@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
-import { X, Compass, Calendar, Sparkles } from 'lucide-react';
+import { X, Compass, Sparkles } from 'lucide-react';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 import {
   harvestPickerFromLot,
@@ -27,6 +27,20 @@ const DISTRICT_HACIENDA_REFERENCE = [
   { hacienda: 'Hda. San Jose', barangay: 'Brgy. Matab-ang', city: 'Talisay City', lat: 10.75120, lng: 122.97640 },
   { hacienda: 'Hda. Tinihaban', barangay: 'Brgy. Mambulac', city: 'Silay City', lat: 10.80110, lng: 122.96850 },
 ];
+
+const CROP_CLASS_OPTIONS = [
+  'Plant Cane',
+  'Ratoon 1',
+  'Ratoon 2',
+  'Ratoon 3',
+  'Ratoon',
+];
+
+const INPUT_CLASS =
+  'h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600';
+
+const LABEL_CLASS =
+  'block font-bold text-slate-700 dark:text-slate-200 mb-1 truncate';
 
 function inferLocationFromCoords(lat, lng, existingLots = []) {
   const numLat = Number(lat);
@@ -144,6 +158,7 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
         association: lot.association || 'APSSI',
         barangay: lot.barangay || 'Brgy. Hawaiian',
         city: lot.city || 'Silay City',
+        harvestEntries: lot.harvestEntries || [],
       });
       onClose();
     } finally {
@@ -207,6 +222,7 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
                     association: lot.association || 'APSSI',
                     barangay: lot.barangay || 'Brgy. Hawaiian',
                     city: lot.city || 'Silay City',
+                    harvestEntries: lot.harvestEntries || [],
                   });
                   onClose();
                 }}
@@ -257,6 +273,10 @@ export function RegisterLotModal({
   const [lotId, setLotId] = useState('');
   const [latitude, setLatitude] = useState('10.8185');
   const [longitude, setLongitude] = useState('123.0145');
+  const [variety, setVariety] = useState('Phil 2006-2289');
+  const [cropClass, setCropClass] = useState('Plant Cane');
+  const [tonsNetCane, setTonsNetCane] = useState('');
+  const [lkgTc, setLkgTc] = useState('');
   const [harvestNotes, setHarvestNotes] = useState('');
   const [autoFillTag, setAutoFillTag] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -406,6 +426,15 @@ export function RegisterLotModal({
       const numLng = Number(longitude) || 123.0145;
       const numArea = Number(areaHa) || 5.0;
 
+      const parsedTons =
+        tonsNetCane !== '' && Number.isFinite(Number(tonsNetCane))
+          ? Number(tonsNetCane)
+          : null;
+      const parsedLkg =
+        lkgTc !== '' && Number.isFinite(Number(lkgTc))
+          ? Number(lkgTc)
+          : null;
+
       const coords =
         Array.isArray(initialCoordinates) && initialCoordinates.length >= 3
           ? initialCoordinates
@@ -426,10 +455,13 @@ export function RegisterLotModal({
         barangay: barangay.trim() || 'Brgy. Hawaiian',
         city: city.trim(),
         sector: city.trim(),
-        variety: 'VMC 84-524',
-        cropType: 'Plant Cane',
+        variety: variety.trim() || 'Phil 2006-2289',
+        cropClass: cropClass || 'Plant Cane',
+        cropType: cropClass || 'Plant Cane',
         areaHa: numArea,
         expectedTcHa: 75,
+        tonsNetCane: parsedTons,
+        lkgTc: parsedLkg,
         latitude: numLat,
         longitude: numLng,
         coordinates: coords,
@@ -443,6 +475,10 @@ export function RegisterLotModal({
       if (res?.code !== '23505') {
         setPlanter('');
         setContactNumber('');
+        setVariety('Phil 2006-2289');
+        setCropClass('Plant Cane');
+        setTonsNetCane('');
+        setLkgTc('');
         setHarvestPlan(harvestPickerFromLot(null));
         setHarvestNotes('');
         onClose();
@@ -482,44 +518,38 @@ export function RegisterLotModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
-          {/* Row 1: Planter Name, Contact Number, Planter's Association (Includes Private) */}
+        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-3.5 text-xs">
+          {/* Row 1: Planter Name, Contact Number, Planter's Association */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Planter Full Name *
-              </label>
+              <label className={LABEL_CLASS}>Planter Full Name *</label>
               <input
                 type="text"
                 required
                 value={planter}
                 onChange={(e) => setPlanter(e.target.value)}
                 placeholder="e.g. Roberto Villanueva"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Contact Number
-              </label>
+              <label className={LABEL_CLASS}>Contact Number</label>
               <input
                 type="text"
                 value={contactNumber}
                 onChange={(e) => setContactNumber(e.target.value)}
                 placeholder="e.g. 0917-552-8410"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Planter&apos;s Association *
-              </label>
+              <label className={LABEL_CLASS}>Planter&apos;s Association *</label>
               <select
                 value={association}
                 onChange={(e) => setAssociation(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-semibold`}
               >
                 {PLANTER_ASSOCIATIONS.map((assoc) => (
                   <option key={assoc.value} value={assoc.value}>
@@ -533,9 +563,7 @@ export function RegisterLotModal({
           {/* Row 2: Auto-Filled Hacienda, Barangay, and City / Municipality */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Hacienda *
-              </label>
+              <label className={LABEL_CLASS}>Hacienda *</label>
               <input
                 type="text"
                 required
@@ -543,7 +571,7 @@ export function RegisterLotModal({
                 value={hacienda}
                 onChange={(e) => handleHaciendaChange(e.target.value)}
                 placeholder="e.g. Hda. Colisap"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-medium`}
               />
               <datalist id="caneready-hacienda-list">
                 {haciendaDirectory.map((item) => (
@@ -556,9 +584,7 @@ export function RegisterLotModal({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Barangay (Brgy.) *
-              </label>
+              <label className={LABEL_CLASS}>Barangay (Brgy.) *</label>
               <input
                 type="text"
                 required
@@ -566,7 +592,7 @@ export function RegisterLotModal({
                 value={barangay}
                 onChange={(e) => setBarangay(e.target.value)}
                 placeholder="e.g. Brgy. Hawaiian"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-medium`}
               />
               <datalist id="caneready-brgy-list">
                 <option value="Brgy. Hawaiian" />
@@ -581,9 +607,7 @@ export function RegisterLotModal({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                City / Municipality *
-              </label>
+              <label className={LABEL_CLASS}>City / Municipality *</label>
               <input
                 type="text"
                 required
@@ -591,7 +615,7 @@ export function RegisterLotModal({
                 value={city}
                 onChange={(e) => handleCityChange(e.target.value)}
                 placeholder="e.g. Silay City"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-medium`}
               />
               <datalist id="caneready-city-list">
                 <option value="Silay City" />
@@ -604,12 +628,10 @@ export function RegisterLotModal({
             </div>
           </div>
 
-          {/* Row 3: Field Hectarage, Lot ID */}
+          {/* Row 3: Field Hectarage & Lot ID */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Field Hectarage (ha) *
-              </label>
+              <label className={LABEL_CLASS}>Field Hectarage (ha) *</label>
               <input
                 type="number"
                 step="0.01"
@@ -618,20 +640,82 @@ export function RegisterLotModal({
                 value={areaHa}
                 onChange={(e) => setAreaHa(e.target.value)}
                 placeholder="e.g. 14.5"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-bold`}
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Lot ID *
-              </label>
+              <label className={LABEL_CLASS}>Lot ID *</label>
               <input
                 type="text"
                 required
                 value={lotId}
                 onChange={(e) => setLotId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`${INPUT_CLASS} font-mono font-bold`}
+              />
+            </div>
+          </div>
+
+          {/* Row 4: Crop & Production (Aligned 4-column grid with non-wrapping labels) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <div>
+              <label className={LABEL_CLASS}>Variety</label>
+              <input
+                type="text"
+                list="caneready-variety-list"
+                value={variety}
+                onChange={(e) => setVariety(e.target.value)}
+                placeholder="e.g. Phil 2006-2289"
+                className={`${INPUT_CLASS} font-medium`}
+              />
+              <datalist id="caneready-variety-list">
+                <option value="Phil 2006-2289" />
+                <option value="VMC 84-524" />
+                <option value="Phil 2000-0791" />
+                <option value="Phil 99-1793" />
+                <option value="VMC 86-550" />
+                <option value="PSR 07-195" />
+              </datalist>
+            </div>
+
+            <div>
+              <label className={LABEL_CLASS}>Crop Class</label>
+              <select
+                value={cropClass}
+                onChange={(e) => setCropClass(e.target.value)}
+                className={`${INPUT_CLASS} font-semibold`}
+              >
+                {CROP_CLASS_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={LABEL_CLASS}>Tons Net Cane (MT)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={tonsNetCane}
+                onChange={(e) => setTonsNetCane(e.target.value)}
+                placeholder="e.g. 60 (Optional)"
+                className={`${INPUT_CLASS} font-medium`}
+              />
+            </div>
+
+            <div>
+              <label className={LABEL_CLASS}>LKG/TC</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={lkgTc}
+                onChange={(e) => setLkgTc(e.target.value)}
+                placeholder="e.g. 1.5 (Optional)"
+                className={`${INPUT_CLASS} font-medium`}
               />
             </div>
           </div>
@@ -650,7 +734,7 @@ export function RegisterLotModal({
             />
           </div>
 
-          {/* Row 4: Area Coordinates (Editing Lat/Lng auto-updates Hacienda, Brgy, and City) */}
+          {/* Row 5: Area Coordinates */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
@@ -673,7 +757,7 @@ export function RegisterLotModal({
                   required
                   value={latitude}
                   onChange={(e) => handleCoordChange(e.target.value, longitude)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
 
@@ -687,23 +771,21 @@ export function RegisterLotModal({
                   required
                   value={longitude}
                   onChange={(e) => handleCoordChange(latitude, e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
             </div>
           </div>
 
-          {/* Row 5: Optional Notes */}
+          {/* Row 6: Optional Notes */}
           <div>
-            <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-              Planter Notes (Optional)
-            </label>
+            <label className={LABEL_CLASS}>Planter Notes (Optional)</label>
             <input
               type="text"
               value={harvestNotes}
               onChange={(e) => setHarvestNotes(e.target.value)}
               placeholder="e.g. Planter target schedule remarks..."
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              className={INPUT_CLASS}
             />
           </div>
 

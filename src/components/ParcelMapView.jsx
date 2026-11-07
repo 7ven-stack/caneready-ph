@@ -34,7 +34,14 @@ import {
   pointInRing,
   PLANTER_ASSOCIATIONS,
 } from '../utils/caneCalculations';
-import { getAllKnownLotIds } from '../services/lotService';
+import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
+
+if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
+  L.Map.__canereadyHooked = true;
+  L.Map.addInitHook(function () {
+    window.__canereadyMap = this;
+  });
+}
 
 // Diagonal stripe hatch overlay on Leaflet Canvas for Partially Harvested lots
 if (typeof L !== 'undefined' && L.Canvas) {
@@ -52,7 +59,7 @@ if (typeof L !== 'undefined' && L.Canvas) {
     // Case A: Exact drawn cut sub-polygon inside a lot
     if (layer.options && layer.options.isCutSubPolygon) {
       ctx.save();
-      ctx.clip();
+      ctx.clip('evenodd');
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.92)';
       ctx.lineWidth = 2.5;
       const step = 9;
@@ -76,7 +83,7 @@ if (typeof L !== 'undefined' && L.Canvas) {
       const cutY = b.min.y + h * ratio;
 
       ctx.save();
-      ctx.clip();
+      ctx.clip('evenodd');
 
       // Restrict drawing to the harvested pct% portion of the polygon
       ctx.beginPath();
@@ -101,7 +108,7 @@ if (typeof L !== 'undefined' && L.Canvas) {
 
       // Draw a crisp amber progress line across the polygon at the exact cut boundary
       ctx.save();
-      ctx.clip();
+      ctx.clip('evenodd');
       ctx.beginPath();
       ctx.moveTo(b.min.x - 2, cutY);
       ctx.lineTo(b.max.x + 2, cutY);
@@ -309,6 +316,39 @@ function getLotRings(lot, index) {
 
 function ringsToLatLngs(rings) {
   return rings.length > 1 ? rings.map((r) => [r]) : rings[0];
+}
+
+function ringHasPoint(ring, lat, lng) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const yi = Number(ring[i][0]);
+    const xi = Number(ring[i][1]);
+    const yj = Number(ring[j][0]);
+    const xj = Number(ring[j][1]);
+    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// Same as ringsToLatLngs, but punches saved holes out of the polygon (Leaflet: [outer, hole, ...]).
+function ringsToLatLngsWithHoles(rings, holes) {
+  const validHoles = Array.isArray(holes)
+    ? holes.filter((h) => Array.isArray(h) && h.length >= 3)
+    : [];
+  if (validHoles.length === 0) return ringsToLatLngs(rings);
+
+  if (rings.length > 1) {
+    return rings.map((ring) => [
+      ring,
+      ...validHoles.filter((h) => ringHasPoint(ring, Number(h[0][0]), Number(h[0][1]))),
+    ]);
+  }
+  return [
+    rings[0],
+    ...validHoles.filter((h) => ringHasPoint(rings[0], Number(h[0][0]), Number(h[0][1]))),
+  ];
 }
 
 function getRingsBounds(rings) {
@@ -1163,6 +1203,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
 export default function ParcelMapView({
   lots = [],
   onSelectLot,
+  onPopupLotChange,
   isMergeMode = false,
   mergeSelectedIds = [],
   onToggleMergeMode,
@@ -1290,6 +1331,19 @@ export default function ParcelMapView({
   const [searchedPin, setSearchedPin] = useState(null);
 
   const [activePopupLotId, setActivePopupLotId] = useState(null);
+  const [holesTick, setHolesTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setHolesTick((t) => t + 1);
+    window.addEventListener('caneready:lots-layer-refresh', bump);
+    return () => window.removeEventListener('caneready:lots-layer-refresh', bump);
+  }, []);
+
+  // Lets the GIS toolbar close the lot popup (e.g. while drawing a hole)
+  useEffect(() => {
+    const closePopup = () => setActivePopupLotId(null);
+    window.addEventListener('caneready:popup-close', closePopup);
+    return () => window.removeEventListener('caneready:popup-close', closePopup);
+  }, []);
   const [popupPos, setPopupPos] = useState({ x: 320, y: 24 });
   const [basemapKey, setBasemapKey] = useState('googleSat');
 
@@ -1343,6 +1397,16 @@ export default function ParcelMapView({
     leftInsetRef.current = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
     activeKmlFeatureRef.current = activeKmlFeature;
   }, [isMergeMode, onSelectLot, activePopupLotId, activeKmlFeature, isSidePanelOpen, isDesktop, shownPanelWidth]);
+
+  // Tell the parent which lot's popup is open (used by the GIS toolbar).
+  // Does NOT open the side drawer.
+  const onPopupLotChangeRef = useRef(onPopupLotChange);
+  useEffect(() => {
+    onPopupLotChangeRef.current = onPopupLotChange;
+  }, [onPopupLotChange]);
+  useEffect(() => {
+    if (onPopupLotChangeRef.current) onPopupLotChangeRef.current(activePopupLotId);
+  }, [activePopupLotId]);
 
   // Convert inner containerPoint to outer viewport (screen) pixel coordinates (pure 2D rotation)
   const containerPtToViewportPt = useCallback((pt) => {
@@ -3072,6 +3136,7 @@ export default function ParcelMapView({
 
     const layerMap = new Map();
     const labelItems = [];
+    const holesMap = getSavedHolesMap();
 
     lots.forEach((lot, idx) => {
       if (mapMode === 'edit' && editingLotId === lot.id) return;
@@ -3079,7 +3144,9 @@ export default function ParcelMapView({
       const rings = getLotRings(lot, idx);
       const bounds = getRingsBounds(rings);
       const { style, selected } = getLotStyle(lot, selectionRef.current);
-      const polygon = L.polygon(ringsToLatLngs(rings), style);
+      const lotHoles =
+        (Array.isArray(lot.holes) && lot.holes.length > 0 ? lot.holes : holesMap[String(lot.id)]) || [];
+      const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), style);
 
       if (mapMode === 'view') {
         polygon.on('click', (e) => {
@@ -3133,6 +3200,7 @@ export default function ParcelMapView({
     focusPolygonWithPopupOffset,
     toggleLotInMultiSelection,
     scheduleLabelRefresh,
+    holesTick,
   ]);
 
   useEffect(() => {
@@ -4100,6 +4168,9 @@ export default function ParcelMapView({
               <span className="hidden sm:inline">Clean Sat</span>
             </button>
           </div>
+
+          {/* GIS Tools slot: Multi-Select / Unmerge / Cut Hole / Delete Lot render here */}
+          <div id="gis-toolbar-slot" className="inline-flex items-center" />
 
           {/* Unified GIS Action Dock */}
           <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5">

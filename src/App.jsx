@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, WifiOff, X } from 'lucide-react';
 import {
   evaluateLotMetrics,
@@ -34,6 +34,7 @@ import ParcelMapView from './components/ParcelMapView';
 import PlanterTableView from './components/PlanterTableView';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
+import GisAdvancedTools from './components/GisAdvancedTools.jsx';
 
 export default function App({ session, user, isReadOnly = false }) {
   const [darkMode, setDarkMode] = useState(() => {
@@ -70,6 +71,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [hasOpenedMap, setHasOpenedMap] = useState(false);
 
   const [selectedLotId, setSelectedLotId] = useState(null);
+  const [mapFocusedLotId, setMapFocusedLotId] = useState(null);
   const [openDrawerInEditMode, setOpenDrawerInEditMode] = useState(false);
   const [drawerInitialTab, setDrawerInitialTab] = useState('overview');
 
@@ -290,6 +292,13 @@ export default function App({ session, user, isReadOnly = false }) {
   const selectedLot = useMemo(
     () => evaluatedLots.find((l) => l.id === selectedLotId) || null,
     [evaluatedLots, selectedLotId]
+  );
+
+  // Lot the GIS toolbar acts on: the one clicked on the map, else the one open in the drawer.
+  const gisSelectedLot = useMemo(
+    () =>
+      (mapFocusedLotId && evaluatedLots.find((l) => l.id === mapFocusedLotId)) || selectedLot,
+    [evaluatedLots, mapFocusedLotId, selectedLot]
   );
 
   const scheduleModalLot = useMemo(
@@ -956,7 +965,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
   const handleExportCsv = (requestedFormat) => {
     const todayStr = new Date().toISOString().slice(0, 10);
-    const baseName = `CaneReadyPH_Harvest_Schedule_${todayStr}`;
+    const baseName = `HPCO_Harvest_Profile_${todayStr}`;
 
     if (requestedFormat === 'csv') {
       exportReportCsv(filteredLots, baseName);
@@ -1324,6 +1333,7 @@ export default function App({ session, user, isReadOnly = false }) {
             mergeSelectedIds={mergeSelectedIds}
             onToggleMergeMode={handleToggleMergeMode}
             onSelectLot={handleSelectLotOrMerge}
+            onPopupLotChange={setMapFocusedLotId}
             onUpdateLotBoundary={handleUpdateLotBoundary}
             onCreateLotFromPolygon={handleCreateLotFromPolygon}
             onSaveDispatch={handleSaveDispatch}
@@ -1433,6 +1443,15 @@ export default function App({ session, user, isReadOnly = false }) {
         onSaveDispatch={handleSaveDispatch}
       />
 
+      
+      {!isReadOnly && viewMode === 'map' && (
+        <GisAdvancedTools
+          lots={evaluatedLots}
+          selectedLot={gisSelectedLot}
+          onLotsUpdated={syncLots}
+          onSelectLot={(lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot)}
+        />
+      )}
       <RegisterLotModal
         isOpen={!isReadOnly && isNewLotModalOpen}
         onClose={() => {

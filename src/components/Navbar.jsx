@@ -1,6 +1,5 @@
 ﻿import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  Sprout,
   RefreshCw,
   Database,
   Download,
@@ -139,8 +138,8 @@ const handleInstallClick = async () => {
       <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
         {/* Brand Identity */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 flex items-center justify-center text-white shadow-sm shrink-0">
-            <Sprout className="w-4 h-4" />
+          <div className="w-10 h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
+            <img src="/hpco-logo.png" alt="HPCO logo" className="h-full w-full object-contain" draggable={false} />
           </div>
           {SHOW_STATUS_BADGES && isReadOnly && (
             <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
@@ -150,7 +149,7 @@ const handleInstallClick = async () => {
           <div className="hidden sm:block truncate">
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
-                CaneReadyPH
+                HPCO Harvest Profile
               </h1>
               <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 CY 2026-2027
@@ -492,7 +491,7 @@ const handleInstallClick = async () => {
   <button
     type="button"
     onClick={handleInstallClick}
-    title="Install CaneReady PH on your PC or mobile device"
+    title="Install HPCO Harvest Profile on your PC or mobile device"
     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 transition-colors"
   >
     <Download className="w-3.5 h-3.5" />
