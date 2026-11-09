@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabaseClient.js';
-import { LOTS_CACHE_KEY } from './services/lotService.js';
+import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './services/lotCacheKeys.js';
 import { checkIsReadOnly } from './utils/lotPermissions.js';
 import './AuthGate.css';
 
@@ -117,7 +117,10 @@ export default function AuthGate({ children }) {
       setSession(newSession);
       if (event === 'SIGNED_OUT') {
         // Do not leave planter data cached in this browser after signing out
-        try { localStorage.removeItem(LOTS_CACHE_KEY); } catch { /* ignore */ }
+        try {
+          localStorage.removeItem(LOTS_CACHE_KEY);
+          localStorage.removeItem(LOT_SUMMARIES_CACHE_KEY);
+        } catch { /* ignore */ }
       }
       // Signed out (here or in another tab): wipe the form so nothing is left behind
       if (!newSession) {

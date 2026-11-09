@@ -1,11 +1,14 @@
-﻿import { installTerminalErrorForwarder } from './utils/terminalLogger.jsx';
-installTerminalErrorForwarder();
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import AuthGate from './AuthGate.jsx';
 import './index.css';
+
+const App = lazy(() => import('./App.jsx'));
+
+if (import.meta.env.DEV) {
+  import('./utils/terminalLogger.jsx').then(({ installTerminalErrorForwarder }) => installTerminalErrorForwarder());
+}
 
 if (typeof window !== 'undefined') {
   const scrollTimers = new WeakMap();
@@ -58,9 +61,11 @@ if (typeof window !== 'undefined') {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <AuthGate>
-        <App />
-      </AuthGate>
+      <Suspense fallback={<div className="cr-status">Loading harvest profile…</div>}>
+        <AuthGate>
+          <App />
+        </AuthGate>
+      </Suspense>
     </ErrorBoundary>
   </React.StrictMode>
 );

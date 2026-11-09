@@ -6,25 +6,20 @@ import {
   buildPolygonFromLatLng,
   normalizeHarvestEntries,
 } from '../utils/caneCalculations';
-import {
-  applyCutHoleToLot,
-  buildMergedCutGeometry,
-  buildUnmergedCutParts,
-  getOriginalLotGeometry,
-  getLotOuterRings,
-  restoreLotFromHoles,
-  snapExistingHolesToOuterEdge,
-} from '../utils/cutHoleEngine.js';
+import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
-export const LOTS_CACHE_KEY = 'caneready_lots_v1';
 export const PENDING_OPS_KEY = 'caneready_pending_ops_v1';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
 const HOLES_KEY = 'caneready_holes_v1';
 const ORIG_COORDS_KEY = 'caneready_orig_coords_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
+const LOT_SUMMARY_COLUMNS = [
+  'id', 'hacienda', 'planter', 'sector', 'variety', 'crop_class', 'area_ha',
+  'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries',
+].join(',');
 
 export function getKnownDbLotIds() {
   try {
@@ -162,22 +157,28 @@ export function normalizeMultiCoordinates(raw) {
   return rings.length > 1 ? rings : null;
 }
 
-export function loadCachedLots() {
+export function loadCachedLots({ includeGeometry = true } = {}) {
+  const keys = includeGeometry
+    ? [LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY]
+    : [LOT_SUMMARIES_CACHE_KEY, LOTS_CACHE_KEY];
   try {
-    const raw = localStorage.getItem(LOTS_CACHE_KEY);
-    const parsed = safeJsonParse(raw, null);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return { lots: parsed, isCache: true };
+    for (const key of keys) {
+      const lots = safeJsonParse(localStorage.getItem(key), null);
+      if (Array.isArray(lots)) return { lots, isCache: true, hasGeometry: key === LOTS_CACHE_KEY };
     }
   } catch {}
-  return { lots: INITIAL_LOTS, isCache: false };
+  return { lots: INITIAL_LOTS, isCache: false, hasGeometry: true };
 }
 
-export function saveCachedLots(lots) {
+export function saveCachedLots(lots, { includeGeometry = true } = {}) {
+  if (!Array.isArray(lots)) return;
   try {
-    if (Array.isArray(lots)) {
-      localStorage.setItem(LOTS_CACHE_KEY, JSON.stringify(lots));
-    }
+    const summaries = lots.map(({
+      coordinates, multiCoordinates, cutGeometry, holes, originalGeometry, originalCoordinates,
+      storedBoundary, storedMultiCoordinates, ...summary
+    }) => summary);
+    localStorage.setItem(LOT_SUMMARIES_CACHE_KEY, JSON.stringify(summaries));
+    if (includeGeometry) localStorage.setItem(LOTS_CACHE_KEY, JSON.stringify(lots));
   } catch {}
 }
 
@@ -324,7 +325,7 @@ function toOptionalNumber(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-function fromSqlRow(row) {
+function fromSqlRow(row, { includeGeometry = true } = {}) {
   const fallbackSeed = INITIAL_LOTS.find((l) => l.id === row.id) || {};
   const plantingDate = row.planting_date ?? row.plantingDate ?? '2025-11-01';
   const storedAge = Number(row.crop_age_months ?? row.cropAgeMonths ?? 0);
@@ -341,7 +342,7 @@ function fromSqlRow(row) {
       ? safeJsonParse(row.dispatch, null)
       : row.dispatch ?? null;
 
-  const coordinates = parseCoordinates(row, labelPos, areaHa);
+  const coordinates = includeGeometry ? parseCoordinates(row, labelPos, areaHa) : null;
   const centroid = computeCentroidLatLng({
     coordinates,
     latitude: row.latitude ?? labelPos?.lat,
@@ -349,11 +350,11 @@ function fromSqlRow(row) {
   });
 
   const cutGeometry = row.cut_geometry ?? row.cutGeometry ?? null;
-  const multiCoordinates = normalizeMultiCoordinates(
+  const multiCoordinates = includeGeometry ? normalizeMultiCoordinates(
     row.multi_coordinates ??
       row.multiCoordinates ??
       (cutGeometry ? null : labelPos?.multiCoordinates ?? dispatchObj?.multiCoordinates)
-  );
+  ) : null;
 
   const contactNumber =
     row.contactNumber ??
@@ -548,26 +549,32 @@ function formatSupabaseError(error) {
   return error.code ? `${base} (code ${error.code})` : base;
 }
 
-export async function fetchAllLots() {
-  const pendingOps = getPendingOperations();
+export async function fetchAllLots({ includeGeometry = true } = {}) {
   let lastErrorMsg = null;
 
   if (supabase) {
     try {
-      const { data, error } = await supabase
+      let hasGeometry = includeGeometry;
+      let { data, error } = await supabase
         .from('farm_lots')
-        .select('*')
+        .select(includeGeometry ? '*' : LOT_SUMMARY_COLUMNS)
         .order('id', { ascending: true });
+
+      // Older databases may predate the legacy harvest_entries column.
+      if (!includeGeometry && ['42703', 'PGRST204'].includes(error?.code)) {
+        ({ data, error } = await supabase.from('farm_lots').select('*').order('id', { ascending: true }));
+        hasGeometry = true;
+      }
 
       if (error) {
         lastErrorMsg = `Supabase read error: ${formatSupabaseError(error)}`;
       } else if (Array.isArray(data)) {
         saveKnownDbLotIds(data.map((r) => r?.id).filter(Boolean));
-        const merged = mergeLotsWithPendingOps(data.map(fromSqlRow), pendingOps);
-        saveCachedLots(merged);
+        const merged = mergeLotsWithPendingOps(data.map((row) => fromSqlRow(row, { includeGeometry: hasGeometry })));
         return {
           ok: true,
           lots: merged,
+          hasGeometry,
           source: 'Supabase Cloud DB',
           online: true,
           isOfflineCopy: false,
@@ -583,11 +590,11 @@ export async function fetchAllLots() {
     const res = await fetchWithTimeout(`${API_URL}/lots`);
     if (res.ok) {
       const data = await res.json();
-      const merged = mergeLotsWithPendingOps(data.map(fromSqlRow), pendingOps);
-      saveCachedLots(merged);
+      const merged = mergeLotsWithPendingOps(data.map((row) => fromSqlRow(row)));
       return {
         ok: true,
         lots: merged,
+        hasGeometry: true,
         source: 'Express API Server',
         online: true,
         isOfflineCopy: false,
@@ -600,11 +607,13 @@ export async function fetchAllLots() {
     }
   }
 
-  const { lots: cachedLots, isCache } = loadCachedLots();
-  const mergedOffline = mergeLotsWithPendingOps(cachedLots.map(fromSqlRow), pendingOps);
+  const { lots: cachedLots, isCache, hasGeometry } = loadCachedLots({ includeGeometry });
+  const mergedOffline = mergeLotsWithPendingOps(cachedLots.map((row) => fromSqlRow(row, { includeGeometry: hasGeometry })));
   return {
     ok: false,
     lots: mergedOffline,
+    hasGeometry,
+    canCache: isCache,
     source: isCache ? 'Offline copy (cached)' : 'Offline copy (demo data)',
     online: false,
     isOfflineCopy: true,
@@ -1171,10 +1180,11 @@ export async function mergeFarmLotsWithCuts(lots, primaryLot) {
   if (lots.some((lot) => lot.pendingSync)) {
     return { ok: false, error: 'Sync the pending parcel edits before merging lots with cuts.' };
   }
-  const geometry = buildMergedCutGeometry(lots.map(withSavedCut));
-  if (!geometry.ok) return geometry;
-
   try {
+    const { buildMergedCutGeometry } = await import('../utils/cutHoleEngine.js');
+    const geometry = buildMergedCutGeometry(lots.map(withSavedCut));
+    if (!geometry.ok) return geometry;
+
     const { data, error } = await supabase.rpc('merge_farm_lots_with_cuts', {
       primary_id: primaryLot.id,
       sources: lots.map((lot) => ({
@@ -1252,6 +1262,7 @@ async function saveLotCutGeometry(lot, geometry) {
 
 export async function unmergeFarmLot(lot, existingLots = []) {
   if (!lot?.id) return { ok: false, error: 'No lot selected to unmerge.' };
+  const { buildUnmergedCutParts, getLotOuterRings } = await import('../utils/cutHoleEngine.js');
   const rings = getLotOuterRings(lot, getSavedMultiPolygonsMap());
   if (rings.length < 2) {
     return { ok: false, error: `Lot ${lot.id} is a single polygon and cannot be unmerged.` };
@@ -1303,6 +1314,7 @@ export async function unmergeFarmLot(lot, existingLots = []) {
 
 export async function cutHoleInFarmLot(lot, holeRing) {
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const { applyCutHoleToLot } = await import('../utils/cutHoleEngine.js');
   const current = withSavedCut(lot);
   const calc = applyCutHoleToLot(current, holeRing, current.holes, getSavedMultiPolygonsMap());
   if (!calc.ok) return calc;
@@ -1312,6 +1324,7 @@ export async function cutHoleInFarmLot(lot, holeRing) {
 
 export async function fixBorderSliversInFarmLot(lot) {
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const { getOriginalLotGeometry, snapExistingHolesToOuterEdge } = await import('../utils/cutHoleEngine.js');
   const current = withSavedCut(lot);
   const savedMultiMap = getSavedMultiPolygonsMap();
   const fixed = snapExistingHolesToOuterEdge(current, current.holes, savedMultiMap);
@@ -1333,6 +1346,7 @@ export async function fixBorderSliversInFarmLot(lot) {
 
 export async function clearHolesInFarmLot(lot) {
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const { restoreLotFromHoles } = await import('../utils/cutHoleEngine.js');
   const restored = restoreLotFromHoles(withSavedCut(lot), getSavedMultiPolygonsMap());
   if (!restored.ok) return restored;
   const saved = await saveLotCutGeometry(lot, restored.updatedLot);
@@ -1362,9 +1376,9 @@ export async function batchDeleteFarmLots(lotIds = []) {
   );
 
   try {
-    const cached = loadCachedLots().lots || [];
+    const { lots: cached, hasGeometry } = loadCachedLots();
     const remaining = cached.filter((l) => !uniqueIds.includes(String(l.id)));
-    saveCachedLots(remaining);
+    saveCachedLots(remaining, { includeGeometry: hasGeometry });
   } catch {}
 
   return { ok: true, deletedIds, errors };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, WifiOff, X } from 'lucide-react';
 import {
   evaluateLotMetrics,
@@ -27,16 +27,17 @@ import {
   hasLotCuts,
   mergeFarmLotsWithCuts,
 } from './services/lotService';
-import { exportReportCsv, exportReportXlsx, exportReportPdf } from './utils/reportExporter';
 import Navbar from './components/Navbar';
 import KpiStrip from './components/KpiStrip';
 import NeedsAttentionPanel from './components/NeedsAttentionPanel';
 import FilterToolbar from './components/FilterToolbar';
-import ParcelMapView from './components/ParcelMapView';
 import PlanterTableView from './components/PlanterTableView';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
-import GisAdvancedTools from './components/GisAdvancedTools.jsx';
+const loadParcelMap = () => import('./components/ParcelMapView.jsx');
+const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
+const ParcelMapView = lazy(loadParcelMap);
+const GisAdvancedTools = lazy(loadGisTools);
 
 export default function App({ session, user, isReadOnly = false }) {
   const [darkMode, setDarkMode] = useState(() => {
@@ -47,7 +48,12 @@ export default function App({ session, user, isReadOnly = false }) {
     }
   });
 
-  const [rawLots, setRawLots] = useState(() => loadCachedLots().lots);
+  const [rawLots, setRawLots] = useState(() => loadCachedLots({ includeGeometry: false }).lots);
+  const [hasGeometry, setHasGeometry] = useState(false);
+  const geometryRequested = useRef(false);
+  const geometryReady = useRef(false);
+  const lotSync = useRef(null);
+  const canCacheLots = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [dataSource, setDataSource] = useState('Connecting...');
   const [isOnline, setIsOnline] = useState(false);
@@ -73,6 +79,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [hasOpenedMap, setHasOpenedMap] = useState(false);
 
   const [selectedLotId, setSelectedLotId] = useState(null);
+  const openLotRequest = useRef(0);
   const [mapFocusedLotId, setMapFocusedLotId] = useState(null);
   const [openDrawerInEditMode, setOpenDrawerInEditMode] = useState(false);
   const [drawerInitialTab, setDrawerInitialTab] = useState('overview');
@@ -80,6 +87,8 @@ export default function App({ session, user, isReadOnly = false }) {
   const [scheduleModalLotId, setScheduleModalLotId] = useState(null);
   const [isNewLotModalOpen, setIsNewLotModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const exportAllowed = useRef(!isReadOnly);
   const [pendingPolygonCoords, setPendingPolygonCoords] = useState(null);
   const [pendingPolygonAreaHa, setPendingPolygonAreaHa] = useState(null);
   const [pendingPolygonLat, setPendingPolygonLat] = useState(null);
@@ -139,36 +148,65 @@ export default function App({ session, user, isReadOnly = false }) {
     }
   }, []);
 
-  const syncLots = useCallback(async () => {
+  const syncLots = useCallback(() => {
+    if (lotSync.current) return lotSync.current.promise;
+
+    const includeGeometry = geometryRequested.current;
     setIsLoading(true);
     setDataSource('Syncing...');
 
-    const currentPending = getPendingOperations();
-    if (currentPending.length > 0 && !isReadOnly) {
-      const replayResult = await replayPendingOperations();
-      setPendingOps(getPendingOperations());
-      if (replayResult.replayed > 0) {
-        showToast(
-          'success',
-          'Pending Changes Synced',
-          `Replayed ${replayResult.replayed} queued edit(s) to the database.`
-        );
+    const promise = (async () => {
+      if (!isReadOnly && getPendingOperations().length > 0) {
+        const replayResult = await replayPendingOperations();
+        setPendingOps(getPendingOperations());
+        if (replayResult.replayed > 0) {
+          showToast(
+            'success',
+            'Pending Changes Synced',
+            `Replayed ${replayResult.replayed} queued edit(s) to the database.`
+          );
+        }
       }
-    }
 
-    const result = await fetchAllLots();
-    setRawLots(result.lots);
-    const remaining = getPendingOperations();
-    setPendingOps(remaining);
-    setDataSource(
-      !isReadOnly && remaining.length > 0
-        ? `${result.source} (${remaining.length} pending)`
-        : result.source
-    );
-    setIsOnline(Boolean(result.online));
-    setIsOfflineCopy(Boolean(result.isOfflineCopy));
-    setIsLoading(false);
+      const result = await fetchAllLots({ includeGeometry });
+      geometryReady.current = result.hasGeometry;
+      canCacheLots.current = result.canCache !== false;
+      setHasGeometry(result.hasGeometry);
+      setRawLots(result.lots);
+      const remaining = getPendingOperations();
+      setPendingOps(remaining);
+      setDataSource(
+        !isReadOnly && remaining.length > 0
+          ? `${result.source} (${remaining.length} pending)`
+          : result.source
+      );
+      setIsOnline(Boolean(result.online));
+      setIsOfflineCopy(Boolean(result.isOfflineCopy));
+      return result;
+    })().catch((error) => {
+      setDataSource('Sync failed');
+      setIsOnline(false);
+      showToast('error', 'Could Not Sync Lots', error.message);
+      return { hasGeometry: geometryReady.current };
+    }).finally(() => {
+      lotSync.current = null;
+      setIsLoading(false);
+    });
+
+    lotSync.current = { includeGeometry, promise };
+    return promise;
   }, [showToast, isReadOnly]);
+
+  const ensureLotGeometry = useCallback(async () => {
+    geometryRequested.current = true;
+    const active = lotSync.current;
+    if (active) {
+      const result = await active.promise;
+      if (active.includeGeometry || result.hasGeometry) return result;
+    }
+    if (geometryReady.current) return { hasGeometry: true };
+    return syncLots();
+  }, [syncLots]);
 
   useEffect(() => {
     try {
@@ -190,20 +228,29 @@ export default function App({ session, user, isReadOnly = false }) {
   }, [syncLots, showToast]);
 
   useEffect(() => {
-    saveCachedLots(rawLots);
-  }, [rawLots]);
+    if (!isLoading && canCacheLots.current) saveCachedLots(rawLots, { includeGeometry: hasGeometry });
+  }, [rawLots, hasGeometry, isLoading]);
+
+  useEffect(() => {
+    if (/\d+\.\d/.test(searchQuery)) void ensureLotGeometry();
+  }, [searchQuery, ensureLotGeometry]);
+
+  useEffect(() => {
+    exportAllowed.current = !isReadOnly;
+    return () => { exportAllowed.current = false; };
+  }, [isReadOnly]);
 
   const pendingLotIds = useMemo(
     () => new Set(pendingOps.map((op) => op.lotId)),
     [pendingOps]
   );
 
-  const evaluatedLots = useMemo(() => {
+  const evaluateLots = useCallback((lots) => {
     // Read localStorage once per recompute, not once per lot.
     const absorbedIds = getAbsorbedLotIds();
     const multiMap = getSavedMultiPolygonsMap();
 
-    return rawLots
+    return lots
       .filter((lot) => !absorbedIds.has(String(lot.id)))
       .map((lot) => {
         const normalizedAssoc =
@@ -235,7 +282,9 @@ export default function App({ session, user, isReadOnly = false }) {
           pendingSync: Boolean(lot.pendingSync || pendingLotIds.has(lot.id)),
         };
       });
-  }, [rawLots, pendingLotIds]);
+  }, [pendingLotIds]);
+
+  const evaluatedLots = useMemo(() => evaluateLots(rawLots), [evaluateLots, rawLots]);
 
   const cities = useMemo(
     () => Array.from(new Set(evaluatedLots.map((l) => l.city).filter(Boolean))),
@@ -248,15 +297,15 @@ export default function App({ session, user, isReadOnly = false }) {
     [evaluatedLots]
   );
 
-  const filteredLots = useMemo(() => {
-    return evaluatedLots
+  const filterLots = useCallback((lots) => {
+    const q = searchQuery.toLowerCase();
+    return lots
       .filter((lot) => {
         const matchesStatus =
           statusFilter === 'ALL' || lot.status === statusFilter;
         const matchesCity = cityFilter === 'ALL' || lot.city === cityFilter;
         const matchesAssoc =
           associationFilter === 'ALL' || lot.association === associationFilter;
-        const q = searchQuery.toLowerCase();
         const matchesQuery =
           !q ||
           lot.id.toLowerCase().includes(q) ||
@@ -283,13 +332,14 @@ export default function App({ session, user, isReadOnly = false }) {
         return 0;
       });
   }, [
-    evaluatedLots,
     statusFilter,
     cityFilter,
     associationFilter,
     searchQuery,
     sortBy,
   ]);
+
+  const filteredLots = useMemo(() => filterLots(evaluatedLots), [filterLots, evaluatedLots]);
 
   const selectedLot = useMemo(
     () => evaluatedLots.find((l) => l.id === selectedLotId) || null,
@@ -567,9 +617,28 @@ export default function App({ session, user, isReadOnly = false }) {
       setMergeSelectedIds([]);
       setMergePrimaryId('');
     }
-    if (mode === 'map') setHasOpenedMap(true);
+    if (mode === 'map') {
+      setHasOpenedMap(true);
+      // Fetch the map code and parcel boundaries in parallel on first use.
+      void loadParcelMap().catch(() => {});
+      if (!isReadOnly) void loadGisTools().catch(() => {});
+      void ensureLotGeometry();
+    }
     setViewMode(mode);
-  }, []);
+  }, [ensureLotGeometry, isReadOnly]);
+
+  const openLotDetails = async (lot, edit = false) => {
+    const request = ++openLotRequest.current;
+    const result = await ensureLotGeometry();
+    if (request !== openLotRequest.current) return;
+    if (!result.hasGeometry) {
+      showToast('warning', 'Parcel Details Unavailable', 'Connect to the database to load the parcel boundaries.');
+      return;
+    }
+    setOpenDrawerInEditMode(edit && !isReadOnly);
+    setDrawerInitialTab('overview');
+    setSelectedLotId(lot.id);
+  };
 
   const handleSelectLotOrMerge = (lot) => {
     if (!lot) {
@@ -590,9 +659,7 @@ export default function App({ session, user, isReadOnly = false }) {
       return;
     }
 
-    setOpenDrawerInEditMode(false);
-    setDrawerInitialTab('overview');
-    setSelectedLotId(lot.id);
+    void openLotDetails(lot);
   };
 
   // Returns true when the merge went through (so the caller can leave merge mode),
@@ -603,7 +670,13 @@ export default function App({ session, user, isReadOnly = false }) {
       return false;
     }
     if (!Array.isArray(lotIds) || lotIds.length < 2) return false;
-    const selectedLots = evaluatedLots.filter((l) => lotIds.includes(l.id));
+    const geometry = await ensureLotGeometry();
+    if (!geometry.hasGeometry) {
+      showToast('warning', 'Could Not Merge Parcels', 'Connect to the database to load the parcel boundaries.');
+      return false;
+    }
+    const currentLots = geometry.lots ? evaluateLots(geometry.lots) : evaluatedLots;
+    const selectedLots = currentLots.filter((l) => lotIds.includes(l.id));
     if (selectedLots.length < 2) return false;
     const norm = (v) => String(v || '').trim().toLowerCase();
 
@@ -996,23 +1069,33 @@ export default function App({ session, user, isReadOnly = false }) {
     );
   };
 
-  const handleExport = (format) => {
-    if (isReadOnly) return;
+  const handleExport = async (format) => {
+    if (isReadOnly || isExporting) return;
 
-    const exporters = { csv: exportReportCsv, xlsx: exportReportXlsx, pdf: exportReportPdf };
-    if (!Object.hasOwn(exporters, format)) {
+    if (!['csv', 'xlsx', 'pdf'].includes(format)) {
       setIsExportModalOpen(true);
       return;
     }
 
     const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' }).format();
     const baseName = `HPCO_Harvest_Profile_${date}`;
+    setIsExporting(true);
     try {
-      exporters[format](filteredLots, baseName);
+      const [geometry, { exportReportCsv, exportReportXlsx, exportReportPdf }] = await Promise.all([
+        ensureLotGeometry(),
+        import('./utils/reportExporter.js'),
+      ]);
+      if (!exportAllowed.current) return;
+      if (!geometry.hasGeometry) throw new Error('Connect to the database to load the parcel coordinates.');
+      const lots = geometry.lots ? filterLots(evaluateLots(geometry.lots)) : filteredLots;
+      const exporters = { csv: exportReportCsv, xlsx: exportReportXlsx, pdf: exportReportPdf };
+      exporters[format](lots, baseName);
       setIsExportModalOpen(false);
-      showToast('success', `${format.toUpperCase()} Exported`, `${baseName}.${format} (${filteredLots.length} lots).`);
+      showToast('success', `${format.toUpperCase()} Exported`, `${baseName}.${format} (${lots.length} lots).`);
     } catch (error) {
       showToast('error', 'Export Failed', error.message);
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -1047,11 +1130,7 @@ export default function App({ session, user, isReadOnly = false }) {
         onViewModeChange={handleViewModeChange}
         lots={evaluatedLots}
         onQuickScheduleCut={handleQuickScheduleCut}
-        onSelectLot={(lot) => {
-          setOpenDrawerInEditMode(false);
-          setDrawerInitialTab('overview');
-          setSelectedLotId(lot.id);
-        }}
+        onSelectLot={openLotDetails}
       />
 
       {!isReadOnly && viewMode === 'table' && (isOfflineCopy || pendingOps.length > 0) && (
@@ -1157,7 +1236,18 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {/* FULL-SCREEN MAP MODE vs. DASHBOARD TABLE MODE */}
-      {hasOpenedMap && (
+      {viewMode === 'map' && !hasGeometry && (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-sm text-slate-600 dark:text-slate-300" role="status">
+          <span>{isLoading ? 'Loading parcel boundaries…' : 'Parcel boundaries are unavailable.'}</span>
+          {!isLoading && (
+            <button type="button" onClick={() => void ensureLotGeometry()} className="rounded-md bg-emerald-700 px-3 py-1.5 text-white">
+              Retry map load
+            </button>
+          )}
+        </div>
+      )}
+
+      {hasOpenedMap && hasGeometry && (
         <main
           className={
             'flex-1 min-h-0 w-full flex-col overflow-hidden ' +
@@ -1352,21 +1442,23 @@ export default function App({ session, user, isReadOnly = false }) {
             );
           })()}
 
-          <ParcelMapView
-            isActive={viewMode === 'map'}
-            lots={evaluatedLots}
-            isReadOnly={isReadOnly}
-            isMergeMode={!isReadOnly && isMergeMode}
-            mergeSelectedIds={mergeSelectedIds}
-            onToggleMergeMode={handleToggleMergeMode}
-            onSelectLot={handleSelectLotOrMerge}
-            onPopupLotChange={setMapFocusedLotId}
-            onUpdateLotBoundary={handleUpdateLotBoundary}
-            onCreateLotFromPolygon={handleCreateLotFromPolygon}
-            onSaveDispatch={handleSaveDispatch}
-            onQuickAddLot={handleAddLot}
-            onBatchAddLots={handleBatchAddLots}
-          />
+          <Suspense fallback={<div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
+            <ParcelMapView
+              isActive={viewMode === 'map'}
+              lots={evaluatedLots}
+              isReadOnly={isReadOnly}
+              isMergeMode={!isReadOnly && isMergeMode}
+              mergeSelectedIds={mergeSelectedIds}
+              onToggleMergeMode={handleToggleMergeMode}
+              onSelectLot={handleSelectLotOrMerge}
+              onPopupLotChange={setMapFocusedLotId}
+              onUpdateLotBoundary={handleUpdateLotBoundary}
+              onCreateLotFromPolygon={handleCreateLotFromPolygon}
+              onSaveDispatch={handleSaveDispatch}
+              onQuickAddLot={handleAddLot}
+              onBatchAddLots={handleBatchAddLots}
+            />
+          </Suspense>
         </main>
       )}
 
@@ -1416,16 +1508,8 @@ export default function App({ session, user, isReadOnly = false }) {
               onPageSizeChange={setPageSize}
               lots={filteredLots}
               density={density}
-              onSelectLot={(lot) => {
-                setOpenDrawerInEditMode(false);
-                setDrawerInitialTab('overview');
-                setSelectedLotId(lot.id);
-              }}
-              onEditLot={(lot) => {
-                setOpenDrawerInEditMode(!isReadOnly);
-                setDrawerInitialTab('overview');
-                setSelectedLotId(lot.id);
-              }}
+              onSelectLot={openLotDetails}
+              onEditLot={(lot) => openLotDetails(lot, true)}
               onQuickScheduleCut={handleQuickScheduleCut}
               onBulkScheduleHarvest={handleBulkScheduleHarvest}
             />
@@ -1439,11 +1523,7 @@ export default function App({ session, user, isReadOnly = false }) {
           suppressed={Boolean(selectedLotId)}
           lots={evaluatedLots}
           onQuickScheduleCut={handleQuickScheduleCut}
-          onSelectLot={(lot) => {
-            setOpenDrawerInEditMode(false);
-            setDrawerInitialTab('overview');
-            setSelectedLotId(lot.id);
-          }}
+          onSelectLot={openLotDetails}
           isLoading={isLoading}
         />
       )}
@@ -1454,6 +1534,7 @@ export default function App({ session, user, isReadOnly = false }) {
         initialEditMode={!isReadOnly && openDrawerInEditMode}
         initialTab={drawerInitialTab}
         onClose={() => {
+          openLotRequest.current++;
           setSelectedLotId(null);
           setOpenDrawerInEditMode(false);
           setDrawerInitialTab('overview');
@@ -1471,13 +1552,15 @@ export default function App({ session, user, isReadOnly = false }) {
       />
 
       
-      {!isReadOnly && viewMode === 'map' && (
-        <GisAdvancedTools
-          lots={evaluatedLots}
-          selectedLot={gisSelectedLot}
-          onLotsUpdated={syncLots}
-          onSelectLot={(lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot)}
-        />
+      {!isReadOnly && viewMode === 'map' && hasGeometry && (
+        <Suspense fallback={null}>
+          <GisAdvancedTools
+            lots={evaluatedLots}
+            selectedLot={gisSelectedLot}
+            onLotsUpdated={syncLots}
+            onSelectLot={(lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot)}
+          />
+        </Suspense>
       )}
       <RegisterLotModal
         isOpen={!isReadOnly && isNewLotModalOpen}
@@ -1536,6 +1619,7 @@ export default function App({ session, user, isReadOnly = false }) {
                 <button
                   type="button"
                   onClick={() => handleExport('xlsx')}
+                  disabled={isExporting}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">
@@ -1552,13 +1636,14 @@ export default function App({ session, user, isReadOnly = false }) {
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] shrink-0">
-                    Download
+                    {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleExport('pdf')}
+                  disabled={isExporting}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-500 dark:hover:border-rose-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-rose-50/40 dark:hover:bg-rose-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">
@@ -1575,13 +1660,14 @@ export default function App({ session, user, isReadOnly = false }) {
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] shrink-0">
-                    Download
+                    {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleExport('csv')}
+                  disabled={isExporting}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-sky-50/40 dark:hover:bg-sky-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">
@@ -1598,7 +1684,7 @@ export default function App({ session, user, isReadOnly = false }) {
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold text-[11px] shrink-0">
-                    Download
+                    {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
               </div>

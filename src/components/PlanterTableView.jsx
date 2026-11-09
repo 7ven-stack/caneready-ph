@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -33,6 +33,15 @@ function formatNumber(value, maxDecimals = 2) {
 }
 
 const MOBILE_INITIAL_STEP = 15;
+// Match Tailwind's lg breakpoint so only the visible layout is mounted.
+const desktopMediaQuery = '(min-width: 1024px)';
+const getDesktopLayout = () => window.matchMedia(desktopMediaQuery).matches;
+const getServerLayout = () => false;
+function subscribeToDesktopLayout(onChange) {
+  const media = window.matchMedia(desktopMediaQuery);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
 
 export default function PlanterTableView({
   lots = [],
@@ -56,6 +65,7 @@ export default function PlanterTableView({
   const [mobileLayout, setMobileLayout] = useState('compact');
   const [expandedPlanters, setExpandedPlanters] = useState({});
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
+  const isDesktop = useSyncExternalStore(subscribeToDesktopLayout, getDesktopLayout, getServerLayout);
 
   useEffect(() => {
     setSelectedIds((prev) => prev.filter((id) => lots.some((l) => l.id === id)));
@@ -129,6 +139,7 @@ export default function PlanterTableView({
     pageSize === 'ALL' ? Math.max(0, visibleLots.length - mobileLimit) : 0;
 
   const planterGroups = useMemo(() => {
+    if (isDesktop) return [];
     const map = new Map();
     for (const lot of visibleLots) {
       const key = (lot.planter || 'Unknown Planter').trim();
@@ -152,7 +163,7 @@ export default function PlanterTableView({
       }
     }
     return Array.from(map.values());
-  }, [visibleLots]);
+  }, [visibleLots, isDesktop]);
 
   const allVisibleSelected =
     visibleLots.length > 0 &&
@@ -478,7 +489,7 @@ export default function PlanterTableView({
       )}
 
       <div className="shrink-0 lg:shrink lg:flex-1 lg:min-h-0 flex flex-col bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-xs">
-        <div className="lg:hidden">
+        {!isDesktop && <div>
           <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 text-[12px]">
             <div className="flex items-center gap-2.5">
               {!isReadOnly && (
@@ -646,10 +657,9 @@ export default function PlanterTableView({
               })}
             </ul>
           )}
-        </div>
+        </div>}
 
-        {/* Desktop Table View with Dedicated Harvest Progress Column */}
-        <div className="hidden lg:block flex-1 min-h-0 overflow-x-auto overflow-y-auto">
+        {isDesktop && <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-[0_1px_0_0_rgba(226,232,240,1)] dark:shadow-[0_1px_0_0_rgba(51,65,85,1)] text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
               <tr>
@@ -937,7 +947,7 @@ export default function PlanterTableView({
               })}
             </tbody>
           </table>
-        </div>
+        </div>}
 
         <div className="shrink-0 px-4 py-2 bg-slate-50/90 dark:bg-slate-800/70 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 text-slate-500 dark:text-slate-400">
