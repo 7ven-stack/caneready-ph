@@ -236,7 +236,7 @@ export default function AuthGate({ children }) {
             </form>
 
             <p className="cr-help">
-              Accounts are created by your administrator. Need access? Contact them.
+              Contact your administrator for account access.
             </p>
           </div>
           <p className="cr-footer">© {new Date().getFullYear()} HPCO Harvest Profile</p>
