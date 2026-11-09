@@ -390,6 +390,33 @@ export function getOriginalLotGeometry(lot, savedMultiMap = {}) {
   return { rings, areaHa: Number.isFinite(areaHa) ? Number(areaHa.toFixed(2)) : null };
 }
 
+export function buildMergedCutGeometry(lots) {
+  if (lots.length < 2) return { ok: false, error: 'Select at least two parcels to merge.' };
+  const currentRings = lots.map((lot) => getLotOuterRings(lot));
+  const originals = lots.map((lot) => getOriginalLotGeometry(lot));
+  if (currentRings.some((rings) => !rings.length) || originals.some(({ rings }) => !rings.length)) {
+    return { ok: false, error: 'Every selected parcel needs a valid boundary before merging.' };
+  }
+
+  const byArea = (a, b) => ringAreaHa(b) - ringAreaHa(a);
+  const rings = currentRings.flat().sort(byArea);
+  const areaHa = Number(lots.reduce((sum, lot) => sum + Number(lot.areaHa), 0).toFixed(2));
+  if (!Number.isFinite(areaHa)) return { ok: false, error: 'A selected parcel has invalid hectarage.' };
+  const originalArea = originals.reduce((sum, original) =>
+    sum + (original.areaHa ?? original.rings.reduce((area, ring) => area + ringAreaHa(ring), 0)), 0);
+  return {
+    ok: true,
+    areaHa,
+    coordinates: rings[0],
+    multiCoordinates: rings,
+    holes: lots.flatMap((lot) => lot.holes ?? []),
+    originalGeometry: {
+      rings: originals.flatMap((original) => original.rings).sort(byArea),
+      areaHa: Number(originalArea.toFixed(2)),
+    },
+  };
+}
+
 export function applyCutHoleToLot(lot, holeRing, currentHoles = [], savedMultiMap = {}) {
   const result = computeCutGeometry(lot, holeRing, currentHoles, savedMultiMap);
   if (!result.ok) return result;

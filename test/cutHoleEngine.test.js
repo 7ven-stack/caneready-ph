@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyCutHoleToLot,
+  buildMergedCutGeometry,
   computeCutGeometry,
   restoreLotFromHoles,
   snapExistingHolesToOuterEdge,
@@ -60,4 +61,32 @@ test('snapping an older hole near the border leaves a notch', () => {
   assert.equal(result.fixedCount, 1);
   assert.equal(result.nextAreaHa, 4.42);
   assert.deepEqual(result.holes, []);
+});
+
+test('merging preserves an edge cut, an interior hole, and the originals of both parcels', () => {
+  const other = { id: 'LOT-002', coordinates: rectangle(0, 25, 20, 45), areaHa: 4.84 };
+  const edge = applyCutHoleToLot(parcel, rectangle(3, 15, 10, 20)).updatedLot;
+  const interior = applyCutHoleToLot(other, rectangle(4, 29, 10, 35)).updatedLot;
+  const merged = buildMergedCutGeometry([edge, interior]);
+
+  assert.equal(merged.areaHa, 8.83);
+  assert.deepEqual(merged.holes, interior.holes);
+  assert.equal(merged.multiCoordinates.length, 2);
+  assert.ok(merged.multiCoordinates.includes(edge.coordinates));
+  assert.ok(merged.multiCoordinates.includes(interior.coordinates));
+
+  const reset = restoreLotFromHoles(merged);
+  assert.equal(reset.nextAreaHa, 9.68);
+  assert.ok(reset.updatedLot.multiCoordinates.includes(parcel.coordinates));
+  assert.ok(reset.updatedLot.multiCoordinates.includes(other.coordinates));
+  assert.deepEqual(reset.updatedLot.holes, []);
+});
+
+test('merging with a cut keeps an uncut parcel’s recorded hectarage when resetting', () => {
+  const other = { id: 'LOT-002', coordinates: rectangle(0, 25, 20, 45), areaHa: 3.22 };
+  const edge = applyCutHoleToLot(parcel, rectangle(3, 15, 10, 20)).updatedLot;
+  const merged = buildMergedCutGeometry([other, edge]);
+
+  assert.equal(merged.areaHa, 7.64);
+  assert.equal(restoreLotFromHoles(merged).nextAreaHa, 8.06);
 });

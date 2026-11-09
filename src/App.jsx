@@ -25,6 +25,7 @@ import {
   getAbsorbedLotIds,
   markLotsAbsorbed,
   hasLotCuts,
+  mergeFarmLotsWithCuts,
 } from './services/lotService';
 import { exportReportCsv, exportReportXlsx, exportReportPdf } from './utils/reportExporter';
 import Navbar from './components/Navbar';
@@ -604,11 +605,6 @@ export default function App({ session, user, isReadOnly = false }) {
     if (!Array.isArray(lotIds) || lotIds.length < 2) return false;
     const selectedLots = evaluatedLots.filter((l) => lotIds.includes(l.id));
     if (selectedLots.length < 2) return false;
-    if (selectedLots.some(hasLotCuts)) {
-      showToast('warning', 'Restore Parcel Cuts First', 'Reset the cuts on the selected lots before merging them.');
-      return false;
-    }
-
     const norm = (v) => String(v || '').trim().toLowerCase();
 
     // Largest parcel is the default primary lot when none was chosen
@@ -647,6 +643,21 @@ export default function App({ session, user, isReadOnly = false }) {
           `The merged lot keeps the details of ${primaryLot.id} and the others are discarded. Continue?`
       );
       if (!proceed) return false;
+    }
+
+    if (selectedLots.some(hasLotCuts)) {
+      const result = await mergeFarmLotsWithCuts(selectedLots, primaryLot);
+      if (!result.ok) {
+        showToast('error', 'Could Not Merge Parcels', result.error);
+        return false;
+      }
+      const { mergedLot, absorbedIds } = result;
+      setRawLots((previous) => previous
+        .filter((lot) => !absorbedIds.includes(lot.id))
+        .map((lot) => lot.id === mergedLot.id ? mergedLot : lot));
+      showToast('success', 'Planter Fields Merged',
+        `Combined ${selectedLots.length} parcels into ${mergedLot.id} (${mergedLot.areaHa} ha), preserving the cuts.`);
+      return true;
     }
 
     // --- Collect every slice ring (road gaps between slices are preserved) ------
@@ -732,7 +743,12 @@ export default function App({ session, user, isReadOnly = false }) {
     if (upd.ok) {
       setRawLots((prev) =>
         prev.map((lot) => lot.id === primaryLot.id
-          ? { ...lot, storedBoundary: upd.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          ? {
+              ...lot,
+              storedBoundary: upd.data?.svg_points ?? lot.storedBoundary,
+              storedMultiCoordinates: upd.data?.multi_coordinates ?? lot.storedMultiCoordinates,
+              pendingSync: false,
+            }
           : lot
         )
       );

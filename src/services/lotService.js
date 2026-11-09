@@ -8,6 +8,7 @@ import {
 } from '../utils/caneCalculations';
 import {
   applyCutHoleToLot,
+  buildMergedCutGeometry,
   getOriginalLotGeometry,
   getLotOuterRings,
   restoreLotFromHoles,
@@ -448,6 +449,7 @@ function fromSqlRow(row) {
     originalGeometry: cutGeometry ? cutGeometry.original ?? null : row.originalGeometry ?? null,
     originalCoordinates: cutGeometry ? null : row.originalCoordinates,
     storedBoundary: row.svg_points ?? row.svgPoints ?? row.storedBoundary ?? null,
+    storedMultiCoordinates: row.storedMultiCoordinates ?? row.multi_coordinates ?? null,
     dispatch: {
       scheduledDate: plannedHarvestDate,
       precision: harvestPrecision,
@@ -1162,6 +1164,45 @@ function updateGeometryCaches(lot) {
   saveHolesForLot(lot.id, []);
   saveOriginalCoordsForLot(lot.id, null);
   saveMultiPolygonsForLot(lot.id, lot.multiCoordinates);
+}
+
+export async function mergeFarmLotsWithCuts(lots, primaryLot) {
+  if (lots.some((lot) => lot.pendingSync)) {
+    return { ok: false, error: 'Sync the pending parcel edits before merging lots with cuts.' };
+  }
+  const geometry = buildMergedCutGeometry(lots.map(withSavedCut));
+  if (!geometry.ok) return geometry;
+
+  try {
+    const { data, error } = await supabase.rpc('merge_farm_lots_with_cuts', {
+      primary_id: primaryLot.id,
+      sources: lots.map((lot) => ({
+        id: lot.id,
+        areaHa: lot.areaHa,
+        boundary: lot.storedBoundary,
+        multiCoordinates: lot.storedMultiCoordinates,
+        cutGeometry: lot.cutGeometry ?? null,
+      })),
+      merged_geometry: {
+        areaHa: geometry.areaHa,
+        rings: geometry.multiCoordinates,
+        holes: geometry.holes,
+        original: geometry.originalGeometry,
+      },
+    });
+    if (error) return { ok: false, error: formatSupabaseError(error) };
+    if (data?.id !== primaryLot.id) {
+      return { ok: false, error: 'Could not verify the merge. Refresh the map before retrying.' };
+    }
+    const mergedLot = fromSqlRow(data);
+    updateGeometryCaches(mergedLot);
+    const absorbedIds = lots.filter((lot) => lot.id !== primaryLot.id).map((lot) => lot.id);
+    for (const id of absorbedIds) updateGeometryCaches({ id, multiCoordinates: null });
+    markLotsAbsorbed(absorbedIds);
+    return { ok: true, mergedLot, absorbedIds };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 }
 
 async function saveLotCutGeometry(lot, geometry) {
