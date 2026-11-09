@@ -7,6 +7,7 @@ import mysql from 'mysql2/promise';
 import mongoose from 'mongoose';
 import { createClient } from '@supabase/supabase-js';
 import { INITIAL_LOTS } from '../src/data/initialLots.js';
+import { checkIsReadOnly } from '../src/utils/lotPermissions.js';
 
 dotenv.config();
 
@@ -76,7 +77,12 @@ async function requireAuth(req, res, next) {
 }
 
 // Every /api route below is protected. New routes added later are protected automatically.
-app.use('/api', requireAuth);
+app.use('/api', requireAuth, (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !checkIsReadOnly(req.user)) {
+    return next();
+  }
+  return res.status(403).json({ error: 'Read-only account' });
+});
 
 const DB_FILE = path.resolve(process.cwd(), 'server/database.json');
 function readJsonDb() {

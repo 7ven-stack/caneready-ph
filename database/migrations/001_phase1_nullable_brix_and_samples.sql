@@ -21,10 +21,12 @@ CREATE INDEX IF NOT EXISTS idx_brix_samples_lot_date
   ON public.brix_samples (lot_id, sampled_at DESC);
 
 ALTER TABLE public.brix_samples ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.brix_samples TO authenticated;
 
 DROP POLICY IF EXISTS "Allow public read brix_samples" ON public.brix_samples;
-CREATE POLICY "Allow public read brix_samples"
-  ON public.brix_samples FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow signed-in read brix_samples" ON public.brix_samples;
+CREATE POLICY "Allow signed-in read brix_samples"
+  ON public.brix_samples FOR SELECT TO authenticated USING (true);
 
 DROP POLICY IF EXISTS "Allow public insert brix_samples" ON public.brix_samples;
 CREATE POLICY "Allow public insert brix_samples"

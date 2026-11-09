@@ -24,6 +24,7 @@ import {
   saveMultiPolygonsForLot,
   getAbsorbedLotIds,
   markLotsAbsorbed,
+  hasLotCuts,
 } from './services/lotService';
 import { exportReportCsv, exportReportXlsx, exportReportPdf } from './utils/reportExporter';
 import Navbar from './components/Navbar';
@@ -221,7 +222,7 @@ export default function App({ session, user, isReadOnly = false }) {
           lot.dispatch.multiCoordinates.length > 1
             ? lot.dispatch.multiCoordinates
             : null) ||
-          (Array.isArray(multiMap[lot.id]) && multiMap[lot.id].length > 1
+          (!lot.cutGeometry && Array.isArray(multiMap[lot.id]) && multiMap[lot.id].length > 1
             ? multiMap[lot.id]
             : null);
 
@@ -495,7 +496,9 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((lot) =>
-        lot.id === lotId ? { ...lot, pendingSync: false } : lot
+        lot.id === lotId
+          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          : lot
       )
     );
     showToast('success', 'Planter Info Updated', `${lotId} synced to ${res.source}.`);
@@ -601,6 +604,10 @@ export default function App({ session, user, isReadOnly = false }) {
     if (!Array.isArray(lotIds) || lotIds.length < 2) return false;
     const selectedLots = evaluatedLots.filter((l) => lotIds.includes(l.id));
     if (selectedLots.length < 2) return false;
+    if (selectedLots.some(hasLotCuts)) {
+      showToast('warning', 'Restore Parcel Cuts First', 'Reset the cuts on the selected lots before merging them.');
+      return false;
+    }
 
     const norm = (v) => String(v || '').trim().toLowerCase();
 
@@ -724,7 +731,10 @@ export default function App({ session, user, isReadOnly = false }) {
     const upd = await updateLotDetails(primaryLot.id, payload);
     if (upd.ok) {
       setRawLots((prev) =>
-        prev.map((l) => (l.id === primaryLot.id ? { ...l, pendingSync: false } : l))
+        prev.map((lot) => lot.id === primaryLot.id
+          ? { ...lot, storedBoundary: upd.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          : lot
+        )
       );
       for (const oldId of absorbedIds) {
         const del = await deleteFarmLot(oldId);
@@ -795,6 +805,11 @@ export default function App({ session, user, isReadOnly = false }) {
     }
 
     const existingLot = evaluatedLots.find((l) => l.id === lotId) || null;
+    if (existingLot && hasLotCuts(existingLot)) {
+      const error = 'Reset the parcel cuts before reshaping its boundary.';
+      showToast('warning', 'Restore Parcel Cuts First', error);
+      return { ok: false, error };
+    }
 
     // Reshaping a merged lot would overwrite one slice and corrupt the total area.
     if (
@@ -856,7 +871,9 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((lot) =>
-        lot.id === lotId ? { ...lot, pendingSync: false } : lot
+        lot.id === lotId
+          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          : lot
       )
     );
     showToast('success', 'Field Boundary & Lat/Lng Saved', `${lotId} synced to ${res.source}.`);
@@ -963,30 +980,24 @@ export default function App({ session, user, isReadOnly = false }) {
     );
   };
 
-  const handleExportCsv = (requestedFormat) => {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const baseName = `HPCO_Harvest_Profile_${todayStr}`;
+  const handleExport = (format) => {
+    if (isReadOnly) return;
 
-    if (requestedFormat === 'csv') {
-      exportReportCsv(filteredLots, baseName);
-      setIsExportModalOpen(false);
-      showToast('success', 'CSV Exported', `Downloaded ${baseName}.csv (${filteredLots.length} lots).`);
-      return;
-    }
-    if (requestedFormat === 'xlsx') {
-      exportReportXlsx(filteredLots, baseName);
-      setIsExportModalOpen(false);
-      showToast('success', 'Excel (.xlsx) Exported', `Downloaded ${baseName}.xlsx (${filteredLots.length} lots).`);
-      return;
-    }
-    if (requestedFormat === 'pdf') {
-      exportReportPdf(filteredLots, baseName);
-      setIsExportModalOpen(false);
-      showToast('success', 'PDF Report Exported', `Downloaded ${baseName}.pdf (${filteredLots.length} lots).`);
+    const exporters = { csv: exportReportCsv, xlsx: exportReportXlsx, pdf: exportReportPdf };
+    if (!Object.hasOwn(exporters, format)) {
+      setIsExportModalOpen(true);
       return;
     }
 
-    setIsExportModalOpen(true);
+    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' }).format();
+    const baseName = `HPCO_Harvest_Profile_${date}`;
+    try {
+      exporters[format](filteredLots, baseName);
+      setIsExportModalOpen(false);
+      showToast('success', `${format.toUpperCase()} Exported`, `${baseName}.${format} (${filteredLots.length} lots).`);
+    } catch (error) {
+      showToast('error', 'Export Failed', error.message);
+    }
   };
 
   return (
@@ -1013,7 +1024,7 @@ export default function App({ session, user, isReadOnly = false }) {
         dataSource={dataSource}
         isOnline={isOnline && (isReadOnly || pendingOps.length === 0)}
         onRefresh={syncLots}
-        onExportCsv={handleExportCsv}
+        onExport={handleExport}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
         viewMode={viewMode}
@@ -1469,7 +1480,7 @@ export default function App({ session, user, isReadOnly = false }) {
         initialLongitude={pendingPolygonLng}
       />
 
-      {isExportModalOpen && (
+      {!isReadOnly && isExportModalOpen && (
         <div
           onClick={() => setIsExportModalOpen(false)}
           className="fixed inset-0 z-[1500] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -1493,7 +1504,7 @@ export default function App({ session, user, isReadOnly = false }) {
                         .toFixed(2)}{' '}
                       ha
                     </strong>
-                    ) • Organized without Lot ID
+                    ) • Sorted by planter and hacienda
                   </p>
                 </div>
                 <button
@@ -1508,7 +1519,7 @@ export default function App({ session, user, isReadOnly = false }) {
               <div className="space-y-2.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => handleExportCsv('xlsx')}
+                  onClick={() => handleExport('xlsx')}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">
@@ -1520,7 +1531,7 @@ export default function App({ session, user, isReadOnly = false }) {
                         Excel Workbook (.xlsx)
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Auto-sized columns, styled header &amp; total summary row
+                        Filterable table with a frozen header and totals
                       </div>
                     </div>
                   </div>
@@ -1531,7 +1542,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
                 <button
                   type="button"
-                  onClick={() => handleExportCsv('pdf')}
+                  onClick={() => handleExport('pdf')}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-500 dark:hover:border-rose-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-rose-50/40 dark:hover:bg-rose-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">
@@ -1543,7 +1554,7 @@ export default function App({ session, user, isReadOnly = false }) {
                         PDF Report (.pdf)
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Landscape A4 official report table ready for printing
+                        Landscape A4 with repeating headers and wrapped text
                       </div>
                     </div>
                   </div>
@@ -1554,7 +1565,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
                 <button
                   type="button"
-                  onClick={() => handleExportCsv('csv')}
+                  onClick={() => handleExport('csv')}
                   className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-sky-50/40 dark:hover:bg-sky-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
                 >
                   <div className="flex items-center gap-3">

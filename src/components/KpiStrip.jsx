@@ -80,10 +80,6 @@ export default function KpiStrip({
     const totalHa = Number(
       lots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
     );
-    const totalTons = Math.round(
-      lots.reduce((sum, l) => sum + (Number(l.estimatedTons) || 0), 0)
-    );
-
     const byStatus = STATUS_CATEGORIES.map((cat) => {
       const matched = lots.filter(
         (l) => getCanonicalStatusBucket(l) === cat.key
@@ -91,16 +87,12 @@ export default function KpiStrip({
       const ha = Number(
         matched.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
       );
-      const tons = Math.round(
-        matched.reduce((sum, l) => sum + (Number(l.estimatedTons) || 0), 0)
-      );
       const pct = totalHa > 0 ? (ha / totalHa) * 100 : 0;
 
       return {
         ...cat,
         count: matched.length,
         ha,
-        tons,
         pct,
       };
     });
@@ -108,7 +100,6 @@ export default function KpiStrip({
     return {
       totalLots,
       totalHa,
-      totalTons,
       byStatus,
     };
   }, [lots]);
@@ -202,14 +193,6 @@ export default function KpiStrip({
                   >
                     {metrics.totalHa.toFixed(2)} ha
                   </div>
-                  <div
-                    className={
-                      'sm:hidden text-[10px] font-semibold leading-tight mt-0.5 ' +
-                      (isActive ? 'text-slate-300' : 'text-slate-400')
-                    }
-                  >
-                    ~{metrics.totalTons.toLocaleString()} MT
-                  </div>
                 </div>
               </div>
             </button>
@@ -287,20 +270,15 @@ export default function KpiStrip({
         })}
       </div>
 
-      {/* Bottom Hectarage Mix & Tonnage Distribution Bar */}
+      {/* Hectarage distribution bar */}
       <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Total Field Hectarage Mix:
           </span>
-          <div className="inline-flex items-center divide-x divide-slate-200 dark:divide-slate-700 rounded-md bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] tabular-nums">
-            <span className="px-2 py-0.5 font-bold text-slate-900 dark:text-white">
-              {metrics.totalHa.toFixed(2)} ha
-            </span>
-            <span className="px-2 py-0.5 font-semibold text-slate-600 dark:text-slate-300">
-              {metrics.totalTons.toLocaleString()} MT
-            </span>
-          </div>
+          <span className="rounded-md bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 px-2 py-0.5 text-[11px] tabular-nums font-bold text-slate-900 dark:text-white">
+            {metrics.totalHa.toFixed(2)} ha
+          </span>
         </div>
 
         <div className="flex-1 min-w-[160px] sm:min-w-[200px] h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex p-0.5 gap-0.5 border border-slate-200/60 dark:border-slate-700/60">
@@ -314,7 +292,7 @@ export default function KpiStrip({
                 onClick={() => handleCardClick(stat.key)}
                 {...hoverProps(stat.key)}
                 style={{ width: `${Math.max(stat.pct, 2)}%` }}
-                title={`${stat.label}: ${stat.count} lot(s) • ${stat.ha.toFixed(2)} ha • ~${stat.tons.toLocaleString()} MT (${stat.pct.toFixed(1)}%)`}
+                title={`${stat.label}: ${stat.count} lot(s) • ${stat.ha.toFixed(2)} ha (${stat.pct.toFixed(1)}%)`}
                 className={
                   'h-full first:rounded-l-full last:rounded-r-full transition-all cursor-pointer ' +
                   stat.barClass +
@@ -336,10 +314,6 @@ export default function KpiStrip({
               <span>•</span>
               <span className="text-emerald-300 font-bold">
                 {hoveredSegment.ha.toFixed(2)} ha
-              </span>
-              <span>•</span>
-              <span className="text-slate-300">
-                ~{hoveredSegment.tons.toLocaleString()} MT
               </span>
             </div>
           ) : (

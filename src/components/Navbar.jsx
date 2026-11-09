@@ -23,7 +23,7 @@ export default function Navbar({
   dataSource,
   isOnline,
   onRefresh,
-  onExportCsv,
+  onExport,
   darkMode,
   onToggleDarkMode,
   viewMode = 'table',
@@ -467,14 +467,17 @@ const handleInstallClick = async () => {
             )}
           </button>
 
-          <button
-            onClick={onExportCsv}
-            title="Export planter harvest schedule & coordinates"
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export</span>
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => onExport()}
+              title="Export planter harvest schedule & coordinates"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export</span>
+            </button>
+          )}
 
           <button
             type="button"

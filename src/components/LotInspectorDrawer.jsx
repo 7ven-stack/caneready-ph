@@ -26,6 +26,7 @@ import {
   describeHarvestPlan,
   normalizeHarvestEntries,
 } from '../utils/caneCalculations';
+import { hasLotCuts } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 
 const INPUT_CLASS =
@@ -230,6 +231,7 @@ export default function LotInspectorDrawer({
   const contactOk = hasPhone(renderedLot.contactNumber);
   const lat = Number(renderedLot.latitude);
   const lng = Number(renderedLot.longitude);
+  const geometryLocked = hasLotCuts(renderedLot);
 
   const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
   const totalAreaHa = Number(renderedLot.areaHa) || 0;
@@ -309,9 +311,9 @@ export default function LotInspectorDrawer({
   const handleSaveInfoSubmit = (e) => {
     e.preventDefault();
     if (isReadOnly) return;
-    const newLat = parseFloat(editForm.latitude) || renderedLot.latitude;
-    const newLng = parseFloat(editForm.longitude) || renderedLot.longitude;
-    const newArea = Math.max(0.1, parseFloat(editForm.areaHa) || renderedLot.areaHa);
+    const newLat = geometryLocked ? lat : parseFloat(editForm.latitude) || lat;
+    const newLng = geometryLocked ? lng : parseFloat(editForm.longitude) || lng;
+    const newArea = geometryLocked ? totalAreaHa : Math.max(0.1, parseFloat(editForm.areaHa) || totalAreaHa);
     const harvest = harvestPayloadFromPicker(editPlan);
 
     const latChanged = Math.abs(newLat - renderedLot.latitude) > 0.00001;
@@ -330,7 +332,7 @@ export default function LotInspectorDrawer({
       barangay: editForm.barangay.trim() || renderedLot.barangay,
       city: editForm.city.trim() || renderedLot.city,
       sector: `${editForm.city.trim()} - ${editForm.barangay.trim()}`,
-      areaHa: newArea,
+      ...(newArea !== totalAreaHa ? { areaHa: newArea } : {}),
       tonsNetCane: parseOptionalNumber(editForm.tonsNetCane),
       lkgTc: parseOptionalNumber(editForm.lkgTc),
       harvestEntries: entries,
@@ -340,7 +342,7 @@ export default function LotInspectorDrawer({
       harvestNotes: editForm.harvestNotes.trim(),
       latitude: newLat,
       longitude: newLng,
-      coordinates: updatedCoords,
+      ...(latChanged || lngChanged ? { coordinates: updatedCoords } : {}),
       variety: editForm.variety,
       cropClass: editForm.cropClass,
       plantingDate: renderedLot.plantingDate,
@@ -998,6 +1000,7 @@ export default function LotInspectorDrawer({
                         id="lot-lat"
                         type="number"
                         step="0.000001"
+                        disabled={geometryLocked}
                         required
                         value={editForm.latitude}
                         onChange={setField('latitude')}
@@ -1009,6 +1012,7 @@ export default function LotInspectorDrawer({
                         id="lot-lng"
                         type="number"
                         step="0.000001"
+                        disabled={geometryLocked}
                         required
                         value={editForm.longitude}
                         onChange={setField('longitude')}
@@ -1016,7 +1020,11 @@ export default function LotInspectorDrawer({
                       />
                     </Field>
                   </div>
-                  {coordsChanged ? (
+                  {geometryLocked ? (
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Reset the parcel cuts on the map to edit its location or area.
+                    </p>
+                  ) : coordsChanged ? (
                     <p className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] leading-snug text-amber-800">
                       The field outline on the map will be redrawn as a simple shape around
                       this new point.
@@ -1073,6 +1081,7 @@ export default function LotInspectorDrawer({
                       type="number"
                       step="0.01"
                       min="0.1"
+                      disabled={geometryLocked}
                       required
                       value={editForm.areaHa}
                       onChange={setField('areaHa')}

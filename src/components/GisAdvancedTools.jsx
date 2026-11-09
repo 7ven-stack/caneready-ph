@@ -1,26 +1,25 @@
-// GIS_TOOLS_V3
-// Unmerge / Cut Hole / Delete Lot.
-//  - Click any plotted area on the map: Delete Lot (and Unmerge / Cut Hole where they apply) turn on for it.
-//  - The buttons render inside the map's top bar (#gis-toolbar-slot in ParcelMapView).
-//    If that slot does not exist, they fall back to a floating bar at the bottom of the screen.
-//  - Cut Hole: closes the lot popup, zooms to the lot, outlines the allowed area, and only accepts
-//    corners inside the lot. The map then draws the lot with a REAL see-through hole.
-
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
-import { Scissors, Ungroup, Trash2, RotateCcw, Check, X, Eraser } from 'lucide-react';
+import { Scissors, Ungroup, Trash2, RotateCcw, Check, X, Eraser, Magnet } from 'lucide-react';
 import {
   unmergeFarmLot,
   cutHoleInFarmLot,
   clearHolesInFarmLot,
   batchDeleteFarmLots,
-  computeRingAreaHa,
+  fixBorderSliversInFarmLot,
+  hasLotCuts,
   getSavedMultiPolygonsMap,
   getSavedHolesMap,
 } from '../services/lotService';
+import {
+  getLotOuterRings,
+  snapPointToLotBoundary,
+  computeCutGeometry,
+  canSnapExistingHolesToEdge,
+  distanceMeters,
+} from '../utils/cutHoleEngine';
 
-// Capture any Leaflet Map instance automatically
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
   L.Map.addInitHook(function () {
@@ -42,43 +41,19 @@ function fireEvent(name) {
   } catch {}
 }
 
-// ---- tiny geometry helpers (rings are [[lat, lng], ...]) -------------------------------
-function ringContains(ring, lat, lng) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const yi = Number(ring[i][0]);
-    const xi = Number(ring[i][1]);
-    const yj = Number(ring[j][0]);
-    const xj = Number(ring[j][1]);
-    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function lotOuterRings(lot, multiMap) {
-  const multi =
-    Array.isArray(lot.multiCoordinates) && lot.multiCoordinates.length > 1
-      ? lot.multiCoordinates
-      : multiMap[String(lot.id)];
-  if (Array.isArray(multi) && multi.length > 1) {
-    return multi.filter((r) => Array.isArray(r) && r.length >= 3);
-  }
-  return Array.isArray(lot.coordinates) && lot.coordinates.length >= 3 ? [lot.coordinates] : [];
-}
-
 function lotHoleRings(lot, holesMap) {
-  const h = Array.isArray(lot.holes) && lot.holes.length > 0 ? lot.holes : holesMap[String(lot.id)];
+  const h =
+    Array.isArray(lot?.holes)
+      ? lot.holes
+      : holesMap[String(lot?.id)];
   return Array.isArray(h) ? h.filter((r) => Array.isArray(r) && r.length >= 3) : [];
 }
 
-// ---- styles ---------------------------------------------------------------------------
 const btnBase =
-  'h-8 sm:h-7 px-2 rounded-md font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap';
+  'h-8 sm:h-7 px-2.5 rounded-md border font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap select-none';
 const btnIdle =
-  'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/80';
-const btnOff = 'text-slate-400 dark:text-slate-500 opacity-60';
+  'border-transparent text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/80';
+const btnOff = 'border-transparent text-slate-400 dark:text-slate-500 opacity-55';
 
 export default function GisAdvancedTools({
   lots = [],
@@ -89,6 +64,7 @@ export default function GisAdvancedTools({
   const [isCuttingHole, setIsCuttingHole] = useState(false);
   const [holeTargetLot, setHoleTargetLot] = useState(null);
   const [holePoints, setHolePoints] = useState([]);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [busyText, setBusyText] = useState('');
   const [toast, setToast] = useState(null);
   const [holesVersion, setHolesVersion] = useState(0);
@@ -98,6 +74,8 @@ export default function GisAdvancedTools({
   lotsRef.current = lots;
   const holeTargetRef = useRef(null);
   holeTargetRef.current = holeTargetLot;
+  const snapEnabledRef = useRef(snapEnabled);
+  snapEnabledRef.current = snapEnabled;
   const applyHoleRef = useRef(null);
 
   const showToast = (msg, type = 'success') => {
@@ -107,7 +85,6 @@ export default function GisAdvancedTools({
     }, 4200);
   };
 
-  // Find the top-bar slot (and keep looking, in case the map view mounts later)
   useLayoutEffect(() => {
     const check = () =>
       setSlot((prev) => {
@@ -122,7 +99,6 @@ export default function GisAdvancedTools({
   const savedMultiMap = useMemo(() => getSavedMultiPolygonsMap(), [lots, holesVersion]);
   const savedHolesMap = useMemo(() => getSavedHolesMap(), [lots, holesVersion]);
 
-  // The lot every tool acts on: the plotted area you clicked on the map
   const activeLot = useMemo(() => {
     if (!selectedLot) return null;
     return lots.find((l) => String(l.id) === String(selectedLot.id)) || selectedLot;
@@ -139,8 +115,19 @@ export default function GisAdvancedTools({
     [activeLot, savedHolesMap]
   );
 
-  // ---- Map overlay: thin dashed outline around saved holes ----------------------------
-  // (The hole itself is drawn see-through by ParcelMapView, so no dark fill here.)
+  const canFixSliverOnActiveLot = useMemo(() => {
+    if (!activeLot || activeLotHoles.length === 0) return false;
+    return canSnapExistingHolesToEdge(activeLot, activeLotHoles, savedMultiMap);
+  }, [activeLot, activeLotHoles, savedMultiMap]);
+
+  const liveCutPreview = useMemo(() => {
+    if (!isCuttingHole || !holeTargetLot || holePoints.length < 3) return null;
+    const fresh =
+      lots.find((l) => String(l.id) === String(holeTargetLot.id)) || holeTargetLot;
+    const existingHoles = lotHoleRings(fresh, savedHolesMap);
+    return computeCutGeometry(fresh, holePoints, existingHoles, savedMultiMap);
+  }, [isCuttingHole, holeTargetLot, holePoints, lots, savedHolesMap, savedMultiMap]);
+
   useEffect(() => {
     const map = window.__canereadyMap;
     if (!map || !map.addLayer) return;
@@ -164,7 +151,6 @@ export default function GisAdvancedTools({
     };
   }, [lots, savedHolesMap]);
 
-  // ---- While cutting: outline the lot (the only place you may click) --------------------
   useEffect(() => {
     const map = window.__canereadyMap;
     if (!map || !isCuttingHole || !holeTargetLot) return;
@@ -172,9 +158,14 @@ export default function GisAdvancedTools({
     const group = L.layerGroup().addTo(map);
     const fresh =
       lotsRef.current.find((l) => String(l.id) === String(holeTargetLot.id)) || holeTargetLot;
-    for (const ring of lotOuterRings(fresh, getSavedMultiPolygonsMap())) {
-      // white halo + yellow dashed line so it is visible on any imagery
-      L.polygon(ring, { color: '#ffffff', weight: 6, fill: false, opacity: 0.9, interactive: false }).addTo(group);
+    for (const ring of getLotOuterRings(fresh, getSavedMultiPolygonsMap())) {
+      L.polygon(ring, {
+        color: '#ffffff',
+        weight: 6,
+        fill: false,
+        opacity: 0.9,
+        interactive: false,
+      }).addTo(group);
       L.polygon(ring, {
         color: '#facc15',
         weight: 3,
@@ -190,24 +181,30 @@ export default function GisAdvancedTools({
     };
   }, [isCuttingHole, holeTargetLot]);
 
-  // ---- Live preview while drawing a hole ---------------------------------------------------
   useEffect(() => {
     const map = window.__canereadyMap;
     if (!map || !isCuttingHole) return;
 
     const group = L.layerGroup().addTo(map);
+    const freshTarget =
+      holeTargetLot &&
+      (lotsRef.current.find((l) => String(l.id) === String(holeTargetLot.id)) || holeTargetLot);
+    const outerRings = freshTarget
+      ? getLotOuterRings(freshTarget, getSavedMultiPolygonsMap())
+      : [];
 
+    let shapeLayer = null;
     if (holePoints.length >= 3) {
-      L.polygon(holePoints, {
+      shapeLayer = L.polygon(holePoints, {
         color: '#f43f5e',
         weight: 2.5,
         dashArray: '6, 4',
         fillColor: '#f43f5e',
-        fillOpacity: 0.28,
+        fillOpacity: 0.3,
         interactive: false,
       }).addTo(group);
     } else if (holePoints.length === 2) {
-      L.polyline(holePoints, {
+      shapeLayer = L.polyline(holePoints, {
         color: '#f43f5e',
         weight: 2.5,
         dashArray: '6, 4',
@@ -215,32 +212,165 @@ export default function GisAdvancedTools({
       }).addTo(group);
     }
 
-    holePoints.forEach((pt, idx) => {
-      L.circleMarker(pt, {
-        radius: idx === 0 ? 6 : 4.5,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: '#e11d48',
-        fillOpacity: 1,
+    if (liveCutPreview?.ok && liveCutPreview.previewOuterRings.length > 0) {
+      L.polygon(liveCutPreview.previewOuterRings.map((ring) => [ring]), {
+        color: '#10b981',
+        weight: 3.5,
+        fillColor: '#10b981',
+        fillOpacity: 0.18,
         interactive: false,
       }).addTo(group);
+    }
+
+    const livePts = holePoints.map((pt) => [pt[0], pt[1]]);
+
+    livePts.forEach((pt, idx) => {
+      const isFirst = idx === 0 && livePts.length >= 3;
+      const sizePx = isFirst ? 16 : 13;
+      const halfPx = isFirst ? 8 : 6.5;
+      const bgCol = isFirst ? '#10b981' : '#ffffff';
+      const borderCol = isFirst ? '#ffffff' : '#e11d48';
+      const tipText = isFirst
+        ? 'Click first corner to finish & apply • Drag to adjust • Right-click to delete'
+        : 'Drag corner to adjust • Right-click to delete';
+
+      const vertexIcon = L.divIcon({
+        className: 'cane-hole-vertex-handle',
+        html:
+          '<div title="' +
+          tipText +
+          '" style="width:' +
+          sizePx +
+          'px;height:' +
+          sizePx +
+          'px;border-radius:9999px;background:' +
+          bgCol +
+          ';border:3px solid ' +
+          borderCol +
+          ';box-shadow:0 1px 5px rgba(0,0,0,0.65);cursor:pointer;"></div>',
+        iconSize: [sizePx, sizePx],
+        iconAnchor: [halfPx, halfPx],
+      });
+
+      const marker = L.marker(pt, { icon: vertexIcon, draggable: true });
+
+      marker.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        if (isFirst && applyHoleRef.current) {
+          applyHoleRef.current();
+        }
+      });
+
+      marker.on('drag', (e) => {
+        const rawPos = e.target.getLatLng();
+        const snapRes = snapEnabledRef.current
+          ? snapPointToLotBoundary(rawPos, outerRings, map)
+          : { point: [Number(rawPos.lat.toFixed(6)), Number(rawPos.lng.toFixed(6))] };
+        livePts[idx] = snapRes.point;
+        if (shapeLayer) shapeLayer.setLatLngs(livePts);
+      });
+
+      marker.on('dragend', (e) => {
+        const rawPos = e.target.getLatLng();
+        const snapRes = snapEnabledRef.current
+          ? snapPointToLotBoundary(rawPos, outerRings, map)
+          : { point: [Number(rawPos.lat.toFixed(6)), Number(rawPos.lng.toFixed(6))] };
+        livePts[idx] = snapRes.point;
+        setHolePoints(livePts.map((c) => [c[0], c[1]]));
+      });
+
+      marker.on('contextmenu', (e) => {
+        L.DomEvent.stopPropagation(e);
+        setHolePoints((prev) => prev.filter((_, i) => i !== idx));
+      });
+
+      marker.addTo(group);
+
+      if (livePts.length >= 2 && (idx < livePts.length - 1 || livePts.length >= 3)) {
+        const nextPt = livePts[(idx + 1) % livePts.length];
+        const midPt = [
+          Number(((pt[0] + nextPt[0]) / 2).toFixed(6)),
+          Number(((pt[1] + nextPt[1]) / 2).toFixed(6)),
+        ];
+
+        const midIcon = L.divIcon({
+          className: 'cane-hole-midpoint-handle',
+          html:
+            '<div title="Drag or click to insert a new corner" style="' +
+            'width:10px;height:10px;border-radius:9999px;background:rgba(244,63,94,0.92);' +
+            'border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.5);cursor:pointer;"></div>',
+          iconSize: [10, 10],
+          iconAnchor: [5, 5],
+        });
+
+        const midMarker = L.marker(midPt, { icon: midIcon, draggable: true });
+
+        midMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          setHolePoints((prev) => {
+            const copy = [...prev];
+            copy.splice(idx + 1, 0, midPt);
+            return copy;
+          });
+        });
+
+        midMarker.on('dragend', (e) => {
+          const rawPos = e.target.getLatLng();
+          const snapRes = snapEnabledRef.current
+            ? snapPointToLotBoundary(rawPos, outerRings, map)
+            : { point: [Number(rawPos.lat.toFixed(6)), Number(rawPos.lng.toFixed(6))] };
+          setHolePoints((prev) => {
+            const copy = [...prev];
+            copy.splice(idx + 1, 0, snapRes.point);
+            return copy;
+          });
+        });
+
+        midMarker.addTo(group);
+      }
     });
 
-    // Rubber-band line from the last point to the mouse cursor
     const rubber = L.polyline([], {
       color: '#f43f5e',
       weight: 2,
-      dashArray: '2, 6',
+      dashArray: '3, 6',
       interactive: false,
     }).addTo(group);
+
+    const snapIndicator = L.circleMarker([0, 0], {
+      radius: 7,
+      color: '#10b981',
+      weight: 3,
+      fillColor: '#ffffff',
+      fillOpacity: 0,
+      opacity: 0,
+      interactive: false,
+    }).addTo(group);
+
     const last = holePoints[holePoints.length - 1];
     const first = holePoints[0];
+
     const onMove = (ev) => {
+      const snapRes = snapEnabledRef.current
+        ? snapPointToLotBoundary(ev.latlng, outerRings, map)
+        : {
+            point: [Number(ev.latlng.lat.toFixed(6)), Number(ev.latlng.lng.toFixed(6))],
+            snapped: false,
+          };
+
+      if (snapRes.snapped) {
+        snapIndicator.setLatLng(snapRes.point);
+        snapIndicator.setStyle({ opacity: 1, fillOpacity: 0.95 });
+      } else {
+        snapIndicator.setStyle({ opacity: 0, fillOpacity: 0 });
+      }
+
       if (!last) return;
-      const pts = [last, [ev.latlng.lat, ev.latlng.lng]];
+      const pts = [last, snapRes.point];
       if (holePoints.length >= 2) pts.push(first);
       rubber.setLatLngs(pts);
     };
+
     map.on('mousemove', onMove);
 
     return () => {
@@ -249,9 +379,8 @@ export default function GisAdvancedTools({
         map.removeLayer(group);
       } catch {}
     };
-  }, [isCuttingHole, holePoints]);
+  }, [isCuttingHole, holePoints, holeTargetLot, liveCutPreview]);
 
-  // ---- Map clicks while cutting: add a corner (only inside the lot) -----------------------
   useEffect(() => {
     const map = window.__canereadyMap;
     if (!map || !map.getContainer) return;
@@ -260,7 +389,6 @@ export default function GisAdvancedTools({
 
     container.style.cursor = isCuttingHole ? 'crosshair' : '';
 
-    // Double-click zoom would add duplicate points while drawing
     let dblWasEnabled = false;
     if (isCuttingHole && map.doubleClickZoom) {
       dblWasEnabled = map.doubleClickZoom.enabled();
@@ -273,35 +401,49 @@ export default function GisAdvancedTools({
         e.target.closest('button') ||
         e.target.closest('.leaflet-control') ||
         e.target.closest('.leaflet-popup') ||
+        e.target.closest('.cane-hole-vertex-handle') ||
+        e.target.closest('.cane-hole-midpoint-handle') ||
         e.target.closest('[data-gis-toolbar]')
       ) {
         return;
       }
 
-      // While cutting, clicks only place corners (never open popups / select other lots)
       e.stopPropagation();
       e.preventDefault();
+
+      // This capture listener runs before Leaflet can discard clicks after a drag.
+      if (map.dragging?.moved() || map.boxZoom?.moved()) return;
 
       const latlng = map.mouseEventToLatLng(e);
       if (!latlng || !Number.isFinite(latlng.lat) || !Number.isFinite(latlng.lng)) return;
 
       const target = holeTargetRef.current;
-      if (target) {
-        const fresh =
-          lotsRef.current.find((l) => String(l.id) === String(target.id)) || target;
-        const rings = lotOuterRings(fresh, getSavedMultiPolygonsMap());
-        if (rings.length > 0 && !rings.some((r) => ringContains(r, latlng.lat, latlng.lng))) {
-          setToast({ msg: 'Click inside the yellow outline (the parcel).', type: 'warn' });
-          setTimeout(() => setToast((prev) => (prev?.type === 'warn' ? null : prev)), 2200);
-          return;
-        }
-      }
+      const fresh =
+        target &&
+        (lotsRef.current.find((l) => String(l.id) === String(target.id)) || target);
+      const outerRings = fresh
+        ? getLotOuterRings(fresh, getSavedMultiPolygonsMap())
+        : [];
 
-      const pt = [Number(latlng.lat.toFixed(6)), Number(latlng.lng.toFixed(6))];
+      const snapRes = snapEnabledRef.current
+        ? snapPointToLotBoundary(latlng, outerRings, map)
+        : {
+            point: [Number(latlng.lat.toFixed(6)), Number(latlng.lng.toFixed(6))],
+            snapped: false,
+          };
+
+      const pt = snapRes.point;
+
       setHolePoints((prev) => {
+        if (prev.length >= 3 && distanceMeters(prev[0], pt) < 1.8) {
+          setTimeout(() => {
+            if (applyHoleRef.current) applyHoleRef.current();
+          }, 0);
+          return prev;
+        }
         const last = prev[prev.length - 1];
-        if (last && Math.abs(last[0] - pt[0]) < 2e-6 && Math.abs(last[1] - pt[1]) < 2e-6) {
-          return prev; // ignore accidental double-click on the same spot
+        if (last && distanceMeters(last, pt) < 0.35) {
+          return prev;
         }
         return [...prev, pt];
       });
@@ -315,7 +457,6 @@ export default function GisAdvancedTools({
     };
   }, [isCuttingHole]);
 
-  // ---- Keyboard shortcuts while cutting: Enter = apply, Esc = cancel, Backspace/Ctrl+Z = undo
   useEffect(() => {
     if (!isCuttingHole) return;
     const onKey = (e) => {
@@ -327,7 +468,10 @@ export default function GisAdvancedTools({
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (applyHoleRef.current) applyHoleRef.current();
-      } else if (e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')) {
+      } else if (
+        e.key === 'Backspace' ||
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')
+      ) {
         e.preventDefault();
         setHolePoints((p) => p.slice(0, -1));
       }
@@ -336,9 +480,6 @@ export default function GisAdvancedTools({
     return () => window.removeEventListener('keydown', onKey);
   }, [isCuttingHole]);
 
-  const draftHoleAreaHa = useMemo(() => computeRingAreaHa(holePoints), [holePoints]);
-
-  // ---- Handlers ---------------------------------------------------------------------------
   const handleStartCutHole = () => {
     if (!activeLot) {
       showToast('Click a plotted area on the map first, then press Cut Hole.', 'warn');
@@ -348,15 +489,14 @@ export default function GisAdvancedTools({
     setHoleTargetLot(activeLot);
     setHolePoints([]);
     setIsCuttingHole(true);
-
-    // Get the lot info popup out of the way
     fireEvent(CLOSE_POPUP_EVENT);
 
-    // Zoom so the whole lot fits on screen (leave room for the control panel at the bottom)
     const map = window.__canereadyMap;
-    const rings = lotOuterRings(activeLot, getSavedMultiPolygonsMap());
+    const rings = getLotOuterRings(activeLot, getSavedMultiPolygonsMap());
     if (map && map.fitBounds && rings.length > 0) {
-      const bounds = L.latLngBounds(rings.flat().map(([lat, lng]) => [Number(lat), Number(lng)]));
+      const bounds = L.latLngBounds(
+        rings.flat().map(([lat, lng]) => [Number(lat), Number(lng)])
+      );
       if (bounds.isValid()) {
         map.fitBounds(bounds, {
           paddingTopLeft: [60, 60],
@@ -375,42 +515,34 @@ export default function GisAdvancedTools({
 
   const handleApplyHole = async () => {
     if (!holeTargetLot || holePoints.length < 3) {
-      showToast('Click at least 3 corners inside the lot to cut a hole.', 'warn');
+      showToast('Click at least 3 corners to cut a hole or edge notch.', 'warn');
       return;
     }
     const target =
       lotsRef.current.find((l) => String(l.id) === String(holeTargetLot.id)) || holeTargetLot;
 
-    const outerRings = lotOuterRings(target, getSavedMultiPolygonsMap());
-    if (outerRings.length > 0) {
-      const outside = holePoints.filter(
-        ([lat, lng]) => !outerRings.some((r) => ringContains(r, lat, lng))
-      ).length;
-      if (outside > 0) {
-        showToast(
-          `${outside} point(s) are outside ${target.id}. Keep the whole hole inside the parcel.`,
-          'warn'
-        );
-        return;
-      }
-    }
-    if (draftHoleAreaHa >= (Number(target.areaHa) || 0) && Number(target.areaHa) > 0) {
-      showToast('The hole is as big as the whole lot. Draw a smaller area.', 'warn');
-      return;
-    }
-
-    setBusyText('Cutting hole...');
+    setBusyText('Applying cut...');
     try {
       const res = await cutHoleInFarmLot(target, holePoints);
       if (res.ok) {
-        showToast(`Hole cut in ${target.id}: -${res.holeAreaHa} ha (new area ${res.nextAreaHa} ha)`);
+        const label = res.mode === 'edge-clip' ? 'Edge cut applied' : 'Hole cut';
+        showToast(
+          label +
+            ' on ' +
+            target.id +
+            ': -' +
+            res.holeAreaHa +
+            ' ha (new area ' +
+            res.nextAreaHa +
+            ' ha)'
+        );
         setIsCuttingHole(false);
         setHolePoints([]);
         setHolesVersion((v) => v + 1);
         fireEvent(REFRESH_EVENT);
         if (onLotsUpdated) await onLotsUpdated();
       } else {
-        showToast(res.error || 'Failed to save hole', 'error');
+        showToast(res.error || 'Failed to apply cut', 'warn');
       }
     } finally {
       setBusyText('');
@@ -418,21 +550,52 @@ export default function GisAdvancedTools({
   };
   applyHoleRef.current = handleApplyHole;
 
+  const handleFixExistingSliver = async () => {
+    if (!activeLot) return;
+
+    setBusyText('Snapping cut to border...');
+    try {
+      const fixed = await fixBorderSliversInFarmLot(activeLot);
+      if (!fixed.ok) {
+        showToast(fixed.error || 'Could not snap the cut to the border.', 'warn');
+        return;
+      }
+      showToast(
+        'Removed border sliver on ' +
+          activeLot.id +
+          ' (clean area: ' +
+          fixed.nextAreaHa +
+          ' ha)'
+      );
+      setHolesVersion((v) => v + 1);
+      fireEvent(REFRESH_EVENT);
+      if (onLotsUpdated) await onLotsUpdated();
+    } finally {
+      setBusyText('');
+    }
+  };
+
   const handleClearHoles = async () => {
     if (!activeLot) return;
-    if (!window.confirm(`Remove all holes from ${activeLot.id} and restore its full hectarage?`)) {
+    if (
+      !window.confirm(
+        'Restore ' + activeLot.id + ' to its full uncut boundary and hectarage?'
+      )
+    ) {
       return;
     }
     setBusyText('Restoring area...');
     try {
       const res = await clearHolesInFarmLot(activeLot);
       if (res.ok) {
-        showToast(`Holes removed from ${activeLot.id} (restored to ${res.nextAreaHa} ha)`);
+        showToast(
+          'Restored ' + activeLot.id + ' to full boundary (' + res.nextAreaHa + ' ha)'
+        );
         setHolesVersion((v) => v + 1);
         fireEvent(REFRESH_EVENT);
         if (onLotsUpdated) await onLotsUpdated();
       } else {
-        showToast(res.error || 'Could not remove holes', 'error');
+        showToast(res.error || 'Could not restore boundary', 'error');
       }
     } finally {
       setBusyText('');
@@ -447,7 +610,15 @@ export default function GisAdvancedTools({
     const target = activeLot;
     const rings = target.multiCoordinates || savedMultiMap[String(target.id)] || [];
     if (
-      !window.confirm(`Unmerge ${target.id} (${target.planter}) into ${rings.length} separate lots?`)
+      !window.confirm(
+        'Unmerge ' +
+          target.id +
+          ' (' +
+          target.planter +
+          ') into ' +
+          rings.length +
+          ' separate lots?'
+      )
     ) {
       return;
     }
@@ -456,7 +627,13 @@ export default function GisAdvancedTools({
     try {
       const res = await unmergeFarmLot(target, lots);
       if (res.ok) {
-        showToast(`Unmerged ${target.id} into ${1 + res.createdLots.length} separate lots!`);
+        showToast(
+          'Unmerged ' +
+            target.id +
+            ' into ' +
+            (1 + res.createdLots.length) +
+            ' separate lots!'
+        );
         fireEvent(CLOSE_POPUP_EVENT);
         fireEvent(REFRESH_EVENT);
         if (onLotsUpdated) await onLotsUpdated();
@@ -474,13 +651,14 @@ export default function GisAdvancedTools({
       return;
     }
     const id = String(activeLot.id);
-    const who = activeLot.planter ? ` (${activeLot.planter})` : '';
-    if (!window.confirm(`Permanently delete lot ${id}${who}? This cannot be undone.`)) return;
+    const who = activeLot.planter ? ' (' + activeLot.planter + ')' : '';
+    if (!window.confirm('Permanently delete lot ' + id + who + '? This cannot be undone.'))
+      return;
 
     setBusyText('Deleting lot...');
     try {
       await batchDeleteFarmLots([id]);
-      showToast(`Deleted ${id}.`);
+      showToast('Deleted ' + id + '.');
       fireEvent(CLOSE_POPUP_EVENT);
       if (onSelectLot) onSelectLot(null);
       fireEvent(REFRESH_EVENT);
@@ -490,7 +668,6 @@ export default function GisAdvancedTools({
     }
   };
 
-  // Imperative triggers so other buttons can also invoke these directly
   useEffect(() => {
     window.__canereadyGisActions = {
       startCutHole: handleStartCutHole,
@@ -498,16 +675,21 @@ export default function GisAdvancedTools({
       deleteLot: handleDeleteLot,
       batchDelete: handleDeleteLot,
       clearHoles: handleClearHoles,
+      fixExistingSliver: handleFixExistingSliver,
     };
   });
 
   const locked = !!busyText || isCuttingHole;
+  const canResetCut = activeLot && hasLotCuts(activeLot);
 
-  // ---- The button dock (rendered into the top bar) ---------------------------------------
   const dock = (
     <div
       data-gis-toolbar="true"
-      className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]"
+      className={
+        slot
+          ? 'inline-flex items-center gap-0.5 text-[11px]'
+          : 'inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]'
+      }
     >
       <button
         type="button"
@@ -516,18 +698,22 @@ export default function GisAdvancedTools({
         aria-label="Unmerge"
         title={
           isActiveLotMerged
-            ? `Split ${activeLot?.id} back into separate lots`
+            ? 'Split ' + (activeLot?.id || '') + ' back into separate lots'
             : 'Click a merged lot on the map to unmerge it'
         }
-        className={`${btnBase} ${
-          isActiveLotMerged
-            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 hover:bg-amber-500/25'
-            : btnOff
-        }`}
+        className={
+          btnBase +
+          ' ' +
+          (isActiveLotMerged
+            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+            : btnOff)
+        }
       >
-        <Ungroup className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">Unmerge</span>
+        <Ungroup className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden md:inline">Unmerge</span>
       </button>
+
+      <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
 
       <button
         type="button"
@@ -536,122 +722,178 @@ export default function GisAdvancedTools({
         aria-label="Cut Hole"
         title={
           activeLot
-            ? `Draw a hole inside ${activeLot.id}`
+            ? 'Cut an interior hole or edge notch on ' + activeLot.id
             : 'Click a plotted area on the map first to cut a hole'
         }
-        className={`${btnBase} ${
-          activeLot
-            ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40 hover:bg-indigo-500/25'
-            : btnOff
-        }`}
+        className={
+          btnBase +
+          ' ' +
+          (isCuttingHole
+            ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+            : activeLot
+            ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/25'
+            : btnOff)
+        }
       >
-        <Scissors className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">Cut Hole</span>
+        <Scissors className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden md:inline">Cut Hole</span>
       </button>
 
-      {activeLotHoles.length > 0 && (
-        <button
-          type="button"
-          onClick={handleClearHoles}
-          disabled={locked}
-          aria-label="Reset Holes"
-          title="Remove the holes and restore the full parcel area"
-          className={`${btnBase} font-semibold ${btnIdle} hover:text-rose-600`}
-        >
-          <Eraser className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Reset Holes ({activeLotHoles.length})</span>
-          <span className="xl:hidden">{activeLotHoles.length}</span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={handleClearHoles}
+        disabled={locked || !canResetCut}
+        aria-label="Reset Cut"
+        title={
+          canResetCut
+            ? 'Remove holes / edge cuts and restore full parcel boundary'
+            : 'No holes or cuts on this lot to reset'
+        }
+        className={
+          btnBase +
+          ' ' +
+          (canResetCut
+            ? 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600'
+            : btnOff)
+        }
+      >
+        <Eraser className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden md:inline">Reset</span>
+      </button>
+
+      <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
 
       <button
         type="button"
         onClick={handleDeleteLot}
         disabled={locked || !activeLot}
         aria-label="Delete Lot"
-        title={activeLot ? `Delete ${activeLot.id}` : 'Click a plotted area on the map first to delete it'}
-        className={`${btnBase} ${
-          activeLot ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-2xs' : btnOff
-        }`}
+        title={
+          activeLot
+            ? 'Delete ' + activeLot.id
+            : 'Click a plotted area on the map first to delete it'
+        }
+        className={
+          btnBase +
+          ' ' +
+          (activeLot
+            ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600 shadow-2xs'
+            : btnOff)
+        }
       >
-        <Trash2 className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">Delete Lot</span>
+        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden md:inline">Delete</span>
       </button>
     </div>
   );
+
+    const previewHa = liveCutPreview?.ok ? liveCutPreview.holeAreaHa : 0;
+  const modeBadge =
+    liveCutPreview?.ok && liveCutPreview.mode === 'edge-clip'
+      ? 'Edge Cut (Zero Border Sliver)'
+      : liveCutPreview?.ok
+      ? 'Interior Hole'
+      : null;
 
   return (
     <>
       {slot ? createPortal(dock, slot) : null}
 
-      {/* Floating layer: toast + the cut-hole control panel (and the dock if there is no top-bar slot) */}
       <div
         data-gis-toolbar="true"
         className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] flex flex-col items-center gap-2 pointer-events-none"
       >
+        {canFixSliverOnActiveLot && !isCuttingHole && (
+          <button
+            type="button"
+            onClick={handleFixExistingSliver}
+            disabled={locked}
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xl border border-emerald-400/50 cursor-pointer"
+          >
+            <Magnet className="w-3.5 h-3.5" />
+            <span>Fix Border Sliver on {activeLot?.id}</span>
+          </button>
+        )}
+
         {toast && (
           <div
-            className={`pointer-events-auto px-4 py-2 rounded-xl text-xs font-bold shadow-lg border backdrop-blur-md transition-all ${
-              toast.type === 'error'
+            className={
+              'pointer-events-auto px-4 py-2 rounded-xl text-xs font-bold shadow-lg border backdrop-blur-md transition-all ' +
+              (toast.type === 'error'
                 ? 'bg-rose-950/90 text-rose-200 border-rose-700'
                 : toast.type === 'warn'
                 ? 'bg-amber-950/90 text-amber-200 border-amber-700'
-                : 'bg-emerald-950/90 text-emerald-200 border-emerald-700'
-            }`}
+                : 'bg-emerald-950/90 text-emerald-200 border-emerald-700')
+            }
           >
             {toast.msg}
           </div>
         )}
 
         {isCuttingHole ? (
-          <div className="pointer-events-auto flex flex-col items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-rose-500/60 shadow-2xl backdrop-blur-md text-xs">
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <span className="inline-flex items-center gap-1.5 font-extrabold text-rose-400">
-                <Scissors className="w-4 h-4" />
-                Cut Hole in {holeTargetLot?.id}
-              </span>
-              <span className="text-slate-300">
-                {holePoints.length === 0
-                  ? 'Click corners inside the yellow outline'
-                  : holePoints.length < 3
-                  ? `Add ${3 - holePoints.length} more corner(s)`
-                  : `Hole: -${draftHoleAreaHa} ha. Add more corners, or press Apply`}
-              </span>
+        <div className="fixed top-[58px] left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-xl bg-slate-900/95 text-white border border-rose-500/70 shadow-2xl backdrop-blur-md text-xs select-none">
+          <span className="inline-flex items-center gap-1.5 font-extrabold text-rose-400 shrink-0">
+            <Scissors className="w-3.5 h-3.5" />
+            {'Cut Hole in ' + (holeTargetLot?.id || '')}
+          </span>
 
-              <button
-                type="button"
-                onClick={() => setHolePoints((p) => p.slice(0, -1))}
-                disabled={holePoints.length === 0}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-semibold"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Undo
-              </button>
+          <span className="text-slate-300 font-medium shrink-0">
+            {holePoints.length === 0
+              ? 'Click or tap to add a corner. Drag to pan.'
+              : holePoints.length < 3
+              ? 'Add ' + (3 - holePoints.length) + ' more corner(s)'
+              : liveCutPreview?.ok
+              ? '-' + previewHa + ' ha (' + liveCutPreview.nextAreaHa + ' ha left)'
+              : liveCutPreview?.error || 'Adjust corners'}
+          </span>
 
-              <button
-                type="button"
-                onClick={handleApplyHole}
-                disabled={holePoints.length < 3 || !!busyText}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 font-bold text-white"
-              >
-                <Check className="w-3.5 h-3.5" />
-                {busyText || `Apply Hole (-${draftHoleAreaHa} ha)`}
-              </button>
+          <div className="w-px h-4 bg-slate-700 shrink-0" />
 
-              <button
-                type="button"
-                onClick={handleCancelCut}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-300 font-semibold"
-              >
-                <X className="w-3.5 h-3.5" />
-                Cancel
-              </button>
-            </div>
-            <span className="text-[10px] text-slate-400">
-              Enter = apply &nbsp;•&nbsp; Esc = cancel &nbsp;•&nbsp; Backspace = undo last point
-            </span>
-          </div>
-        ) : (
+          <button
+            type="button"
+            onClick={() => setSnapEnabled((s) => !s)}
+            title="Toggle magnetic snapping to the yellow parcel border"
+            className={
+              'px-2.5 py-1 rounded-lg font-semibold transition shrink-0 ' +
+              (snapEnabled
+                ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/50'
+                : 'bg-slate-800 text-slate-400')
+            }
+          >
+            <Magnet className="w-3 h-3 inline mr-1" />
+            {'Snap ' + (snapEnabled ? 'ON' : 'OFF')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHolePoints((p) => p.slice(0, -1))}
+            disabled={holePoints.length === 0}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-semibold shrink-0"
+          >
+            <RotateCcw className="w-3 h-3 inline mr-1" />
+            Undo
+          </button>
+
+          <button
+            type="button"
+            onClick={handleApplyHole}
+            disabled={holePoints.length < 3 || !liveCutPreview?.ok || !!busyText}
+            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 font-bold text-white shrink-0"
+          >
+            <Check className="w-3 h-3 inline mr-1" />
+            {busyText || 'Apply (-' + previewHa + ' ha)'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCancelCut}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-300 font-semibold shrink-0"
+          >
+            <X className="w-3 h-3 inline mr-1" />
+            Cancel
+          </button>
+        </div>
+         ) : (
           !slot && (
             <div className="pointer-events-auto rounded-2xl shadow-xl backdrop-blur-md">
               {dock}

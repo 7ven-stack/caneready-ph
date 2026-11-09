@@ -82,7 +82,6 @@ export default function PlanterTableView({
     if (!sortCol) return lots;
     const dir = sortDir === 'asc' ? 1 : -1;
     return [...lots].sort((a, b) => {
-      if (sortCol === 'id') return a.id.localeCompare(b.id) * dir;
       if (sortCol === 'planter') return a.planter.localeCompare(b.planter) * dir;
       if (sortCol === 'association')
         return String(a.association || '').localeCompare(String(b.association || '')) * dir;
@@ -281,23 +280,13 @@ export default function PlanterTableView({
               )}
 
               <div className="min-w-0 flex-1">
-                {!hidePlanterHeader ? (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-bold text-slate-900 dark:text-white text-[14px] leading-tight truncate">
-                      {lot.planter}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700">
-                      {lot.id}
-                    </span>
+                {hidePlanterHeader ? (
+                  <div className="font-semibold text-slate-800 dark:text-slate-100 text-[13px] truncate">
+                    {lot.hacienda}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                      {lot.id}
-                    </span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-100 text-[13px] truncate">
-                      {lot.hacienda}
-                    </span>
+                  <div className="font-bold text-slate-900 dark:text-white text-[14px] leading-tight truncate">
+                    {lot.planter}
                   </div>
                 )}
               </div>
@@ -675,15 +664,6 @@ export default function PlanterTableView({
                   </th>
                 )}
                 <th
-                  onClick={() => handleSortHeader('id')}
-                  className={cellPad + ' w-24 group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap'}
-                >
-                  <div className="inline-flex items-center gap-1">
-                    <span>Lot ID</span>
-                    {renderSortIcon('id')}
-                  </div>
-                </th>
-                <th
                   onClick={() => handleSortHeader('planter')}
                   className={cellPad + ' group cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors'}
                 >
@@ -812,12 +792,6 @@ export default function PlanterTableView({
                         />
                       </td>
                     )}
-
-                    <td className={cellPad + ' whitespace-nowrap'}>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md font-mono font-semibold text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
-                        {lot.id}
-                      </span>
-                    </td>
 
                     <td className={cellPad + ' whitespace-nowrap'}>
                       <div className="font-semibold text-slate-900 dark:text-white text-[13px] leading-tight">

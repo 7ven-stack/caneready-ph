@@ -342,12 +342,12 @@ function ringsToLatLngsWithHoles(rings, holes) {
   if (rings.length > 1) {
     return rings.map((ring) => [
       ring,
-      ...validHoles.filter((h) => ringHasPoint(ring, Number(h[0][0]), Number(h[0][1]))),
+      ...validHoles.filter((hole) => hole.some(([lat, lng]) => ringHasPoint(ring, Number(lat), Number(lng)))),
     ]);
   }
   return [
     rings[0],
-    ...validHoles.filter((h) => ringHasPoint(rings[0], Number(h[0][0]), Number(h[0][1]))),
+    ...validHoles.filter((hole) => hole.some(([lat, lng]) => ringHasPoint(rings[0], Number(lat), Number(lng)))),
   ];
 }
 
@@ -467,23 +467,20 @@ function getKmlStyle(isActive, isMultiSel = false) {
 }
 
 // Restored dark pill background container (rendered in unrotated screen space so it never blurs or spins)
-function lotLabelHtml(lot, slices) {
-  const sliceNote = slices > 1 ? ` • ${slices} slices` : '';
-  const prog = Number(lot.harvestProgress) || 0;
-  const progNote = prog > 0 ? ` • ${prog}% harvested` : '';
-  const note = sliceNote + progNote;
+// HPCO map label: planter name, hacienda and hectarage only
+function lotLabelHtml(lot) {
+  const hda = String(lot.hacienda || '').trim();
+  const hasHda = hda !== '' && !/^(not provided|n\/a|—|-)$/i.test(hda);
+  const ha = Number(lot.areaHa);
+  const haText = Number.isFinite(ha) ? ha.toFixed(2) + ' ha' : '';
+  const sub = [hasHda ? truncate(hda, 22) : '', haText].filter(Boolean).join(' • ');
   return (
     '<div class="cane-map-label-pill">' +
     '<div class="cane-map-label-title">' +
     escapeHtml(truncate(lot.planter, 24)) +
     '</div>' +
-    '<div class="cane-map-label-sub">' +
-    escapeHtml(lot.id) +
-    ' (' +
-    escapeHtml(Number(lot.areaHa).toFixed(2)) +
-    ' ha' +
-    note +
-    ')</div></div>'
+    (sub ? '<div class="cane-map-label-sub">' + escapeHtml(sub) + '</div>' : '') +
+    '</div>'
   );
 }
 
@@ -1909,7 +1906,6 @@ export default function ParcelMapView({
     const lotsHa = selectedLots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0);
     const kmlHa = selectedKmls.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0);
     const totalAreaHa = Number((lotsHa + kmlHa).toFixed(2));
-    const totalEstTons = Math.round(totalAreaHa * 75);
 
     const allSelectedHidden =
       selectedLots.every((l) => hiddenLotSet.has(l.id)) &&
@@ -1941,7 +1937,6 @@ export default function ParcelMapView({
     return {
       totalCount,
       totalAreaHa,
-      totalEstTons,
       allSelectedHidden,
       selectedLots,
       selectedKmls,
@@ -3145,7 +3140,7 @@ export default function ParcelMapView({
       const bounds = getRingsBounds(rings);
       const { style, selected } = getLotStyle(lot, selectionRef.current);
       const lotHoles =
-        (Array.isArray(lot.holes) && lot.holes.length > 0 ? lot.holes : holesMap[String(lot.id)]) || [];
+        lot.holes ?? holesMap[String(lot.id)] ?? [];
       const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), style);
 
       if (mapMode === 'view') {
@@ -3179,7 +3174,7 @@ export default function ParcelMapView({
 
       const [lat, lng] = ringCentroid(rings[0]);
       labelItems.push({
-        key: `lot:${lot.id}:${lot.planter}:${lot.areaHa}:${rings.length}:${lot.harvestProgress || 0}`,
+        key: `lot:${lot.id}:${lot.planter}:${lot.hacienda || ''}:${lot.areaHa}`,
         kind: 'lot',
         ref: lot,
         slices: rings.length,
@@ -3977,14 +3972,14 @@ export default function ParcelMapView({
         ' !important; }'
       }</style>
 
-      {/* SINGLE COMPACT GIS TOP BAR */}
-      <div className="px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+      {/* SINGLE COMPACT GIS TOP BAR (Fixed height, zero layout shift) */}
+      <div className="min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
-          className="w-full sm:w-[360px] lg:w-[410px] shrink-0"
+          className="w-full sm:w-[340px] lg:w-[390px] shrink-0"
         >
-          <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-all">
+          <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-colors">
             <Compass className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
             <input
               type="text"
@@ -4019,124 +4014,18 @@ export default function ParcelMapView({
           </div>
         </form>
 
-        {/* Center: Active Digitizer Controls (Only shown when Drawing or Reshaping) */}
-        {!isReadOnly && mapMode !== 'view' && (
-          <div className="flex flex-wrap items-center w-full sm:w-auto min-h-8 py-0.5 px-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 gap-1">
-            <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-bold text-[11px]">
-              {mapMode === 'edit'
-                ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
-                : 'Drawing'}
-            </span>
-            <span className="px-1.5 font-mono font-bold text-[11px] text-slate-700 dark:text-slate-200">
-              {draftCoords.length} pts • {draftAreaHa} ha
-            </span>
-            <label className="inline-flex items-center gap-1 text-[11px] font-medium px-1 cursor-pointer text-slate-600 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={autoUpdateArea}
-                onChange={(e) => setAutoUpdateArea(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-600"
-              />
-              <span>Sync Area</span>
-            </label>
-            <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5" />
-            <button
-              type="button"
-              onClick={() => setDraftCoords((prev) => prev.slice(0, -1))}
-              disabled={draftCoords.length === 0}
-              title="Undo last vertex"
-              className="h-7 sm:h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] disabled:opacity-40 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3 inline mr-1" />
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={() => setDraftCoords([])}
-              title="Clear all vertices"
-              className="h-7 sm:h-6 px-2 rounded-md hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold text-[11px] cursor-pointer"
-            >
-              Clear
-            </button>
-            {mapMode === 'edit' && editingLot && (
-              <button
-                type="button"
-                disabled={draftCoords.length < 3}
-                onClick={handleSaveEditedBoundary}
-                className="h-7 sm:h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
-              >
-                Save {editingLot.id}
-              </button>
-            )}
-            {mapMode === 'cut' && cuttingLot && (
-              <button
-                type="button"
-                disabled={draftCoords.length < 3}
-                onClick={handleSaveDrawnCut}
-                className="h-6 px-2.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
-              >
-                Save Cut Shape ({draftAreaHa} ha)
-              </button>
-            )}
-            {mapMode === 'draw' && (
-              <button
-                type="button"
-                disabled={draftCoords.length < 3}
-                onClick={handleCreateNewLotFromDrawn}
-                className="h-7 sm:h-6 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
-              >
-                Register ({draftAreaHa} ha)
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleCancelDigitize}
-              className="h-7 sm:h-6 px-2 rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 font-semibold text-[11px] cursor-pointer"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {/* Right: Unified Basemap Switcher + Segmented GIS Tools Dock */}
-        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto sm:shrink-0 sm:ml-auto">
-          {searchedPin && (
-            <div className="flex items-center h-9 sm:h-8 gap-1.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 px-2.5 rounded-lg text-[11px]">
-              <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-              <span className="font-mono font-bold text-rose-900 dark:text-rose-200">
-                {searchedPin.lat}°N, {searchedPin.lng}°E
-              </span>
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onCreateLotFromPolygon(null, null, searchedPin.lat, searchedPin.lng)
-                  }
-                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                >
-                  + Lot
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSearchedPin(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Segmented Basemap Switcher */}
-          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px]">
+        {/* Right: Static 3-Group Toolbar (Never shifts or resizes on click) */}
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0 sm:ml-auto">
+          {/* Group 1: Basemap Switcher + Fit All View */}
+          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setBasemapKey('googleHybrid')}
               className={
-                'h-full px-2.5 rounded-md font-semibold transition-all cursor-pointer ' +
+                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
                 (basemapKey === 'googleHybrid'
-                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
               }
             >
               <span className="sm:hidden">Earth</span>
@@ -4146,10 +4035,10 @@ export default function ParcelMapView({
               type="button"
               onClick={() => setBasemapKey('esriWorld')}
               className={
-                'h-full px-2.5 rounded-md font-semibold transition-all cursor-pointer ' +
+                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
                 (basemapKey === 'esriWorld'
-                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
               }
             >
               Esri
@@ -4158,115 +4047,233 @@ export default function ParcelMapView({
               type="button"
               onClick={() => setBasemapKey('googleSat')}
               className={
-                'h-full px-2.5 rounded-md font-semibold transition-all cursor-pointer ' +
+                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
                 (basemapKey === 'googleSat'
-                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
               }
             >
               <span className="sm:hidden">Sat</span>
               <span className="hidden sm:inline">Clean Sat</span>
             </button>
-          </div>
 
-          {/* GIS Tools slot: Multi-Select / Unmerge / Cut Hole / Delete Lot render here */}
-          <div id="gis-toolbar-slot" className="inline-flex items-center" />
-
-          {/* Unified GIS Action Dock */}
-          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5">
-            {!isReadOnly && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".kml,.geojson,.json,.xml"
-                  onChange={handleKmlOrGeoJsonUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={Boolean(importStatus)}
-                  title="Import KML / GeoJSON file"
-                  aria-label="Import KML / GeoJSON"
-                  className="h-8 w-8 sm:h-7 sm:w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleMergeButtonClick}
-                  title={
-                    isMergeMode
-                      ? 'Exit Merge Mode'
-                      : 'Merge Fields (Combine road-sliced polygons)'
-                  }
-                  aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
-                  className={
-                    'h-8 w-8 sm:h-7 sm:w-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ' +
-                    (isMergeMode
-                      ? 'bg-violet-600 text-white shadow-2xs'
-                      : 'hover:bg-white dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400')
-                  }
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="w-3.5 h-3.5"
-                  >
-                    <rect x="3" y="4" width="8" height="16" rx="1.5" />
-                    <rect x="13" y="4" width="8" height="16" rx="1.5" />
-                    <path d="M8 12h8" />
-                  </svg>
-                </button>
-              </>
-            )}
+            <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
 
             <button
               type="button"
               onClick={handleFitAllBounds}
               title="Fit all polygons in view"
               aria-label="Fit All Polygons"
-              className="h-8 w-8 sm:h-7 sm:w-7 rounded-md hover:bg-white dark:hover:bg-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer"
+              className="h-8 sm:h-7 px-2 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5" />
+              <Crosshair className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Fit</span>
             </button>
-
-            {!isReadOnly && (
-              <>
-                <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5" />
-
-                <button
-                  type="button"
-                  onClick={handleStartDrawNew}
-                  title="Draw New Polygon"
-                  aria-label="Draw New Polygon"
-                  className={
-                    'h-8 sm:h-7 px-2.5 rounded-md font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ' +
-                    (mapMode === 'draw'
-                      ? 'bg-emerald-500 text-white shadow-2xs'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs')
-                  }
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Draw</span>
-                </button>
-              </>
-            )}
           </div>
+
+          {/* Group 2: Unified Parcel Topology Dock (Merge + Unmerge + Cut Hole + Reset + Delete) */}
+          {!isReadOnly && (
+            <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleMergeButtonClick}
+                title={
+                  isMergeMode
+                    ? 'Exit Merge Mode'
+                    : 'Merge Fields (Combine road-sliced polygons)'
+                }
+                aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
+                className={
+                  'h-8 sm:h-7 px-2.5 rounded-md border font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
+                  (isMergeMode
+                    ? 'bg-violet-600 text-white border-violet-600 shadow-2xs'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/80 hover:text-violet-600 dark:hover:text-violet-400')
+                }
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="w-3.5 h-3.5 shrink-0"
+                >
+                  <rect x="3" y="4" width="8" height="16" rx="1.5" />
+                  <rect x="13" y="4" width="8" height="16" rx="1.5" />
+                  <path d="M8 12h8" />
+                </svg>
+                <span className="hidden md:inline">Merge</span>
+              </button>
+
+              <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
+
+              <div id="gis-toolbar-slot" className="inline-flex items-center shrink-0" />
+            </div>
+          )}
+
+          {/* Group 3: Import & Draw Actions */}
+          {!isReadOnly && (
+            <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-1 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".kml,.geojson,.json,.xml"
+                onChange={handleKmlOrGeoJsonUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={Boolean(importStatus)}
+                title="Import KML / GeoJSON file"
+                aria-label="Import KML / GeoJSON"
+                className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Import</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
+                title={mapMode === 'draw' ? 'Cancel Drawing' : 'Draw New Polygon'}
+                aria-label="Draw New Polygon"
+                className={
+                  'h-8 sm:h-7 px-3 rounded-md border font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
+                  (mapMode === 'draw'
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-600 shadow-2xs'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-2xs')
+                }
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Draw</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {coordError && (
-        <div className="px-3 py-1.5 bg-rose-50 border-b border-rose-200 text-xs text-rose-800 font-semibold flex items-center justify-between shrink-0">
-          <span>{coordError}</span>
-          <button type="button" onClick={() => setCoordError('')}>
-            <X className="w-3.5 h-3.5" />
+      {/* FLOATING TOP PILLS FOR SEARCHED PIN & COORD ERROR (Zero layout shift) */}
+      {(searchedPin || coordError) && (
+        <div className="fixed top-[106px] left-1/2 -translate-x-1/2 z-[1050] flex flex-col items-center gap-1.5 pointer-events-none">
+          {searchedPin && (
+            <div className="pointer-events-auto flex items-center h-8 gap-2 bg-slate-900/95 text-white border border-rose-500/60 px-3 rounded-full text-xs shadow-xl backdrop-blur-md">
+              <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span className="font-mono font-bold">
+                {searchedPin.lat}°N, {searchedPin.lng}°E
+              </span>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCreateLotFromPolygon(null, null, searchedPin.lat, searchedPin.lng)
+                  }
+                  className="px-2 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  + Register Lot
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSearchedPin(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          {coordError && (
+            <div className="pointer-events-auto px-3.5 py-1.5 rounded-full bg-rose-950/95 border border-rose-700 text-xs text-rose-200 font-semibold flex items-center gap-2 shadow-xl backdrop-blur-md">
+              <span>{coordError}</span>
+              <button type="button" onClick={() => setCoordError('')} className="hover:text-white cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
+      {!isReadOnly && mapMode !== 'view' && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-emerald-500/60 shadow-2xl backdrop-blur-md text-xs select-none">
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px]">
+            {mapMode === 'edit'
+              ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
+              : mapMode === 'cut'
+              ? 'Drawing Cut Area'
+              : 'Drawing New Lot'}
+          </span>
+          <span className="px-1.5 font-mono font-bold text-xs text-emerald-300">
+            {draftCoords.length} pts • {draftAreaHa} ha
+          </span>
+          {mapMode === 'edit' && (
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-1.5 cursor-pointer text-slate-300">
+              <input
+                type="checkbox"
+                checked={autoUpdateArea}
+                onChange={(e) => setAutoUpdateArea(e.target.checked)}
+                className="rounded border-slate-600 text-emerald-500"
+              />
+              <span>Sync Area</span>
+            </label>
+          )}
+          <div className="w-px h-4 bg-slate-700 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => setDraftCoords((prev) => prev.slice(0, -1))}
+            disabled={draftCoords.length === 0}
+            title="Undo last vertex"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDraftCoords([])}
+            disabled={draftCoords.length === 0}
+            title="Clear all vertices"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-rose-300 font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Clear
+          </button>
+          {mapMode === 'edit' && editingLot && (
+            <button
+              type="button"
+              disabled={draftCoords.length < 3}
+              onClick={handleSaveEditedBoundary}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
+            >
+              Save {editingLot.id}
+            </button>
+          )}
+          {mapMode === 'cut' && cuttingLot && (
+            <button
+              type="button"
+              disabled={draftCoords.length < 3}
+              onClick={handleSaveDrawnCut}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold disabled:opacity-40 cursor-pointer"
+            >
+              Save Cut ({draftAreaHa} ha)
+            </button>
+          )}
+          {mapMode === 'draw' && (
+            <button
+              type="button"
+              disabled={draftCoords.length < 3}
+              onClick={handleCreateNewLotFromDrawn}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
+            >
+              Register Lot ({draftAreaHa} ha)
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCancelDigitize}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+          >
+            Cancel
           </button>
         </div>
       )}
@@ -4577,13 +4584,8 @@ export default function ParcelMapView({
                     <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Approximate sum of areas
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-2">
-                      <span className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                        {multiSelectionSummary.totalAreaHa.toFixed(2)} ha
-                      </span>
-                      <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                        (~{multiSelectionSummary.totalEstTons.toLocaleString()} MT)
-                      </span>
+                    <div className="mt-0.5 text-xl font-black text-slate-900 dark:text-white tabular-nums">
+                      {multiSelectionSummary.totalAreaHa.toFixed(2)} ha
                     </div>
                   </div>
                   <ChevronDown
@@ -5098,9 +5100,6 @@ export default function ParcelMapView({
                     <div className="text-[10px] text-slate-500">Field Hectarage</div>
                     <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
                       {Number(activePopupLot.areaHa).toFixed(2)} ha
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      ~{activePopupLot.estimatedTons.toLocaleString()} MT
                     </div>
                   </div>
 

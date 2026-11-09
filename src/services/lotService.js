@@ -1,4 +1,4 @@
-﻿import { supabase as sharedSupabase } from '../supabaseClient.js';
+import { supabase as sharedSupabase } from '../supabaseClient.js';
 import { INITIAL_LOTS } from '../data/initialLots';
 import {
   computeCropAgeMonths,
@@ -6,6 +6,13 @@ import {
   buildPolygonFromLatLng,
   normalizeHarvestEntries,
 } from '../utils/caneCalculations';
+import {
+  applyCutHoleToLot,
+  getOriginalLotGeometry,
+  getLotOuterRings,
+  restoreLotFromHoles,
+  snapExistingHolesToOuterEdge,
+} from '../utils/cutHoleEngine.js';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -13,6 +20,7 @@ export const LOTS_CACHE_KEY = 'caneready_lots_v1';
 export const PENDING_OPS_KEY = 'caneready_pending_ops_v1';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
 const HOLES_KEY = 'caneready_holes_v1';
+const ORIG_COORDS_KEY = 'caneready_orig_coords_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
 
@@ -91,6 +99,28 @@ export function saveHolesForLot(lotId, holes) {
       delete map[String(lotId)];
     }
     localStorage.setItem(HOLES_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+
+export function getSavedOriginalCoordsMap() {
+  try {
+    const raw = localStorage.getItem(ORIG_COORDS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveOriginalCoordsForLot(lotId, coords) {
+  try {
+    const map = getSavedOriginalCoordsMap();
+    if (Array.isArray(coords) && coords.length >= 3) {
+      map[String(lotId)] = coords;
+    } else {
+      delete map[String(lotId)];
+    }
+    localStorage.setItem(ORIG_COORDS_KEY, JSON.stringify(map));
   } catch {}
 }
 
@@ -316,12 +346,11 @@ function fromSqlRow(row) {
     longitude: row.longitude ?? labelPos?.lng,
   });
 
+  const cutGeometry = row.cut_geometry ?? row.cutGeometry ?? null;
   const multiCoordinates = normalizeMultiCoordinates(
     row.multi_coordinates ??
       row.multiCoordinates ??
-      labelPos?.multiCoordinates ??
-      dispatchObj?.multiCoordinates ??
-      null
+      (cutGeometry ? null : labelPos?.multiCoordinates ?? dispatchObj?.multiCoordinates)
   );
 
   const contactNumber =
@@ -414,6 +443,11 @@ function fromSqlRow(row) {
     longitude: centroid.longitude,
     coordinates,
     multiCoordinates,
+    cutGeometry,
+    holes: cutGeometry ? normalizeHoleRings(cutGeometry.holes) : row.holes,
+    originalGeometry: cutGeometry ? cutGeometry.original ?? null : row.originalGeometry ?? null,
+    originalCoordinates: cutGeometry ? null : row.originalCoordinates,
+    storedBoundary: row.svg_points ?? row.svgPoints ?? row.storedBoundary ?? null,
     dispatch: {
       scheduledDate: plannedHarvestDate,
       precision: harvestPrecision,
@@ -631,6 +665,7 @@ export async function createFarmLot(newLot) {
               planting_date: newLot.plantingDate || todayIso,
               crop_age_months: newLot.cropAgeMonths || 0,
               svg_points: newLot.coordinates ? JSON.stringify(newLot.coordinates) : null,
+              ...(normalizedMulti ? { multi_coordinates: normalizedMulti } : {}),
               label_pos: metaPayload,
               dispatch: dispatchPayload,
             },
@@ -1108,123 +1143,155 @@ export function markLotsAbsorbed(lotIds = []) {
   } catch {}
 }
 
-export async function unmergeFarmLot(lot, existingLots = []) {
-  if (!lot || !lot.id) {
-    return { ok: false, error: 'No lot selected to unmerge.' };
+function withSavedCut(lot) {
+  if (lot.cutGeometry) return lot;
+  const id = String(lot.id);
+  return {
+    ...lot,
+    holes: normalizeHoleRings(lot.holes ?? getSavedHolesMap()[id]),
+    originalCoordinates: lot.originalCoordinates ?? getSavedOriginalCoordsMap()[id],
+  };
+}
+
+export function hasLotCuts(lot) {
+  const current = withSavedCut(lot);
+  return Boolean(current.holes?.length || current.originalGeometry || current.originalCoordinates);
+}
+
+function updateGeometryCaches(lot) {
+  saveHolesForLot(lot.id, []);
+  saveOriginalCoordsForLot(lot.id, null);
+  saveMultiPolygonsForLot(lot.id, lot.multiCoordinates);
+}
+
+async function saveLotCutGeometry(lot, geometry) {
+  if (lot.pendingSync) {
+    return { ok: false, error: 'Sync the pending parcel edits before changing its cuts.' };
   }
-  const savedMulti = getSavedMultiPolygonsMap()[String(lot.id)];
-  const rings = normalizeMultiCoordinates(lot.multiCoordinates || savedMulti);
-  if (!rings || rings.length < 2) {
+  const cutGeometry = {
+    holes: geometry.holes,
+    original: geometry.originalGeometry,
+    revision: (lot.cutGeometry?.revision ?? 0) + 1,
+  };
+  const storedBoundary = JSON.stringify(geometry.coordinates);
+  try {
+    let query = supabase
+      .from('farm_lots')
+      .update({
+        svg_points: storedBoundary,
+        multi_coordinates: geometry.multiCoordinates,
+        area_ha: geometry.areaHa,
+        cut_geometry: cutGeometry,
+      })
+      .eq('id', lot.id)
+      .eq('area_ha', lot.areaHa);
+
+    if (Object.hasOwn(lot, 'storedBoundary')) {
+      query = lot.storedBoundary === null
+        ? query.is('svg_points', null)
+        : query.eq('svg_points', lot.storedBoundary);
+    }
+    query = lot.cutGeometry
+      ? query.eq('cut_geometry', JSON.stringify(lot.cutGeometry))
+      : query.is('cut_geometry', null);
+
+    const { data, error } = await query.select('id');
+    if (error) return { ok: false, error: formatSupabaseError(error) };
+    if (!data?.length) {
+      return { ok: false, error: 'Could not save the cut. Refresh the lot and check your edit access.' };
+    }
+    const updatedLot = { ...geometry, cutGeometry, storedBoundary };
+    updateGeometryCaches(updatedLot);
+    return { ok: true, updatedLot };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+export async function unmergeFarmLot(lot, existingLots = []) {
+  if (!lot?.id) return { ok: false, error: 'No lot selected to unmerge.' };
+  const rings = getLotOuterRings(lot, getSavedMultiPolygonsMap());
+  if (rings.length < 2) {
     return { ok: false, error: `Lot ${lot.id} is a single polygon and cannot be unmerged.` };
   }
-
-  const primaryRing = rings[0];
-  const primaryArea = Math.max(0.05, computeRingAreaHa(primaryRing) || Number((lot.areaHa / rings.length).toFixed(2)));
-  const primaryCentroid = computeCentroidLatLng({ coordinates: primaryRing });
-
-  saveMultiPolygonsForLot(lot.id, null);
-
-  const updatedPrimary = {
-    ...lot,
-    coordinates: primaryRing,
-    multiCoordinates: null,
-    areaHa: primaryArea,
-    latitude: primaryCentroid.latitude,
-    longitude: primaryCentroid.longitude,
-  };
-
-  await updateLotDetails(lot.id, updatedPrimary);
-
-  const createdLots = [];
-  const known = [...existingLots, updatedPrimary];
-
-  for (let i = 1; i < rings.length; i++) {
-    const ring = rings[i];
-    const partArea = Math.max(0.05, computeRingAreaHa(ring) || Number((lot.areaHa / rings.length).toFixed(2)));
-    const partCentroid = computeCentroidLatLng({ coordinates: ring });
-    const nextId = nextAvailableLotId(lot.id, known.map((l) => l.id));
-
-    const splitLot = {
-      ...lot,
-      id: nextId,
-      coordinates: ring,
-      multiCoordinates: null,
-      holes: [],
-      areaHa: partArea,
-      latitude: partCentroid.latitude,
-      longitude: partCentroid.longitude,
-      tonsNetCane: null,
-      harvestEntries: [],
-    };
-
-    const createRes = await createFarmLot(splitLot);
-    const finalLot = { ...splitLot, id: createRes.id || nextId };
-    createdLots.push(finalLot);
-    known.push(finalLot);
+  if (hasLotCuts(lot)) {
+    return { ok: false, error: 'Restore the parcel cuts before unmerging its slices.' };
+  }
+  if (lot.pendingSync) {
+    return { ok: false, error: 'Sync the pending parcel edits before unmerging its slices.' };
   }
 
-  return {
-    ok: true,
-    updatedPrimary,
-    createdLots,
-  };
+  const known = existingLots.map((existing) => existing.id);
+  const parts = rings.map((ring, index) => {
+    const id = index === 0 ? lot.id : nextAvailableLotId(lot.id, known);
+    known.push(id);
+    return {
+      id,
+      ring,
+      areaHa: Math.max(0.01, computeRingAreaHa(ring)),
+      ...computeCentroidLatLng({ coordinates: ring }),
+    };
+  });
+
+  try {
+    const { data, error } = await supabase.rpc('unmerge_farm_lot', {
+      source_id: lot.id,
+      parts,
+    });
+    if (error?.code === '23505') {
+      return { ok: false, error: 'A slice ID is already in use. Refresh the map and retry the unmerge.' };
+    }
+    if (error) return { ok: false, error: formatSupabaseError(error) };
+    if (!Array.isArray(data) || data.length !== parts.length) {
+      return { ok: false, error: 'Could not verify the unmerge. Refresh the lot before retrying.' };
+    }
+    const saved = data.map(fromSqlRow);
+    const updatedPrimary = saved.find((part) => part.id === lot.id);
+    const createdLots = saved.filter((part) => part.id !== lot.id);
+    updateGeometryCaches(updatedPrimary);
+    saveKnownDbLotIds(createdLots.map((part) => part.id));
+    return { ok: true, updatedPrimary, createdLots };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
 }
 
 export async function cutHoleInFarmLot(lot, holeRing) {
-  if (!lot || !lot.id) {
-    return { ok: false, error: 'No lot selected.' };
-  }
-  const validHoles = normalizeHoleRings([holeRing]);
-  if (validHoles.length === 0) {
-    return { ok: false, error: 'Hole requires at least 3 valid coordinate points.' };
-  }
+  if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const current = withSavedCut(lot);
+  const calc = applyCutHoleToLot(current, holeRing, current.holes, getSavedMultiPolygonsMap());
+  if (!calc.ok) return calc;
+  const saved = await saveLotCutGeometry(lot, calc.updatedLot);
+  return saved.ok ? { ...calc, ...saved } : saved;
+}
 
-  const cleanHole = validHoles[0];
-  const holeAreaHa = computeRingAreaHa(cleanHole);
-  const currentHoles = normalizeHoleRings(lot.holes || getSavedHolesMap()[String(lot.id)] || []);
-  const nextHoles = [...currentHoles, cleanHole];
-  const nextAreaHa = Math.max(0.01, Number(((Number(lot.areaHa) || 0) - holeAreaHa).toFixed(2)));
+export async function fixBorderSliversInFarmLot(lot) {
+  if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const current = withSavedCut(lot);
+  const savedMultiMap = getSavedMultiPolygonsMap();
+  const fixed = snapExistingHolesToOuterEdge(current, current.holes, savedMultiMap);
+  if (!fixed.ok) return fixed;
 
-  saveHolesForLot(lot.id, nextHoles);
-
-  const updatedLot = {
-    ...lot,
-    areaHa: nextAreaHa,
-    holes: nextHoles,
-  };
-
-  const res = await updateLotDetails(lot.id, updatedLot);
-  return {
-    ok: res.ok !== false,
-    holeAreaHa,
-    nextAreaHa,
-    holes: nextHoles,
-    updatedLot,
-    error: res.error || null,
-  };
+  const saved = await saveLotCutGeometry(lot, {
+    ...current,
+    coordinates: fixed.coordinates,
+    multiCoordinates: fixed.multiCoordinates,
+    originalGeometry: getOriginalLotGeometry(current, savedMultiMap),
+    originalCoordinates: null,
+    areaHa: fixed.nextAreaHa,
+    holes: fixed.holes,
+    latitude: fixed.latitude,
+    longitude: fixed.longitude,
+  });
+  return saved.ok ? { ...fixed, ...saved } : saved;
 }
 
 export async function clearHolesInFarmLot(lot) {
-  if (!lot || !lot.id) return { ok: false, error: 'No lot selected.' };
-  const currentHoles = normalizeHoleRings(lot.holes || getSavedHolesMap()[String(lot.id)] || []);
-  const restoredHa = currentHoles.reduce((sum, r) => sum + computeRingAreaHa(r), 0);
-  const outerArea = computeRingAreaHa(lot.coordinates);
-  const nextAreaHa = Number(((Number(lot.areaHa) || 0) + restoredHa).toFixed(2)) || outerArea || lot.areaHa;
-
-  saveHolesForLot(lot.id, []);
-  const updatedLot = {
-    ...lot,
-    areaHa: nextAreaHa,
-    holes: [],
-  };
-
-  const res = await updateLotDetails(lot.id, updatedLot);
-  return {
-    ok: res.ok !== false,
-    nextAreaHa,
-    updatedLot,
-    error: res.error || null,
-  };
+  if (!lot?.id) return { ok: false, error: 'No lot selected.' };
+  const restored = restoreLotFromHoles(withSavedCut(lot), getSavedMultiPolygonsMap());
+  if (!restored.ok) return restored;
+  const saved = await saveLotCutGeometry(lot, restored.updatedLot);
+  return saved.ok ? { ...restored, ...saved } : saved;
 }
 
 export async function batchDeleteFarmLots(lotIds = []) {

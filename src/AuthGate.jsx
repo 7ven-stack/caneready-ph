@@ -1,20 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabaseClient.js';
 import { LOTS_CACHE_KEY } from './services/lotService.js';
+import { checkIsReadOnly } from './utils/lotPermissions.js';
 import './AuthGate.css';
 
-// Only emails listed here have full write access by default
-const ADMIN_EMAILS = ['hawaiianphilippine@gmail.com'];
-
-export function checkIsReadOnly(user) {
-  if (!user) return true;
-  const email = (user.email || '').trim().toLowerCase();
-  const role = user.app_metadata?.role || user.user_metadata?.role;
-
-  if (role === 'readonly') return true;
-  if (role === 'admin') return false;
-  return !ADMIN_EMAILS.includes(email);
-}
+export { checkIsReadOnly };
 
 // [x, width, top] for each cane stalk in the artwork
 const STALKS = [

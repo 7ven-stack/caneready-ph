@@ -1,4 +1,5 @@
 import { HPCO_LOGO_JPEG_HEX, HPCO_LOGO_W, HPCO_LOGO_H } from './hpcoLogoPdf.js';
+import { DEFAULT_YIELD_TC_HA } from './caneCalculations.js';
 const PDF_LOGO_H_PT = 26;
 const PDF_LOGO_W_PT = PDF_LOGO_H_PT * (HPCO_LOGO_W / HPCO_LOGO_H);
 
@@ -46,61 +47,75 @@ export function cleanFieldNotes(rawNotes) {
   return str;
 }
 
-export const REPORT_HEADERS = [
-  'No.',
-  'Planter Name',
-  'Contact Number',
-  'Association',
-  'Hacienda',
-  'Barangay',
-  'City / Municipality',
-  'Area (Ha)',
-  'Est. Cane (MT)',
-  'Target Harvest Date',
-  'Harvest Timeline',
-  'Schedule Status',
-  'Latitude',
-  'Longitude',
-  'Planter Notes / Remarks',
+const REPORT_COLUMNS = [
+  { key: 'number', title: 'No.', width: 6, decimals: 0 },
+  { key: 'planter', title: 'Planter Name', width: 30 },
+  { key: 'contact', title: 'Contact Number', width: 19 },
+  { key: 'association', title: 'Association', width: 16 },
+  { key: 'hacienda', title: 'Hacienda', width: 24 },
+  { key: 'barangay', title: 'Barangay', width: 21 },
+  { key: 'city', title: 'City / Municipality', width: 21 },
+  { key: 'area', title: 'Hectarage (ha)', width: 15, decimals: 2 },
+  { key: 'progress', title: 'Harvest Progress (%)', width: 15, decimals: 0 },
+  { key: 'netCane', title: 'Net Cane (MT)', width: 15, decimals: 2 },
+  { key: 'lkgTc', title: 'LKG/TC', width: 11, decimals: 3 },
+  { key: 'estimatedCane', title: 'Est. Cane (MT)', width: 15, decimals: 0 },
+  { key: 'harvestDate', title: 'Target Harvest Date', width: 23 },
+  { key: 'status', title: 'Schedule Status', width: 22 },
+  { key: 'timeline', title: 'Harvest Timeline', width: 34 },
+  { key: 'latitude', title: 'Latitude', width: 13, decimals: 5 },
+  { key: 'longitude', title: 'Longitude', width: 13, decimals: 5 },
+  { key: 'notes', title: 'Planter Notes / Remarks', width: 42 },
 ];
 
+export const REPORT_HEADERS = REPORT_COLUMNS.map(({ title }) => title);
+
+const reportOrder = new Intl.Collator('en-PH', { sensitivity: 'base', numeric: true });
+
+function roundNumber(value, decimals) {
+  if (value == null || String(value).trim() === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? Number(number.toFixed(decimals)) : null;
+}
+
 export function buildReportData(lots = []) {
-  const rows = lots.map((l, idx) => {
-    const areaNum = Number(Number(l.areaHa || 0).toFixed(2));
-    const tonsNum = Math.round(
-      Number(l.estimatedTons || areaNum * 75)
-    );
-    return [
-      idx + 1,
-      l.planter || '',
-      formatPhoneReadable(l.contactNumber),
-      l.association || 'Private',
-      l.hacienda || '',
-      l.barangay || '',
-      l.city || '',
-      areaNum,
-      tonsNum,
-      l.formattedHarvestDate || formatDateReadable(l.plannedHarvestDate),
-      l.plannedHarvestDate ? l.harvestTimelineLabel || '' : 'No date set',
-      l.status || 'No Date Set',
-      Number(Number(l.latitude || 0).toFixed(5)),
-      Number(Number(l.longitude || 0).toFixed(5)),
-      cleanFieldNotes(l.harvestNotes),
-    ];
+  const sorted = [...lots].sort((a, b) =>
+    reportOrder.compare(a.planter || '', b.planter || '') ||
+    reportOrder.compare(a.hacienda || '', b.hacienda || '')
+  );
+  const rows = sorted.map((lot, index) => {
+    const area = roundNumber(lot.areaHa, 2) ?? 0;
+    return {
+      number: index + 1,
+      planter: lot.planter || '',
+      contact: lot.contactNumber ? formatPhoneReadable(lot.contactNumber) : '',
+      association: lot.association || 'Private',
+      hacienda: lot.hacienda || '',
+      barangay: lot.barangay || '',
+      city: lot.city || '',
+      area,
+      progress: roundNumber(lot.harvestProgress, 0) ?? 0,
+      netCane: roundNumber(lot.tonsNetCane ?? lot.tons_net_cane, 2),
+      lkgTc: roundNumber(lot.lkgTc ?? lot.lkg_tc, 3),
+      estimatedCane: roundNumber(lot.estimatedTons, 0) ??
+        roundNumber(area * (roundNumber(lot.expectedTcHa, 2) ?? DEFAULT_YIELD_TC_HA), 0) ?? 0,
+      harvestDate: lot.formattedHarvestDate || formatDateReadable(lot.plannedHarvestDate),
+      status: lot.statusBadgeLabel || lot.status || 'Unscheduled',
+      timeline: lot.harvestTimelineLabel || (lot.plannedHarvestDate ? '' : 'No date set'),
+      latitude: roundNumber(lot.latitude, 5),
+      longitude: roundNumber(lot.longitude, 5),
+      notes: cleanFieldNotes(lot.harvestNotes),
+    };
   });
-
-  const totalAreaHa = Number(
-    lots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
-  );
-  const totalEstTons = Math.round(
-    lots.reduce(
-      (sum, l) =>
-        sum + Number(l.estimatedTons || Number(l.areaHa || 0) * 75),
-      0
-    )
-  );
-
-  return { rows, totalAreaHa, totalEstTons, totalLots: lots.length };
+  const totals = {
+    planter: `TOTAL (${rows.length} Planter Lots)`,
+    area: roundNumber(rows.reduce((sum, row) => sum + row.area, 0), 2),
+    netCane: rows.some((row) => row.netCane !== null)
+      ? roundNumber(rows.reduce((sum, row) => sum + (row.netCane ?? 0), 0), 2)
+      : null,
+    estimatedCane: rows.reduce((sum, row) => sum + row.estimatedCane, 0),
+  };
+  return { rows, totals };
 }
 
 function triggerBlobDownload(blob, filename) {
@@ -111,71 +126,32 @@ function triggerBlobDownload(blob, filename) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---------------------------------------------------------------------------
 // 1. CSV Exporter (.csv)
 // ---------------------------------------------------------------------------
 export function exportReportCsv(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
-  const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
+  const { rows, totals } = buildReportData(lots);
 
   const escapeCsvField = (value) => {
-    if (value === null || value === undefined) return '';
-    const str = String(value).trim();
+    let str = String(value ?? '');
+    if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(str)) str = "'" + str;
     if (/[",\r\n]/.test(str)) {
       return '"' + str.replace(/"/g, '""') + '"';
     }
     return str;
   };
 
-  const formattedRows = rows.map((r) => [
-    r[0],
-    r[1],
-    r[2],
-    r[3],
-    r[4],
-    r[5],
-    r[6],
-    Number(r[7]).toFixed(2),
-    r[8],
-    r[9],
-    r[10],
-    r[11],
-    Number(r[12]).toFixed(5),
-    Number(r[13]).toFixed(5),
-    r[14],
-  ]);
+  const csvRows = [REPORT_HEADERS.map(escapeCsvField).join(',')];
+  for (const row of [...rows, totals]) {
+    csvRows.push(REPORT_COLUMNS.map(({ key, decimals }) =>
+      typeof row[key] === 'number' ? row[key].toFixed(decimals) : escapeCsvField(row[key])
+    ).join(','));
+  }
 
-  const summaryRow = [
-    '',
-    `TOTAL (${totalLots} Planter Lots)`,
-    '',
-    '',
-    '',
-    '',
-    '',
-    totalAreaHa.toFixed(2),
-    totalEstTons,
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
-  ];
-
-  const nl = '\r\n';
-  const csvContent =
-    '\uFEFF' +
-    [
-      REPORT_HEADERS.map(escapeCsvField).join(','),
-      ...formattedRows.map((row) => row.map(escapeCsvField).join(',')),
-      '',
-      summaryRow.map(escapeCsvField).join(','),
-    ].join(nl);
-
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF', csvRows.join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8;' });
   triggerBlobDownload(blob, `${baseFilename}.csv`);
 }
 
@@ -280,6 +256,7 @@ function buildZipBlob(files, mimeType) {
 
 function escapeXml(val) {
   return String(val ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -299,96 +276,56 @@ function colIndexToLetter(colIdx) {
 }
 
 export function exportReportXlsx(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
-  const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
+  const { rows, totals } = buildReportData(lots);
+  const colsXml = REPORT_COLUMNS.map(({ width }, index) =>
+    `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
+  ).join('');
+  const numericStyles = { 0: 2, 2: 3, 3: 8, 5: 4 };
 
-  // Column widths tailored so every header and cell fits cleanly in Excel
-  const colWidths = [6, 26, 17, 14, 24, 22, 18, 13, 15, 19, 22, 16, 13, 13, 42];
-  const colsXml =
-    '<cols>' +
-    colWidths
-      .map(
-        (w, i) =>
-          `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`
-      )
-      .join('') +
-    '</cols>';
-
-  const makeCellXml = (colIdx, rowNumber, val, styleId = 0, forceType = null) => {
-    const ref = `${colIndexToLetter(colIdx)}${rowNumber}`;
-    const isNum =
-      forceType === 'n' ||
-      (forceType === null && typeof val === 'number' && Number.isFinite(val));
-    if (isNum) {
-      return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
+  const makeCellXml = (colIndex, rowNumber, value, style) => {
+    const ref = `${colIndexToLetter(colIndex)}${rowNumber}`;
+    if (typeof value === 'number') {
+      return `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
     }
-    return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t>${escapeXml(
-      val
-    )}</t></is></c>`;
+    if (value == null || value === '') return `<c r="${ref}" s="${style}"/>`;
+    return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
   };
 
-  const sheetRowsXml = [];
+  const header = REPORT_HEADERS.map((title, index) => makeCellXml(index, 1, title, 1)).join('');
+  const dataRows = rows.map((row, index) => {
+    const rowNumber = index + 2;
+    const cells = REPORT_COLUMNS.map(({ key, decimals }, col) =>
+      makeCellXml(col, rowNumber, row[key], numericStyles[decimals] ?? 0)
+    ).join('');
+    return `<row r="${rowNumber}">${cells}</row>`;
+  }).join('');
 
-  // Row 1: Header Row (Style 1 = Dark Emerald Fill, Bold White Text)
-  const headerCells = REPORT_HEADERS.map((h, cIdx) =>
-    makeCellXml(cIdx, 1, h, 1, 's')
-  ).join('');
-  sheetRowsXml.push(`<row r="1" ht="24" customHeight="1">${headerCells}</row>`);
-
-  // Data Rows
-  rows.forEach((r, idx) => {
-    const rowNum = idx + 2;
-    const cells = r
-      .map((cellVal, cIdx) => {
-        if (cIdx === 0 || cIdx === 8) {
-          return makeCellXml(cIdx, rowNum, cellVal, 2, 'n'); // Integer
-        }
-        if (cIdx === 7) {
-          return makeCellXml(cIdx, rowNum, cellVal, 3, 'n'); // 2-decimal Ha
-        }
-        if (cIdx === 12 || cIdx === 13) {
-          return makeCellXml(cIdx, rowNum, cellVal, 4, 'n'); // 5-decimal Lat/Lng
-        }
-        return makeCellXml(cIdx, rowNum, cellVal, 0, 's');
-      })
-      .join('');
-    sheetRowsXml.push(`<row r="${rowNum}" ht="19" customHeight="1">${cells}</row>`);
-  });
-
-  // Summary Total Row (Style 5 = Bold Text + Top/Bottom Border, Style 6 = Bold 2-dec Ha, Style 7 = Bold Int MT)
-  const totalRowNum = rows.length + 2;
-  const totalCells = [
-    makeCellXml(0, totalRowNum, '', 5, 's'),
-    makeCellXml(1, totalRowNum, `TOTAL (${totalLots} Planter Lots)`, 5, 's'),
-    makeCellXml(2, totalRowNum, '', 5, 's'),
-    makeCellXml(3, totalRowNum, '', 5, 's'),
-    makeCellXml(4, totalRowNum, '', 5, 's'),
-    makeCellXml(5, totalRowNum, '', 5, 's'),
-    makeCellXml(6, totalRowNum, '', 5, 's'),
-    makeCellXml(7, totalRowNum, totalAreaHa, 6, 'n'),
-    makeCellXml(8, totalRowNum, totalEstTons, 7, 'n'),
-    makeCellXml(9, totalRowNum, '', 5, 's'),
-    makeCellXml(10, totalRowNum, '', 5, 's'),
-    makeCellXml(11, totalRowNum, '', 5, 's'),
-    makeCellXml(12, totalRowNum, '', 5, 's'),
-    makeCellXml(13, totalRowNum, '', 5, 's'),
-    makeCellXml(14, totalRowNum, '', 5, 's'),
-  ].join('');
-  sheetRowsXml.push(
-    `<row r="${totalRowNum}" ht="22" customHeight="1">${totalCells}</row>`
-  );
+  const totalRow = rows.length + 2;
+  const totalCells = REPORT_COLUMNS.map(({ key, decimals }, col) => {
+    const value = totals[key];
+    const style = typeof value === 'number' ? (decimals === 0 ? 7 : 6) : 5;
+    return makeCellXml(col, totalRow, value, style);
+  }).join('');
+  const lastCol = colIndexToLetter(REPORT_COLUMNS.length - 1);
 
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
-  ${colsXml}
-  <sheetData>${sheetRowsXml.join('')}</sheetData>
+  <cols>${colsXml}</cols>
+  <sheetData>
+    <row r="1" ht="30" customHeight="1">${header}</row>
+    ${dataRows}
+    <row r="${totalRow}" ht="27" customHeight="1">${totalCells}</row>
+  </sheetData>
+  ${rows.length > 0 ? `<autoFilter ref="A1:${lastCol}${totalRow - 1}"/>` : ''}
 </worksheet>`;
 
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="2">
+  <numFmts count="3">
     <numFmt numFmtId="164" formatCode="#,##0.00"/>
     <numFmt numFmtId="165" formatCode="0.00000"/>
+    <numFmt numFmtId="166" formatCode="0.000"/>
   </numFmts>
   <fonts count="3">
     <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
@@ -406,20 +343,23 @@ export function exportReportXlsx(lots = [], baseFilename = 'HPCO_Harvest_Profile
     <border><top style="medium"><color rgb="FF059669"/></top><bottom style="double"><color rgb="FF059669"/></bottom></border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="8">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyBorder="1"><alignment vertical="center"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center"/></xf>
+  <cellXfs count="9">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="3" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews><workbookView/></bookViews>
   <sheets><sheet name="Harvest Schedule" sheetId="1" r:id="rId1"/></sheets>
 </workbook>`;
 
@@ -461,197 +401,180 @@ export function exportReportXlsx(lots = [], baseFilename = 'HPCO_Harvest_Profile
 // ---------------------------------------------------------------------------
 // 3. Native Landscape A4 PDF Exporter (.pdf) — Zero external dependencies
 // ---------------------------------------------------------------------------
-function pdfEscapeText(str) {
-  return String(str ?? '')
-    .replace(/[^\x20-\x7E]/g, (ch) => {
-      if (ch === '•') return '-';
-      if (ch === '—' || ch === '–') return '-';
-      if (ch === 'ñ') return 'n';
-      if (ch === 'Ñ') return 'N';
-      return '';
-    })
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+const WIN_ANSI_PUNCTUATION = '€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ';
+
+function pdfEscapeText(value) {
+  return String(value ?? '').normalize('NFC').replace(/[^\x20-\x7E]|[\\()]/gu, (char) => {
+    if ('\\()'.includes(char)) return '\\' + char;
+    const code = char.codePointAt(0);
+    if (code >= 160 && code <= 255) return '\\' + code.toString(8);
+    const index = WIN_ANSI_PUNCTUATION.indexOf(char);
+    return index >= 0 && char !== '�' ? '\\' + (128 + index).toString(8) : '?';
+  });
 }
 
-function clipText(str, maxChars) {
-  const s = String(str ?? '').trim();
-  return s.length > maxChars ? s.slice(0, maxChars - 1) + '...' : s;
+function wrapPdfText(text, width, measure) {
+  const lines = [];
+  for (const paragraph of String(text ?? '').split(/\r\n|\r|\n/)) {
+    let line = '';
+    for (const word of paragraph.trim().split(/\s+/)) {
+      const combined = line ? line + ' ' + word : word;
+      if (measure(combined) <= width) {
+        line = combined;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      for (const char of word) {
+        if (line && measure(line + char) > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += char;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
 export function exportReportPdf(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
-  const { rows, totalAreaHa, totalEstTons, totalLots } = buildReportData(lots);
-
-  // Landscape A4 dimensions in points (842 x 595)
+  const { rows, totals } = buildReportData(lots);
   const pageW = 842;
   const pageH = 595;
-  const marginX = 24;
-  const tableW = pageW - marginX * 2; // 794 pt
-  const rowsPerPage = 22;
+  const margin = 24;
+  const tableW = pageW - margin * 2;
+  const tableTop = pageH - 68;
+  const headerHeight = 27;
+  const totalsHeight = 24;
+  const lineHeight = 11;
+  const rowPadding = 8;
+  const fontSize = 8;
+  const bodyTop = tableTop - headerHeight;
+  const bodyHeight = bodyTop - margin - totalsHeight;
+  const maxRowLines = Math.floor((bodyHeight - rowPadding) / lineHeight);
 
-  // Column definitions (total = 794 pt)
-  const cols = [
-    { title: 'No.', w: 22, chars: 4 },
-    { title: 'Planter Name', w: 98, chars: 21 },
-    { title: 'Contact No.', w: 68, chars: 14 },
-    { title: 'Assoc.', w: 38, chars: 8 },
-    { title: 'Hacienda', w: 86, chars: 18 },
-    { title: 'Barangay', w: 72, chars: 15 },
-    { title: 'City', w: 58, chars: 12 },
-    { title: 'Area (Ha)', w: 44, chars: 9 },
-    { title: 'Est. MT', w: 40, chars: 8 },
-    { title: 'Target Harvest', w: 62, chars: 13 },
-    { title: 'Status', w: 58, chars: 12 },
-    { title: 'Coordinates', w: 74, chars: 16 },
-    { title: 'Planter Notes', w: 74, chars: 16 },
+  const columns = [
+    { title: 'No.', width: 22, value: (row) => row.number },
+    { title: 'Planter / Contact', width: 112, bold: true, value: (row) => [row.planter, row.contact].filter(Boolean).join('\n') },
+    { title: 'Assoc.', width: 64, value: (row) => row.association },
+    { title: 'Hacienda / Location', width: 122, value: (row) => [row.hacienda, row.barangay, row.city].filter(Boolean).join('\n') },
+    { title: 'Hectarage / Cut', width: 75, value: (row) => `${row.area.toFixed(2)} ha\n${row.progress}% cut` },
+    {
+      title: 'Cane / LKG/TC',
+      width: 84,
+      value: (row) => [
+        row.netCane === null ? '' : `Net ${row.netCane.toFixed(2)} MT`,
+        `Est. ${row.estimatedCane.toLocaleString('en-PH')} MT`,
+        row.lkgTc === null ? '' : `LKG/TC ${row.lkgTc.toFixed(3)}`,
+      ].filter(Boolean).join('\n'),
+    },
+    { title: 'Harvest Date / Status', width: 113, value: (row) => [...new Set([row.harvestDate, row.status, row.timeline])].filter(Boolean).join('\n') },
+    {
+      title: 'Lat. / Long.',
+      width: 66,
+      value: (row) => row.latitude === null && row.longitude === null
+        ? ''
+        : [row.latitude?.toFixed(5) ?? '—', row.longitude?.toFixed(5) ?? '—'].join('\n'),
+    },
+    { title: 'Planter Notes / Remarks', width: 136, value: (row) => row.notes },
   ];
 
-  const totalPages = Math.max(1, Math.ceil(rows.length / rowsPerPage));
-  const generatedDate = new Date().toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext?.('2d');
+  const measure = (value, bold = false) => {
+    if (!context) return value.length * fontSize * 0.6;
+    context.font = `${bold ? 'bold ' : ''}${fontSize}px Arial`;
+    return context.measureText(value).width;
+  };
 
-  const pageStreams = [];
-
-  for (let p = 0; p < totalPages; p++) {
-    const pageRows = rows.slice(p * rowsPerPage, (p + 1) * rowsPerPage);
-    const cmds = [];
-
-    // Top Header Banner (Dark Emerald #065f46)
-    cmds.push('0.024 0.373 0.275 rg');
-    cmds.push(`${marginX} ${pageH - 58} ${tableW} 36 re f`);
-
-    // Company logo on a white tile at the left of the banner
-    cmds.push('q 1 1 1 rg');
-    cmds.push(`${marginX + 5} ${pageH - 55} 30 30 re f Q`);
-    cmds.push(
-      `q ${PDF_LOGO_W_PT.toFixed(2)} 0 0 ${PDF_LOGO_H_PT} ${(marginX + 5 + (30 - PDF_LOGO_W_PT) / 2).toFixed(2)} ${(pageH - 55 + (30 - PDF_LOGO_H_PT) / 2).toFixed(2)} cm /Im1 Do Q`
+  const pages = [[]];
+  let usedHeight = 0;
+  for (const row of rows) {
+    const cells = columns.map(({ value, width, bold }) =>
+      wrapPdfText(value(row), width - 9, (value) => measure(value, bold))
     );
-
-    // Banner Title
-    cmds.push('BT /F2 13 Tf 1 1 1 rg');
-    cmds.push(
-      `${marginX + 46} ${pageH - 38} Td (${pdfEscapeText(
-        'HPCO Harvest Profile - Planter Harvest Schedule & Field Hectarage Report'
-      )}) Tj ET`
-    );
-
-    // Banner Subtitle & KPI Summary
-    cmds.push('BT /F1 8.5 Tf 0.82 0.98 0.90 rg');
-    cmds.push(
-      `${marginX + 46} ${pageH - 51} Td (${pdfEscapeText(
-        `Generated: ${generatedDate}   |   Registered Lots: ${totalLots}   |   Total Area: ${totalAreaHa.toFixed(
-          2
-        )} Ha   |   Est. Cane: ${totalEstTons.toLocaleString()} MT   |   Page ${
-          p + 1
-        } of ${totalPages}`
-      )}) Tj ET`
-    );
-
-    // Table Header Bar
-    const tableTopY = pageH - 68;
-    const headerH = 20;
-    cmds.push('0.059 0.090 0.165 rg');
-    cmds.push(`${marginX} ${tableTopY - headerH} ${tableW} ${headerH} re f`);
-
-    let curX = marginX;
-    for (const c of cols) {
-      cmds.push('BT /F2 7.5 Tf 1 1 1 rg');
-      cmds.push(
-        `${curX + 4} ${tableTopY - 13} Td (${pdfEscapeText(c.title)}) Tj ET`
-      );
-      curX += c.w;
-    }
-
-    // Table Data Rows
-    const rowH = 19;
-    let curY = tableTopY - headerH;
-
-    pageRows.forEach((r, idx) => {
-      const rowBottomY = curY - rowH;
-
-      // Zebra stripe background
-      if (idx % 2 === 1) {
-        cmds.push('0.96 0.97 0.98 rg');
-        cmds.push(`${marginX} ${rowBottomY} ${tableW} ${rowH} re f`);
+    const lineCount = Math.max(...cells.map((cell) => cell.length));
+    let offset = 0;
+    while (offset < lineCount) {
+      let availableLines = Math.floor((bodyHeight - usedHeight - rowPadding) / lineHeight);
+      if (availableLines < 1 || (lineCount <= maxRowLines && lineCount > availableLines)) {
+        pages.push([]);
+        usedHeight = 0;
+        availableLines = maxRowLines;
       }
+      const linesOnPage = Math.min(availableLines, lineCount - offset);
+      const height = linesOnPage * lineHeight + rowPadding;
+      const pageCells = cells.map((cell) => cell.slice(offset, offset + linesOnPage));
+      if (offset > 0) {
+        pageCells[0] = [String(row.number)];
+        if (!pageCells[1].length) pageCells[1] = ['(continued)'];
+      }
+      pages.at(-1).push({ cells: pageCells, height });
+      usedHeight += height;
+      offset += linesOnPage;
+    }
+  }
 
-      // Row bottom border line
-      cmds.push('0.88 0.91 0.94 RG 0.5 w');
-      cmds.push(
-        `${marginX} ${rowBottomY} m ${marginX + tableW} ${rowBottomY} l S`
-      );
+  const generated = new Date().toLocaleDateString('en-PH', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila',
+  });
+  const pageStreams = pages.map((page, index) => {
+    const cmds = [];
+    const text = (value, x, y, size, font, color) => {
+      if (value === '') return;
+      cmds.push(`BT ${font} ${size} Tf ${color} rg ${x} ${y} Td (${pdfEscapeText(value)}) Tj ET`);
+    };
+    const rect = (x, y, width, height, color) => {
+      cmds.push(`${color} rg ${x} ${y} ${width} ${height} re f`);
+    };
 
-      const cellValues = [
-        String(r[0]),
-        clipText(r[1], cols[1].chars),
-        clipText(r[2], cols[2].chars),
-        clipText(r[3], cols[3].chars),
-        clipText(r[4], cols[4].chars),
-        clipText(r[5], cols[5].chars),
-        clipText(r[6], cols[6].chars),
-        Number(r[7]).toFixed(2),
-        Number(r[8]).toLocaleString(),
-        clipText(r[9], cols[9].chars),
-        clipText(r[11], cols[10].chars),
-        `${Number(r[12]).toFixed(4)}, ${Number(r[13]).toFixed(4)}`,
-        clipText(r[14] || '—', cols[12].chars),
-      ];
+    rect(margin, pageH - 58, tableW, 36, '0.024 0.373 0.275');
+    rect(margin + 5, pageH - 55, 30, 30, '1 1 1');
+    cmds.push(
+      `q ${PDF_LOGO_W_PT.toFixed(2)} 0 0 ${PDF_LOGO_H_PT} ${(margin + 5 + (30 - PDF_LOGO_W_PT) / 2).toFixed(2)} ${(pageH - 55 + (30 - PDF_LOGO_H_PT) / 2).toFixed(2)} cm /Im1 Do Q`
+    );
+    text('HPCO Harvest Profile | Planter Harvest Schedule', margin + 46, pageH - 38, 13, '/F2', '1 1 1');
+    text(
+      `Generated ${generated}  |  ${rows.length} lots  |  ${totals.area.toFixed(2)} ha  |  Page ${index + 1} of ${pages.length}`,
+      margin + 46, pageH - 51, 8.5, '/F1', '0.82 0.98 0.90'
+    );
 
-      let cellX = marginX;
-      cellValues.forEach((val, cIdx) => {
-        const isBoldCol = cIdx === 1 || cIdx === 7 || cIdx === 9;
-        const fontRef = isBoldCol ? '/F2' : '/F1';
-        cmds.push(`BT ${fontRef} 7.2 Tf 0.06 0.09 0.16 rg`);
-        cmds.push(
-          `${cellX + 4} ${rowBottomY + 6} Td (${pdfEscapeText(val)}) Tj ET`
-        );
-        cellX += cols[cIdx].w;
-      });
-
-      curY = rowBottomY;
+    rect(margin, bodyTop, tableW, headerHeight, '0.059 0.090 0.165');
+    let columnX = margin;
+    const columnPositions = columns.map(({ title, width }) => {
+      const x = columnX + 4;
+      text(title, x, tableTop - 16, 7.5, '/F2', '1 1 1');
+      columnX += width;
+      return x;
     });
 
-    // Summary Total Row on the final page
-    if (p === totalPages - 1) {
-      const totalBottomY = curY - 22;
-      cmds.push('0.92 0.99 0.96 rg');
-      cmds.push(`${marginX} ${totalBottomY} ${tableW} 22 re f`);
-      cmds.push('0.02 0.59 0.41 RG 1 w');
-      cmds.push(
-        `${marginX} ${totalBottomY} m ${marginX + tableW} ${totalBottomY} l S`
-      );
-
-      cmds.push('BT /F2 8 Tf 0.024 0.373 0.275 rg');
-      cmds.push(
-        `${marginX + 26} ${totalBottomY + 7} Td (${pdfEscapeText(
-          `TOTAL (${totalLots} Planter Lots)`
-        )}) Tj ET`
-      );
-
-      // X offset for Area (Ha) and Est. MT columns
-      const areaX = cols.slice(0, 7).reduce((s, c) => s + c.w, marginX);
-      const tonsX = areaX + cols[7].w;
-
-      cmds.push('BT /F2 8 Tf 0.024 0.373 0.275 rg');
-      cmds.push(
-        `${areaX + 4} ${totalBottomY + 7} Td (${pdfEscapeText(
-          `${totalAreaHa.toFixed(2)} ha`
-        )}) Tj ET`
-      );
-      cmds.push('BT /F2 8 Tf 0.024 0.373 0.275 rg');
-      cmds.push(
-        `${tonsX + 4} ${totalBottomY + 7} Td (${pdfEscapeText(
-          `${totalEstTons.toLocaleString()} MT`
-        )}) Tj ET`
-      );
+    let y = bodyTop;
+    for (const [rowIndex, { cells, height }] of page.entries()) {
+      const bottom = y - height;
+      if (rowIndex % 2) rect(margin, bottom, tableW, height, '0.96 0.97 0.98');
+      cells.forEach((lines, col) => {
+        lines.forEach((line, i) => {
+          text(line, columnPositions[col], y - 12 - i * lineHeight, fontSize, columns[col].bold ? '/F2' : '/F1', '0.06 0.09 0.16');
+        });
+      });
+      cmds.push(`0.88 0.91 0.94 RG 0.5 w ${margin} ${bottom} m ${margin + tableW} ${bottom} l S`);
+      y = bottom;
     }
 
-    pageStreams.push(cmds.join('\n'));
-  }
+    if (index === pages.length - 1) {
+      rect(margin, y - totalsHeight, tableW, totalsHeight, '0.92 0.99 0.96');
+      const green = '0.024 0.373 0.275';
+      text(totals.planter, columnPositions[1], y - 15, 8, '/F2', green);
+      text(`${totals.area.toFixed(2)} ha`, columnPositions[4], y - 15, 8, '/F2', green);
+      if (totals.netCane !== null) {
+        text(`Net ${totals.netCane.toFixed(2)} MT`, columnPositions[5], y - 10, 8, '/F2', green);
+      }
+      text(`Est. ${totals.estimatedCane.toLocaleString('en-PH')} MT`, columnPositions[5], y - 20, 8, '/F2', green);
+    }
+
+    return cmds.join('\n');
+  });
 
   // Assemble valid PDF-1.4 document
   const objects = [];
