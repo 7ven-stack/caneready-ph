@@ -1103,7 +1103,7 @@ export default function App({ session, user, isReadOnly = false }) {
     <div
       className={
         'flex flex-col bg-slate-50 text-slate-900 transition-colors ' +
-        'h-[100dvh] overflow-hidden'
+        'cane-app-shell h-[100dvh] overflow-hidden' + (viewMode === 'map' ? ' cane-app-map' : '')
       }
     >
       <Navbar
@@ -1286,7 +1286,7 @@ export default function App({ session, user, isReadOnly = false }) {
               samePlanterLots.length > mergeSelectedIds.length;
 
             return (
-              <div className="fixed top-[9.75rem] sm:top-24 left-1/2 -translate-x-1/2 z-[1250] w-[calc(100vw-1.5rem)] max-w-[660px] bg-slate-950/95 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl border border-violet-500/50 backdrop-blur-md flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs select-none">
+              <div className="cane-map-tool-banner cane-map-merge-banner fixed top-[9.75rem] sm:top-24 left-1/2 -translate-x-1/2 z-[1250] w-[calc(100vw-1.5rem)] max-w-[660px] bg-slate-950/95 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl border border-violet-500/50 backdrop-blur-md flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs select-none">
                 <div
                   className="flex items-center gap-2.5 shrink-0"
                   title={
@@ -1326,10 +1326,11 @@ export default function App({ session, user, isReadOnly = false }) {
                   )}
                 </div>
 
-                <div className="order-last flex-none w-full sm:order-none sm:flex-1 sm:w-auto min-w-0 flex items-center justify-center gap-2 border-t border-slate-800/90 pt-2 sm:border-t-0 sm:pt-0 sm:border-x sm:px-3">
+                <div className="cane-map-merge-detail order-last flex-none w-full sm:order-none sm:flex-1 sm:w-auto min-w-0 flex items-center justify-center gap-2 border-t border-slate-800/90 pt-2 sm:border-t-0 sm:pt-0 sm:border-x sm:px-3">
                   {mergeSelectedIds.length === 0 && (
                     <span className="text-[11px] font-medium text-slate-300 truncate">
-                      Click 2 or more slices of the same planter to merge
+                      <span className="md:hidden">Tap 2 or more slices of the same planter.</span>
+                      <span className="hidden md:inline">Click 2 or more slices of the same planter to merge</span>
                     </span>
                   )}
 
@@ -1426,16 +1427,18 @@ export default function App({ session, user, isReadOnly = false }) {
                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs transition-all shadow-2xs cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1.5"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isMerging ? 'Merging...' : 'Merge'}</span>
+                    <span className="md:hidden">{isMerging ? 'Merging...' : 'Apply'}</span>
+                    <span className="hidden md:inline">{isMerging ? 'Merging...' : 'Merge'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleToggleMergeMode}
                     title="Exit Merge Mode"
-                    className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
+                    className="cane-map-merge-cancel p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
+                    <span className="md:hidden">Cancel</span>
                   </button>
                 </div>
               </div>

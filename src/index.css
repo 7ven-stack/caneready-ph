@@ -218,6 +218,10 @@ html.dark input::placeholder {
   color: #64748b !important;
 }
 
+html.dark .cane-map-search::placeholder {
+  color: #94a3b8 !important;
+}
+
 html.dark .bg-emerald-50,
 html.dark [class*="bg-emerald-50/"] {
   background-color: rgba(16, 185, 129, 0.15) !important;
@@ -341,6 +345,411 @@ select,
 summary,
 [role="button"] {
   touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  .cane-navbar button,
+  .cane-navbar summary,
+  .cane-map-toolbar button,
+  .cane-map-nav button,
+  .cane-map-digitizer button,
+  [data-gis-toolbar="true"] button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .cane-map-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .cane-map-toolbar form > div {
+    height: 48px;
+  }
+
+  .cane-map-toolbar-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    overflow-x: visible;
+  }
+
+  .cane-map-toolbar-actions > div,
+  .cane-gis-actions {
+    height: auto;
+  }
+
+  .cane-map-digitizer {
+    width: max-content;
+    max-width: calc(100% - 1.5rem);
+  }
+
+  /* Extend the draggable hit box without moving or resizing the visible marker. */
+  :is(.cane-vertex-handle, .cane-midpoint-handle, .cane-hole-vertex-handle, .cane-hole-midpoint-handle)::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (pointer: coarse) and (max-width: 767px) {
+  .cane-navbar > div {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .cane-navbar-actions {
+    gap: 4px;
+  }
+
+  .cane-navbar-table-icon {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  .cane-sidebar-action {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) and (max-height: 500px) {
+  .cane-labels-compact .cane-map-label-sub {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .cane-app-shell {
+    --cane-map-left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+    --cane-map-right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .cane-app-map {
+    --cane-map-surface: #ffffff;
+    --cane-map-border: #cbd5e1;
+    --cane-map-shadow: 0 3px 12px rgb(15 23 42 / 22%);
+    background: var(--cane-map-surface);
+  }
+
+  html.dark .cane-app-map {
+    --cane-map-surface: #0f172a;
+    --cane-map-border: #334155;
+    background: var(--cane-map-surface) !important;
+  }
+
+  .cane-app-shell .cane-navbar {
+    flex-shrink: 0;
+  }
+
+  .cane-app-shell .cane-navbar > div {
+    padding-left: var(--cane-map-left);
+    padding-right: var(--cane-map-right);
+  }
+
+  .cane-app-shell .cane-navbar-notifications {
+    position: fixed;
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    left: var(--cane-map-left);
+    right: var(--cane-map-right);
+    width: auto;
+    margin: 0;
+  }
+
+  .cane-app-shell :is(.cane-navbar, .cane-map-view, [data-gis-toolbar="true"], .cane-map-tool-banner)
+    :is(button, summary, select, [role="button"]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .cane-map-view {
+    position: relative;
+    isolation: isolate;
+    min-height: 0;
+    --cane-map-dock-bottom: calc(var(--cane-sheet-height, 64px) + 10px);
+    --cane-map-sheet-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html .cane-app-map .cane-map-toolbar {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent !important;
+    pointer-events: none;
+  }
+
+  .cane-map-search-form {
+    position: absolute;
+    top: 8px;
+    left: var(--cane-map-left);
+    right: calc(var(--cane-map-right) + 56px);
+    width: auto;
+    pointer-events: auto;
+  }
+
+  .cane-app-map .cane-map-search-form > div {
+    height: 52px;
+    padding: 3px;
+    border-radius: 9999px;
+    border-color: var(--cane-map-border);
+    background: var(--cane-map-surface);
+    box-shadow: var(--cane-map-shadow);
+  }
+
+  .cane-map-search-form input {
+    border-radius: 9999px;
+    font-size: 16px;
+  }
+
+  .cane-map-search-form button[type="submit"] {
+    margin: 0;
+    border-radius: 9999px;
+    background-color: #047857;
+  }
+
+  .cane-map-layers {
+    position: absolute;
+    top: 10px;
+    right: var(--cane-map-right);
+    z-index: 2;
+    pointer-events: auto;
+  }
+
+  .cane-map-layers summary {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+    border: 1px solid var(--cane-map-border);
+    border-radius: 14px;
+    background: var(--cane-map-surface);
+    box-shadow: var(--cane-map-shadow);
+    cursor: pointer;
+  }
+
+  .cane-map-layers-options {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    display: grid;
+    width: 10.5rem;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--cane-map-border);
+    border-radius: 14px;
+    background: var(--cane-map-surface);
+    box-shadow: var(--cane-map-shadow);
+  }
+
+  .cane-map-layers:not([open]) .cane-map-layers-options {
+    display: none;
+  }
+
+  .cane-map-layers-options button {
+    text-align: left;
+  }
+
+  .cane-app-map .cane-map-toolbar-actions {
+    position: absolute;
+    top: 68px;
+    left: var(--cane-map-left);
+    width: max-content;
+    max-width: calc(100% - var(--cane-map-left) - var(--cane-map-right));
+    margin: 0;
+    padding: 2px;
+    gap: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    border: 1px solid var(--cane-map-border);
+    border-radius: 14px;
+    background: var(--cane-map-surface);
+    box-shadow: var(--cane-map-shadow);
+    pointer-events: auto;
+  }
+
+  .cane-app-map .cane-map-toolbar-actions > div {
+    height: auto;
+    padding: 0;
+    gap: 0;
+    border: 0;
+    background: transparent !important;
+  }
+
+  .cane-map-toolbar-actions [data-gis-toolbar="true"] {
+    gap: 0;
+  }
+
+  .cane-map-toolbar-actions button {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  .cane-map-toolbar-actions button:disabled {
+    opacity: 0.45;
+  }
+
+  .cane-map-toolbar-actions button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .cane-map-toolbar-actions .w-px,
+  .cane-map-tool-banner > .w-px {
+    display: none;
+  }
+
+  .cane-map-draw {
+    position: absolute;
+    right: var(--cane-map-right);
+    bottom: var(--cane-map-dock-bottom);
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: 50%;
+    box-shadow: var(--cane-map-shadow);
+    pointer-events: auto;
+  }
+
+  .cane-map-draw svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .cane-map-nav {
+    right: var(--cane-map-right);
+    bottom: calc(var(--cane-map-dock-bottom) + 3px);
+    padding: 2px;
+    gap: 0;
+  }
+
+  .cane-app-map:not(:has(.cane-map-tool-banner)) .cane-map-view:has(.cane-map-draw) .cane-map-nav {
+    right: calc(var(--cane-map-right) + 64px);
+  }
+
+  .cane-map-nav button {
+    width: 44px;
+    height: 44px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .cane-map-nav .w-px {
+    margin: 0;
+  }
+
+  .cane-map-sheet {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    transition: height var(--cane-sheet-duration) var(--cane-map-sheet-ease);
+  }
+
+  .cane-map-sheet-handle {
+    touch-action: none;
+  }
+
+  .cane-app-map:has(.cane-map-tool-banner) .cane-map-sheet-space {
+    top: min(128px, 35dvh);
+  }
+
+  .cane-map-nav,
+  .cane-map-draw {
+    transition: bottom var(--cane-sheet-duration) var(--cane-map-sheet-ease);
+  }
+
+  .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions, .cane-map-search-status),
+  .cane-app-map:has(.cane-map-tool-banner) :is(.cane-map-toolbar, .cane-map-search-status),
+  .cane-app-map:has(.cane-map-cut-banner) :is(.cane-map-merge-banner, .cane-map-digitizer),
+  .cane-app-map:has(.cane-map-merge-banner) .cane-map-digitizer {
+    display: none;
+  }
+
+  .cane-map-search-status {
+    position: absolute;
+    top: 124px;
+    left: var(--cane-map-left);
+    right: var(--cane-map-right);
+    z-index: 11;
+    transform: none;
+  }
+
+  .cane-app-map .cane-gis-overlay {
+    right: var(--cane-map-right);
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    left: var(--cane-map-left);
+    z-index: 35;
+    transform: none;
+  }
+
+  .cane-app-map .cane-map-tool-banner {
+    top: calc(64px + env(safe-area-inset-top, 0px));
+    right: var(--cane-map-right);
+    bottom: auto;
+    left: var(--cane-map-left);
+    z-index: 30;
+    width: auto;
+    max-width: none;
+    padding: 6px 8px;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 4px 6px;
+  }
+
+  .cane-app-map .cane-map-merge-banner {
+    justify-content: space-between;
+  }
+
+  .cane-app-map .cane-map-merge-detail {
+    order: 1;
+    flex: 0 0 100%;
+    justify-content: flex-start;
+    padding: 0;
+    border: 0;
+  }
+
+  .cane-map-merge-detail span.truncate {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cane-map-merge-cancel {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .cane-map-cut-detail {
+    flex: 1 1 62%;
+  }
+
+  .cane-map-cut-banner button svg {
+    margin-right: 0;
+  }
+
+  .cane-map-draw-instruction {
+    flex: 1 0 100%;
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .cane-app-map :is(.cane-navbar, .cane-map-view, .cane-map-tool-banner),
+  .cane-app-map :is(.cane-navbar, .cane-map-view, .cane-map-tool-banner) * {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 html,

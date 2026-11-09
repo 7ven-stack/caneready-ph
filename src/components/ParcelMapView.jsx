@@ -130,6 +130,7 @@ const KML_PERSIST_MAX_CHARS = 3000000;
 const KML_DRAW_CHUNK = 300;
 const LABEL_MIN_ZOOM_LOTS = 14;
 const LABEL_MIN_ZOOM_KML = 16;
+const LABEL_DETAIL_MIN_ZOOM = 16;
 const MAX_VISIBLE_LABELS = 110;
 const LABEL_BOX_W = 122;
 const LABEL_BOX_H = 34;
@@ -826,7 +827,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                   onQuickRegisterKmlFolder(folderName, feats);
                 }}
                 title={`1-Click Register all ${feats.length} plot(s) in "${folderName}" (auto-merges slices by planter name)`}
-                className="opacity-60 lg:opacity-0 lg:group-hover:opacity-100 p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 transition-opacity cursor-pointer shrink-0"
+                className="cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 transition-opacity cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -842,7 +843,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                   'p-1 rounded transition-opacity cursor-pointer shrink-0 ' +
                   (allFolderHidden
                     ? 'opacity-100 text-slate-400 hover:text-white'
-                    : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                    : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                 }
               >
                 {allFolderHidden ? (
@@ -923,7 +924,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                             'p-0.5 rounded transition-opacity cursor-pointer ' +
                             (isSel
                               ? 'opacity-90 hover:opacity-100 text-white hover:bg-white/20'
-                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15')
+                              : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15')
                           }
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -945,7 +946,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-white')
                               : isSel
                               ? 'opacity-90 hover:opacity-100 text-white'
-                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                              : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                           }
                         >
                           {isHidden ? (
@@ -1081,7 +1082,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                   'p-1 rounded transition-opacity cursor-pointer shrink-0 ' +
                   (allFolderHidden
                     ? 'opacity-100 text-slate-400 hover:text-white'
-                    : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                    : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                 }
               >
                 {allFolderHidden ? (
@@ -1175,7 +1176,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-white')
                               : isSel
                               ? 'opacity-90 hover:opacity-100 text-white'
-                              : 'opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
+                              : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-slate-400 hover:text-slate-700 dark:hover:text-white')
                           }
                         >
                           {isHidden ? (
@@ -1236,15 +1237,16 @@ export default function ParcelMapView({
   const shownPanelWidth = Math.min(panelWidth, Math.max(220, viewportW - 56));
   // Below 1024px the list panel is an overlay drawer, not a side-by-side column
   const isDesktop = viewportW >= 1024;
-  const isCompact = viewportW < 640;
+  const isPhone = viewportW < 768;
   // The initial open/closed state is only read once at mount. If the screen later crosses
   // the breakpoint (rotating a phone, resizing, DevTools device mode) re-apply the default.
   // ---- Phones/tablets: Google Earth-style bottom sheet instead of a side drawer ----------
-  // 'peek' = just the handle + title, 'half' = list takes the lower half, 'full' = list fills the map area
-  const SHEET_PEEK_H = 72;
+  // The full sheet leaves space above it for the navigation dock.
+  const SHEET_PEEK_H = isPhone ? 64 : 72;
+  const SHEET_DOCK_CLEARANCE = 76;
   const [sheetSnap, setSheetSnap] = useState('peek');
   const [sheetDragH, setSheetDragH] = useState(null); // live height in px while a finger is dragging
-  const [workH, setWorkH] = useState(0); // height of the map workspace (below the toolbar)
+  const [workH, setWorkH] = useState(0); // height of the map workspace inside the dvh shell
   const sheetDragRef = useRef(null);
   const bottomInsetRef = useRef(0); // how much of the map's bottom edge the sheet covers
   const wasDesktopRef = useRef(isDesktop);
@@ -1255,12 +1257,18 @@ export default function ParcelMapView({
     setSheetSnap('peek');
     setSheetDragH(null);
   }, [isDesktop]);
-  const sheetFullH = Math.max(SHEET_PEEK_H + 120, workH);
-  const sheetHalfH = Math.round(Math.max(SHEET_PEEK_H + 120, workH * 0.5));
+  const sheetFullH = workH
+    ? Math.max(0, Math.min(workH - SHEET_DOCK_CLEARANCE, Math.round(workH * (isPhone ? 0.85 : 1))))
+    : SHEET_PEEK_H;
+  const sheetPeekH = Math.min(SHEET_PEEK_H, sheetFullH);
+  const sheetHalfH = Math.min(
+    sheetFullH,
+    Math.max(SHEET_PEEK_H + (isPhone ? 24 : 48), Math.round(workH * (isPhone ? 0.45 : 0.5)))
+  );
   const sheetSnapPx =
-    sheetSnap === 'full' ? sheetFullH : sheetSnap === 'half' ? sheetHalfH : SHEET_PEEK_H;
-  const sheetHeight = sheetDragH != null ? sheetDragH : sheetSnapPx;
-  const showSheetBody = sheetHeight > SHEET_PEEK_H + 24;
+    sheetSnap === 'full' ? sheetFullH : sheetSnap === 'half' ? sheetHalfH : sheetPeekH;
+  const sheetHeight = Math.min(sheetDragH ?? sheetSnapPx, sheetFullH);
+  const showSheetBody = sheetHeight > sheetPeekH;
   useEffect(() => {
     bottomInsetRef.current = isDesktop ? 0 : sheetSnapPx;
   }, [isDesktop, sheetSnapPx]);
@@ -1351,14 +1359,18 @@ export default function ParcelMapView({
   const [autoUpdateArea, setAutoUpdateArea] = useState(true);
 
   const splitWrapperRef = useRef(null);
-  useEffect(() => {
-    const el = splitWrapperRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setWorkH(el.clientHeight));
+  const sheetSpaceRef = useRef(null);
+  React.useLayoutEffect(() => {
+    if (!isActive) return;
+    const el = sheetSpaceRef.current;
+    if (!el) return;
+    const measureSheetSpace = () => setWorkH(el.clientHeight);
+    measureSheetSpace();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measureSheetSpace);
     ro.observe(el);
-    setWorkH(el.clientHeight);
     return () => ro.disconnect();
-  }, []);
+  }, [isActive]);
   const mapViewportRef = useRef(null);
   const mapContainerRef = useRef(null);
   const screenLabelsContainerRef = useRef(null);
@@ -2572,6 +2584,7 @@ export default function ParcelMapView({
     if (!map || !anchorLayer || !screenLayer || !viewport) return;
 
     const zoom = map.getZoom();
+    screenLayer.classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
     const activeMarkers = activeLabelMarkersRef.current;
 
     if (zoom < LABEL_MIN_ZOOM_LOTS) {
@@ -2904,11 +2917,13 @@ export default function ParcelMapView({
   );
 
   // ---- Manual Compass Needle Drag & Click-to-Reset -------------------------------
-  const handleCompassMouseDown = useCallback(
+  const handleCompassPointerDown = useCallback(
     (e) => {
-      if (e.button !== 0) return;
+      if (!e.isPrimary || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      const { pointerId } = e;
+      e.currentTarget.setPointerCapture(pointerId);
 
       if (rotAnimFrameRef.current) {
         cancelAnimationFrame(rotAnimFrameRef.current);
@@ -2927,6 +2942,7 @@ export default function ParcelMapView({
         (Math.atan2(startY - centerY, startX - centerX) * 180) / Math.PI;
 
       const onMove = (moveEvt) => {
+        if (moveEvt.pointerId !== pointerId) return;
         const dx = moveEvt.clientX - startX;
         const dy = moveEvt.clientY - startY;
         if (!draggedCompass && Math.hypot(dx, dy) > 3) {
@@ -2955,11 +2971,13 @@ export default function ParcelMapView({
         setMapBearing(Math.round(bearingRef.current));
       };
 
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
+      const onEnd = (endEvt) => {
+        if (endEvt.pointerId !== pointerId) return;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
 
-        if (!draggedCompass) {
+        if (!draggedCompass && endEvt.type === 'pointerup') {
           animateBearingTo(0);
         } else {
           setIsRotatingMap(false);
@@ -2971,8 +2989,9 @@ export default function ParcelMapView({
         }
       };
 
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
     },
     [
       applyLiveRotationDom,
@@ -3810,7 +3829,7 @@ export default function ParcelMapView({
 
   // Drag handling for the bottom sheet handle
   const sheetSnapPoints = [
-    ['peek', SHEET_PEEK_H],
+    ['peek', sheetPeekH],
     ['half', sheetHalfH],
     ['full', sheetFullH],
   ];
@@ -3840,7 +3859,7 @@ export default function ParcelMapView({
     d.v = (d.lastY - e.clientY) / dt; // px per ms, positive = moving up
     d.lastY = e.clientY;
     d.lastT = e.timeStamp;
-    setSheetDragH(Math.max(SHEET_PEEK_H, Math.min(sheetFullH, d.startH + dy)));
+    setSheetDragH(Math.max(sheetPeekH, Math.min(sheetFullH, d.startH + dy)));
   };
   const finishSheetDrag = (e, cancelled) => {
     const d = sheetDragRef.current;
@@ -3853,7 +3872,7 @@ export default function ParcelMapView({
       return;
     }
     const endY = cancelled ? d.lastY : e.clientY;
-    const dropH = Math.max(SHEET_PEEK_H, Math.min(sheetFullH, d.startH + (d.startY - endY)));
+    const dropH = Math.max(sheetPeekH, Math.min(sheetFullH, d.startH + (d.startY - endY)));
     const projected = dropH + d.v * 160; // a quick flick carries the sheet a little further
     let best = sheetSnapPoints[0];
     for (const p of sheetSnapPoints) {
@@ -3899,7 +3918,7 @@ export default function ParcelMapView({
                     value={panelSearch}
                     onChange={(e) => setPanelSearch(e.target.value)}
                     placeholder="Filter planters, lots, or KML folders..."
-                    className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    className="cane-map-search w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                   {panelSearch && (
                     <button
@@ -3958,38 +3977,107 @@ export default function ParcelMapView({
             </div>
   );
 
+  const basemapOptions = (
+    <>
+      <button
+        type="button"
+        onClick={() => setBasemapKey('googleHybrid')}
+        aria-pressed={basemapKey === 'googleHybrid'}
+        className={
+          'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
+          (basemapKey === 'googleHybrid'
+            ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+            : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+        }
+      >
+        Google Earth
+      </button>
+      <button
+        type="button"
+        onClick={() => setBasemapKey('esriWorld')}
+        aria-pressed={basemapKey === 'esriWorld'}
+        className={
+          'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
+          (basemapKey === 'esriWorld'
+            ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+            : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+        }
+      >
+        Esri
+      </button>
+      <button
+        type="button"
+        onClick={() => setBasemapKey('googleSat')}
+        aria-pressed={basemapKey === 'googleSat'}
+        className={
+          'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
+          (basemapKey === 'googleSat'
+            ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+            : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
+        }
+      >
+        Clean Sat
+      </button>
+    </>
+  );
+
+  const drawButton = !isReadOnly && (
+    <button
+      type="button"
+      onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
+      title={mapMode === 'draw' ? 'Cancel Drawing' : 'Draw New Polygon'}
+      aria-label={mapMode === 'draw' ? 'Cancel drawing' : 'Draw new polygon'}
+      className={
+        'cane-map-draw h-8 sm:h-7 px-3 rounded-md border font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
+        (mapMode === 'draw'
+          ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-600 shadow-2xs'
+          : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-2xs')
+      }
+    >
+      <Plus className="w-3.5 h-3.5 shrink-0" />
+      <span className="hidden md:inline">Draw</span>
+    </button>
+  );
+
+  const SearchIcon = isPhone ? Search : Compass;
+
   return (
-    <div className="flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden">
+    <div
+      className="cane-map-view flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
+      style={isPhone ? { '--cane-sheet-height': `${sheetHeight}px`, '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms' } : undefined}
+      data-sheet-crowded={isPhone && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
+    >
       <style>{
         '.cane-label-anchor { background: transparent !important; border: none !important; box-shadow: none !important; pointer-events: none !important; }' +
         '.cane-screen-label { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; }' +
         '.cane-map-label-pill { padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48); }' +
         '.cane-map-label-pill-kml { background: rgba(12, 74, 110, 0.82); border-color: rgba(56, 189, 248, 0.38); }' +
-        '.cane-map-label-title { font-weight: 800; font-size: 10.5px; color: #ffffff; letter-spacing: 0.01em; }' +
-        '.cane-map-label-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 700; font-size: 9.5px; color: #cbd5e1; }' +
+        '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; }' +
+        '.cane-map-label-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 700; font-size: 11px; color: #cbd5e1; }' +
         '.leaflet-container { background-color: #0f172a !important; cursor: ' +
         (isRotatingMap ? 'grabbing' : mapMode === 'view' ? 'grab' : 'crosshair') +
         ' !important; }'
       }</style>
 
-      {/* SINGLE COMPACT GIS TOP BAR (Fixed height, zero layout shift) */}
-      <div className="min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
+      {/* GIS toolbar */}
+      <div className="cane-map-toolbar min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
-          className="w-full sm:w-[340px] lg:w-[390px] shrink-0"
+          className="cane-map-search-form w-full sm:w-[340px] lg:w-[390px] shrink-0"
         >
           <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-colors">
-            <Compass className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
+            <SearchIcon className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
             <input
               type="text"
+              aria-label="Search by coordinates or planter"
               value={coordQuery}
               onChange={(e) => {
                 setCoordQuery(e.target.value);
                 if (coordError) setCoordError('');
               }}
-              placeholder={isCompact ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
-              className="w-full h-full min-w-0 pl-2 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
+              placeholder={isPhone ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
+              className="cane-map-search w-full h-full min-w-0 pl-2 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
             {coordQuery && (
               <button
@@ -4014,50 +4102,30 @@ export default function ParcelMapView({
           </div>
         </form>
 
-        {/* Right: Static 3-Group Toolbar (Never shifts or resizes on click) */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0 sm:ml-auto">
+        {isPhone && (
+          <details className="cane-map-layers md:hidden">
+            <summary className="list-none [&::-webkit-details-marker]:hidden" aria-label="Map layers" title="Map layers">
+              <Layers className="w-5 h-5" />
+            </summary>
+            <div
+              className="cane-map-layers-options"
+              onClick={(e) => { e.currentTarget.parentElement.open = false; }}
+            >
+              {basemapOptions}
+            </div>
+          </details>
+        )}
+
+        {/* Right: Basemap, topology and drawing groups */}
+        <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 sm:ml-auto md:overflow-x-auto xl:overflow-visible">
           {/* Group 1: Basemap Switcher + Fit All View */}
           <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setBasemapKey('googleHybrid')}
-              className={
-                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
-                (basemapKey === 'googleHybrid'
-                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
-              }
-            >
-              <span className="sm:hidden">Earth</span>
-              <span className="hidden sm:inline">Google Earth</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBasemapKey('esriWorld')}
-              className={
-                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
-                (basemapKey === 'esriWorld'
-                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
-              }
-            >
-              Esri
-            </button>
-            <button
-              type="button"
-              onClick={() => setBasemapKey('googleSat')}
-              className={
-                'h-8 sm:h-7 px-2.5 rounded-md border font-semibold transition-colors cursor-pointer whitespace-nowrap ' +
-                (basemapKey === 'googleSat'
-                  ? 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200')
-              }
-            >
-              <span className="sm:hidden">Sat</span>
-              <span className="hidden sm:inline">Clean Sat</span>
-            </button>
-
-            <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
+            {!isPhone && (
+              <>
+                {basemapOptions}
+                <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
+              </>
+            )}
 
             <button
               type="button"
@@ -4134,29 +4202,16 @@ export default function ParcelMapView({
                 <span className="hidden md:inline">Import</span>
               </button>
 
-              <button
-                type="button"
-                onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
-                title={mapMode === 'draw' ? 'Cancel Drawing' : 'Draw New Polygon'}
-                aria-label="Draw New Polygon"
-                className={
-                  'h-8 sm:h-7 px-3 rounded-md border font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
-                  (mapMode === 'draw'
-                    ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-600 shadow-2xs'
-                    : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-2xs')
-                }
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Draw</span>
-              </button>
+              {!isPhone && drawButton}
             </div>
           )}
         </div>
+        {isPhone && drawButton}
       </div>
 
       {/* FLOATING TOP PILLS FOR SEARCHED PIN & COORD ERROR (Zero layout shift) */}
       {(searchedPin || coordError) && (
-        <div className="fixed top-[106px] left-1/2 -translate-x-1/2 z-[1050] flex flex-col items-center gap-1.5 pointer-events-none">
+        <div className="cane-map-search-status fixed top-[106px] left-1/2 -translate-x-1/2 z-[1050] flex flex-col items-center gap-1.5 pointer-events-none">
           {searchedPin && (
             <div className="pointer-events-auto flex items-center h-8 gap-2 bg-slate-900/95 text-white border border-rose-500/60 px-3 rounded-full text-xs shadow-xl backdrop-blur-md">
               <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
@@ -4196,7 +4251,7 @@ export default function ParcelMapView({
 
       {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
       {!isReadOnly && mapMode !== 'view' && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-emerald-500/60 shadow-2xl backdrop-blur-md text-xs select-none">
+        <div className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-emerald-500/60 shadow-2xl backdrop-blur-md text-xs select-none">
           <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px]">
             {mapMode === 'edit'
               ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
@@ -4207,6 +4262,9 @@ export default function ParcelMapView({
           <span className="px-1.5 font-mono font-bold text-xs text-emerald-300">
             {draftCoords.length} pts • {draftAreaHa} ha
           </span>
+          {mapMode === 'draw' && (
+            <span className="cane-map-draw-instruction md:hidden">Tap the map to add corners.</span>
+          )}
           {mapMode === 'edit' && (
             <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-1.5 cursor-pointer text-slate-300">
               <input
@@ -4265,7 +4323,8 @@ export default function ParcelMapView({
               onClick={handleCreateNewLotFromDrawn}
               className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
             >
-              Register Lot ({draftAreaHa} ha)
+              <span className="md:hidden">Apply</span>
+              <span className="hidden md:inline">Register Lot ({draftAreaHa} ha)</span>
             </button>
           )}
           <button
@@ -4286,6 +4345,7 @@ export default function ParcelMapView({
           (isResizing ? 'select-none cursor-col-resize' : '')
         }
       >
+        <div ref={sheetSpaceRef} aria-hidden="true" className="cane-map-sheet-space absolute inset-0 invisible pointer-events-none" />
         {/* LEFT SIDE PANEL (desktop only; phones and tablets use the bottom sheet below) */}
         {isDesktop && (
         <div
@@ -4352,15 +4412,15 @@ export default function ParcelMapView({
           <div
             style={{
               height: sheetHeight + 'px',
-              transition:
-                sheetDragH != null ? 'none' : 'height 240ms cubic-bezier(0.16, 1, 0.3, 1)',
+              transition: isPhone ? undefined
+                : sheetDragH != null ? 'none' : 'height 240ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
-            className="absolute inset-x-0 bottom-0 z-[430] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] overflow-hidden"
+            className="cane-map-sheet absolute inset-x-0 bottom-0 z-[430] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] overflow-hidden"
           >
             <div
               role="button"
               tabIndex={0}
-              aria-label={showSheetBody ? 'Drag to resize the polygon list' : 'Open the polygon list'}
+              aria-label={showSheetBody ? 'Collapse the polygon list or drag to resize' : 'Open the polygon list'}
               onPointerDown={startSheetDrag}
               onPointerMove={moveSheetDrag}
               onPointerUp={(e) => finishSheetDrag(e, false)}
@@ -4371,11 +4431,16 @@ export default function ParcelMapView({
                   setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
                 }
               }}
-              className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
+              className="cane-map-sheet-handle relative min-h-8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
             >
               <div className="flex justify-center pt-2.5 pb-2">
                 <span className="block w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
               </div>
+              {showSheetBody && (
+                <span className="absolute right-[max(1rem,env(safe-area-inset-right,0px))] top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Collapse <ChevronDown className="w-4 h-4" />
+                </span>
+              )}
               {!showSheetBody && (
                 <div className="px-4 pb-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -4458,15 +4523,15 @@ export default function ParcelMapView({
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             style={
-              isDesktop
+              isDesktop || isPhone
                 ? undefined
                 : {
-                    bottom: sheetHeight + 16 + 'px',
+                    bottom: `max(${sheetHeight + 16}px, calc(1rem + env(safe-area-inset-bottom, 0px)))`,
                     transition:
                       sheetDragH != null ? 'none' : 'bottom 240ms cubic-bezier(0.16, 1, 0.3, 1)',
                   }
             }
-            className="absolute bottom-4 right-4 z-[460] flex items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
+            className="cane-map-nav absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[460] flex items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
           >
             {/* Rotate Left (-15°) */}
             <button
@@ -4482,9 +4547,9 @@ export default function ParcelMapView({
             <button
               ref={compassBtnRef}
               type="button"
-              onMouseDown={handleCompassMouseDown}
+              onPointerDown={handleCompassPointerDown}
               title="Compass: Drag to rotate manually • Click to reset North (0°) • Right-click + drag on map"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-grab active:cursor-grabbing transition-colors"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors"
             >
               <svg
                 viewBox="0 0 24 24"

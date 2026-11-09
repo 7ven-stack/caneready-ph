@@ -677,7 +677,7 @@ export default function GisAdvancedTools({
       className={
         slot
           ? 'inline-flex items-center gap-0.5 text-[11px]'
-          : 'inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]'
+          : 'cane-gis-actions inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]'
       }
     >
       <button
@@ -790,7 +790,7 @@ export default function GisAdvancedTools({
 
       <div
         data-gis-toolbar="true"
-        className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] flex flex-col items-center gap-2 pointer-events-none"
+        className="cane-gis-overlay fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] flex flex-col items-center gap-2 pointer-events-none"
       >
         {canFixSliverOnActiveLot && !isCuttingHole && (
           <button
@@ -820,13 +820,14 @@ export default function GisAdvancedTools({
         )}
 
         {isCuttingHole ? (
-        <div className="fixed top-[58px] left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-xl bg-slate-900/95 text-white border border-rose-500/70 shadow-2xl backdrop-blur-md text-xs select-none">
-          <span className="inline-flex items-center gap-1.5 font-extrabold text-rose-400 shrink-0">
-            <Scissors className="w-3.5 h-3.5" />
-            {'Cut Hole in ' + (holeTargetLot?.id || '')}
+        <div className="cane-map-tool-banner cane-map-cut-banner fixed top-[58px] left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex w-max max-w-[calc(100%_-_1.5rem)] flex-wrap xl:w-auto xl:max-w-none xl:flex-nowrap items-center gap-x-3 gap-y-2 px-4 py-2 rounded-xl bg-slate-900/95 text-white border border-rose-500/70 shadow-2xl backdrop-blur-md text-xs select-none">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-extrabold text-rose-400 xl:shrink-0">
+            <Scissors className="w-3.5 h-3.5 shrink-0" />
+            <span className="md:hidden">Cut hole</span>
+            <span className="hidden md:inline min-w-0 break-words">{'Cut Hole in ' + (holeTargetLot?.id || '')}</span>
           </span>
 
-          <span className="text-slate-300 font-medium shrink-0">
+          <span className="cane-map-cut-detail min-w-0 basis-full break-words text-slate-300 font-medium sm:basis-auto xl:shrink-0">
             {holePoints.length === 0
               ? 'Click or tap to add a corner. Drag to pan.'
               : holePoints.length < 3
@@ -836,12 +837,14 @@ export default function GisAdvancedTools({
               : liveCutPreview?.error || 'Adjust corners'}
           </span>
 
-          <div className="w-px h-4 bg-slate-700 shrink-0" />
+          <div className="hidden xl:block w-px h-4 bg-slate-700 shrink-0" />
 
           <button
             type="button"
             onClick={() => setSnapEnabled((s) => !s)}
             title="Toggle magnetic snapping to the yellow parcel border"
+            aria-label="Snap to parcel border"
+            aria-pressed={snapEnabled}
             className={
               'px-2.5 py-1 rounded-lg font-semibold transition shrink-0 ' +
               (snapEnabled
@@ -850,17 +853,19 @@ export default function GisAdvancedTools({
             }
           >
             <Magnet className="w-3 h-3 inline mr-1" />
-            {'Snap ' + (snapEnabled ? 'ON' : 'OFF')}
+            <span className="hidden md:inline">{'Snap ' + (snapEnabled ? 'ON' : 'OFF')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setHolePoints((p) => p.slice(0, -1))}
             disabled={holePoints.length === 0}
+            aria-label="Undo last corner"
+            title="Undo last corner"
             className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-semibold shrink-0"
           >
             <RotateCcw className="w-3 h-3 inline mr-1" />
-            Undo
+            <span className="hidden md:inline">Undo</span>
           </button>
 
           <button
