@@ -51,17 +51,6 @@ function CaneArt() {
   );
 }
 
-function LogoMark() {
-  return (
-    <img
-      className="cr-logo"
-      src="/hpco-logo.png"
-      alt="HPCO"
-      draggable={false}
-    />
-  );
-}
-
 function Icon({ className = 'cr-icon', children }) {
   return (
     <svg
@@ -152,9 +141,6 @@ export default function AuthGate({ children }) {
     return (
       <div className="cr-login">
         <aside className="cr-panel">
-          <div className="cr-brand">
-            <LogoMark />
-          </div>
           <div className="cr-copy">
             <h2 className="cr-headline">Track every lot from field to dispatch.</h2>
             <p className="cr-sub">Lot status, parcel maps, and planter records in one place.</p>
@@ -164,10 +150,7 @@ export default function AuthGate({ children }) {
 
         <main className="cr-main">
           <div className="cr-sign-in">
-            <div className="cr-form-brand">
-              <LogoMark />
-              <span>HPCO Harvest Profile</span>
-            </div>
+            <p className="cr-form-brand">HPCO Harvest Profile</p>
             <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
 
