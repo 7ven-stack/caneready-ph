@@ -608,18 +608,7 @@ export default function GisAdvancedTools({
       return;
     }
     const target = activeLot;
-    const rings = target.multiCoordinates || savedMultiMap[String(target.id)] || [];
-    if (
-      !window.confirm(
-        'Unmerge ' +
-          target.id +
-          ' (' +
-          target.planter +
-          ') into ' +
-          rings.length +
-          ' separate lots?'
-      )
-    ) {
+    if (!window.confirm(`Unmerge ${target.id} (${target.planter}) into separate parcels?`)) {
       return;
     }
 

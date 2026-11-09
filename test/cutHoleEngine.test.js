@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   applyCutHoleToLot,
   buildMergedCutGeometry,
+  buildUnmergedCutParts,
   computeCutGeometry,
   restoreLotFromHoles,
   snapExistingHolesToOuterEdge,
@@ -89,4 +90,38 @@ test('merging with a cut keeps an uncut parcel’s recorded hectarage when reset
 
   assert.equal(merged.areaHa, 7.64);
   assert.equal(restoreLotFromHoles(merged).nextAreaHa, 8.06);
+});
+
+test('unmerging keeps each cut and distributes both hectare totals across the slices', () => {
+  const second = { id: 'LOT-002', coordinates: rectangle(0, 25, 20, 45), areaHa: 4.84 };
+  const edge = applyCutHoleToLot(parcel, rectangle(3, 15, 10, 20)).updatedLot;
+  const interior = applyCutHoleToLot(second, rectangle(4, 29, 10, 35)).updatedLot;
+  const merged = buildMergedCutGeometry([edge, interior]);
+  const result = buildUnmergedCutParts(merged);
+
+  assert.equal(result.ok, true);
+  const edgePart = result.parts.find((part) => part.rings[0] === edge.coordinates);
+  const interiorPart = result.parts.find((part) => part.rings[0] === interior.coordinates);
+  assert.deepEqual(edgePart.cutGeometry.holes, []);
+  assert.deepEqual(interiorPart.cutGeometry.holes, interior.holes);
+  assert.deepEqual(edgePart.cutGeometry.original.rings, [parcel.coordinates]);
+  assert.deepEqual(interiorPart.cutGeometry.original.rings, [second.coordinates]);
+  assert.equal(result.parts.reduce((sum, part) => sum + part.areaHa, 0).toFixed(2), '8.83');
+  assert.equal(result.parts.reduce((sum, part) => sum + part.cutGeometry.original.areaHa, 0).toFixed(2), '9.68');
+});
+
+test('unmerging leaves an uncut slice without an active reset and rejects ambiguous boundaries', () => {
+  const other = { id: 'LOT-002', coordinates: rectangle(0, 25, 20, 45), areaHa: 4.84 };
+  const edge = applyCutHoleToLot(parcel, rectangle(3, 15, 10, 20)).updatedLot;
+  const merged = buildMergedCutGeometry([edge, other]);
+  const result = buildUnmergedCutParts(merged);
+
+  assert.equal(result.ok, true);
+  const uncut = result.parts.find((part) => part.rings[0] === other.coordinates);
+  assert.equal(uncut.cutGeometry.original, null);
+  assert.equal(uncut.areaHa, other.areaHa);
+  assert.equal(buildUnmergedCutParts({
+    ...merged,
+    originalGeometry: { ...merged.originalGeometry, rings: [parcel.coordinates, parcel.coordinates] },
+  }).ok, false);
 });

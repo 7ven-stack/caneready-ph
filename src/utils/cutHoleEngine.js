@@ -417,6 +417,88 @@ export function buildMergedCutGeometry(lots) {
   };
 }
 
+function containingRing(inner, rings) {
+  const area = ringAreaHa(inner);
+  if (area <= 0) return -1;
+  const matches = rings.map((ring, index) => ({
+    index,
+    covered: exteriorAreaHa(polygonClipping.intersection([inner], [ring])),
+  })).filter(({ covered }) => covered >= area * (1 - 1e-5));
+  return matches.length === 1 ? matches[0].index : -1;
+}
+
+function allocateHectares(total, weights) {
+  const cents = Math.round(total * 100);
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+  let cumulativeWeight = 0;
+  let previousCents = 0;
+  return weights.map((weight) => {
+    cumulativeWeight += weight;
+    const cumulativeCents = weightSum ? Math.round(cents * cumulativeWeight / weightSum) : 0;
+    const amount = (cumulativeCents - previousCents) / 100;
+    previousCents = cumulativeCents;
+    return amount;
+  });
+}
+
+export function buildUnmergedCutParts(lot, savedMultiMap = {}) {
+  const current = getLotOuterRings(lot, savedMultiMap);
+  const original = getOriginalLotGeometry(lot, savedMultiMap);
+  const invalid = { ok: false, error: 'The saved cut boundaries could not be matched safely to separate parcels.' };
+  const groups = new Map();
+  const owners = [];
+
+  try {
+    for (const ring of current) {
+      const index = containingRing(ring, original.rings);
+      if (index < 0) return invalid;
+      if (!groups.has(index)) groups.set(index, { rings: [], holes: [] });
+      const group = groups.get(index);
+      group.rings.push(ring);
+      owners.push(group);
+    }
+    for (const hole of lot.holes ?? []) {
+      const index = containingRing(hole, current);
+      if (index < 0) return invalid;
+      owners[index].holes.push(hole);
+    }
+  } catch {
+    return invalid;
+  }
+
+  if (groups.size < 2 || groups.size !== original.rings.length) return invalid;
+  const slices = [...groups].map(([index, group]) => {
+    const originalRing = original.rings[index];
+    const originalArea = ringAreaHa(originalRing);
+    const net = group.rings.reduce((sum, ring) => sum + ringAreaHa(ring), 0) -
+      group.holes.reduce((sum, hole) => sum + ringAreaHa(hole), 0);
+    const difference = originalArea - net;
+    const removed = difference > originalArea * 1e-5 ? difference : 0;
+    return { ...group, originalRing, net, removed };
+  });
+
+  const totalArea = Number(lot.areaHa);
+  const restoredArea = original.areaHa ?? original.rings.reduce((sum, ring) => sum + ringAreaHa(ring), 0);
+  if (!Number.isFinite(totalArea) || !Number.isFinite(restoredArea) || slices.some(({ net }) => net <= 0)) return invalid;
+  const areas = allocateHectares(totalArea, slices.map(({ net }) => net));
+  const removedAreas = allocateHectares(restoredArea - totalArea, slices.map(({ removed }) => removed));
+  const parts = slices.map(({ rings, holes, originalRing, removed }, index) => {
+    const areaHa = areas[index];
+    const hasCut = holes.length > 0 || rings.length > 1 || removed > 1e-6;
+    return {
+      rings,
+      originalRing,
+      areaHa,
+      cutGeometry: {
+        holes,
+        original: hasCut ? { rings: [originalRing], areaHa: Number((areaHa + removedAreas[index]).toFixed(2)) } : null,
+      },
+    };
+  });
+  if (parts.some(({ areaHa, cutGeometry }) => areaHa <= 0 || (cutGeometry.original?.areaHa ?? areaHa) <= 0)) return invalid;
+  return { ok: true, parts };
+}
+
 export function applyCutHoleToLot(lot, holeRing, currentHoles = [], savedMultiMap = {}) {
   const result = computeCutGeometry(lot, holeRing, currentHoles, savedMultiMap);
   if (!result.ok) return result;

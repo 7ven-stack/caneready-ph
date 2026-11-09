@@ -9,6 +9,7 @@ import {
 import {
   applyCutHoleToLot,
   buildMergedCutGeometry,
+  buildUnmergedCutParts,
   getOriginalLotGeometry,
   getLotOuterRings,
   restoreLotFromHoles,
@@ -1255,29 +1256,32 @@ export async function unmergeFarmLot(lot, existingLots = []) {
   if (rings.length < 2) {
     return { ok: false, error: `Lot ${lot.id} is a single polygon and cannot be unmerged.` };
   }
-  if (hasLotCuts(lot)) {
-    return { ok: false, error: 'Restore the parcel cuts before unmerging its slices.' };
-  }
   if (lot.pendingSync) {
     return { ok: false, error: 'Sync the pending parcel edits before unmerging its slices.' };
   }
 
+  const hasCuts = hasLotCuts(lot);
+  const split = hasCuts
+    ? buildUnmergedCutParts(withSavedCut(lot), getSavedMultiPolygonsMap())
+    : { ok: true, parts: rings.map((ring) => ({ ring, areaHa: Math.max(0.01, computeRingAreaHa(ring)) })) };
+  if (!split.ok) return split;
+
   const known = existingLots.map((existing) => existing.id);
-  const parts = rings.map((ring, index) => {
+  const parts = split.parts.map((part, index) => {
     const id = index === 0 ? lot.id : nextAvailableLotId(lot.id, known);
     known.push(id);
     return {
+      ...part,
       id,
-      ring,
-      areaHa: Math.max(0.01, computeRingAreaHa(ring)),
-      ...computeCentroidLatLng({ coordinates: ring }),
+      ...computeCentroidLatLng({ coordinates: part.ring ?? part.rings[0] }),
     };
   });
 
   try {
-    const { data, error } = await supabase.rpc('unmerge_farm_lot', {
+    const { data, error } = await supabase.rpc(hasCuts ? 'unmerge_farm_lot_with_cuts' : 'unmerge_farm_lot', {
       source_id: lot.id,
       parts,
+      ...(hasCuts ? { expected_cut: lot.cutGeometry ?? null, expected_area: lot.areaHa } : {}),
     });
     if (error?.code === '23505') {
       return { ok: false, error: 'A slice ID is already in use. Refresh the map and retry the unmerge.' };
@@ -1289,7 +1293,7 @@ export async function unmergeFarmLot(lot, existingLots = []) {
     const saved = data.map(fromSqlRow);
     const updatedPrimary = saved.find((part) => part.id === lot.id);
     const createdLots = saved.filter((part) => part.id !== lot.id);
-    updateGeometryCaches(updatedPrimary);
+    saved.forEach(updateGeometryCaches);
     saveKnownDbLotIds(createdLots.map((part) => part.id));
     return { ok: true, updatedPrimary, createdLots };
   } catch (error) {
