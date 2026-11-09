@@ -53,28 +53,12 @@ function CaneArt() {
 
 function LogoMark() {
   return (
-    <span
+    <img
       className="cr-logo"
-      style={{
-        background: '#ffffff',
-        boxShadow: '0 0 0 1px rgba(15,23,42,0.08), 0 4px 14px rgba(15,23,42,0.10)',
-        width: 56,
-        height: 56,
-        borderRadius: 14,
-        padding: 6,
-        boxSizing: 'border-box',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <img
-        src="/hpco-logo.png"
-        alt="HPCO"
-        style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-        draggable={false}
-      />
-    </span>
+      src="/hpco-logo.png"
+      alt="HPCO"
+      draggable={false}
+    />
   );
 }
 
@@ -168,18 +152,23 @@ export default function AuthGate({ children }) {
     return (
       <div className="cr-login">
         <aside className="cr-panel">
-          <div className="cr-brand">HPCO Harvest Profile</div>
+          <div className="cr-brand">
+            <LogoMark />
+          </div>
           <div className="cr-copy">
-            <h1 className="cr-headline">Track every lot from field to dispatch.</h1>
+            <h2 className="cr-headline">Track every lot from field to dispatch.</h2>
             <p className="cr-sub">Lot status, parcel maps, and planter records in one place.</p>
           </div>
           <CaneArt />
         </aside>
 
         <main className="cr-main">
-          <div className="cr-card">
-            <LogoMark />
-            <h2 className="cr-title">Welcome back</h2>
+          <div className="cr-sign-in">
+            <div className="cr-form-brand">
+              <LogoMark />
+              <span>HPCO Harvest Profile</span>
+            </div>
+            <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
 
             <form className="cr-form" onSubmit={handleLogin}>
@@ -231,7 +220,6 @@ export default function AuthGate({ children }) {
                     className="cr-toggle"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    aria-pressed={showPassword}
                   >
                     {showPassword ? (
                       <Icon className="cr-eye">
