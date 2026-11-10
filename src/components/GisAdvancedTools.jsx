@@ -646,7 +646,7 @@ export default function GisAdvancedTools({
 
     setBusyText('Deleting lot...');
     try {
-      await batchDeleteFarmLots([id]);
+      await batchDeleteFarmLots([activeLot]);
       showToast('Deleted ' + id + '.');
       fireEvent(CLOSE_POPUP_EVENT);
       if (onSelectLot) onSelectLot(null);

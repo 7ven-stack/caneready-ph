@@ -35,6 +35,7 @@ import {
   PLANTER_ASSOCIATIONS,
 } from '../utils/caneCalculations';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
+import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -1214,6 +1215,7 @@ export default function ParcelMapView({
   isReadOnly = false,
   boundaryStatus = null,
 }) {
+  const [storageScope] = useState(getLotStorageScope);
   // On phones and small tablets the list panel starts closed so the map is visible
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(
     () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
@@ -1279,7 +1281,7 @@ export default function ParcelMapView({
 
   const [importedFeatures, setImportedFeatures] = useState(() => {
     try {
-      const saved = localStorage.getItem(KML_STORAGE_KEY);
+      const saved = getLotStorageItem(KML_STORAGE_KEY, storageScope);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -1292,7 +1294,7 @@ export default function ParcelMapView({
 
   const [kmlDefaults, setKmlDefaults] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(KML_DEFAULTS_KEY) || 'null');
+      const saved = JSON.parse(getLotStorageItem(KML_DEFAULTS_KEY, storageScope) || 'null');
       if (saved && typeof saved === 'object') return saved;
     } catch {}
     return {
@@ -1592,7 +1594,7 @@ export default function ParcelMapView({
 
   useEffect(() => {
     try {
-      localStorage.setItem(KML_DEFAULTS_KEY, JSON.stringify(kmlDefaults));
+      setLotStorageItem(KML_DEFAULTS_KEY, JSON.stringify(kmlDefaults), storageScope);
     } catch {}
   }, [kmlDefaults]);
 
@@ -2156,11 +2158,11 @@ export default function ParcelMapView({
       try {
         const json = JSON.stringify(importedFeatures);
         if (json.length > KML_PERSIST_MAX_CHARS) {
-          localStorage.removeItem(KML_STORAGE_KEY);
+          removeLotStorageItem(KML_STORAGE_KEY, storageScope);
           setKmlNotPersisted(true);
           return;
         }
-        localStorage.setItem(KML_STORAGE_KEY, json);
+        setLotStorageItem(KML_STORAGE_KEY, json, storageScope);
         setKmlNotPersisted(false);
       } catch {
         setKmlNotPersisted(true);

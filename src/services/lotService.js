@@ -1,4 +1,5 @@
-import { supabase as sharedSupabase } from '../supabaseClient.js';
+import { getLotStorageItem, setLotStorageItem, removeLotStorageItem, getLotStorageScope } from './lotStorage.js';
+import { supabase as sharedSupabase, createSessionClient } from '../supabaseClient.js';
 import { INITIAL_LOTS } from '../data/initialLots';
 import {
   computeCropAgeMonths,
@@ -7,10 +8,11 @@ import {
   normalizeHarvestEntries,
 } from '../utils/caneCalculations';
 import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
+import { checkIsReadOnly } from '../utils/lotPermissions.js';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_URL = import.meta.env?.VITE_API_URL || 'http://localhost:5000/api';
 
-export const PENDING_OPS_KEY = 'caneready_pending_ops_v1';
+export const PENDING_OPS_KEY = 'caneready_pending_ops_v2';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
 const HOLES_KEY = 'caneready_holes_v1';
 const ORIG_COORDS_KEY = 'caneready_orig_coords_v1';
@@ -18,12 +20,12 @@ const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
 const LOT_SUMMARY_COLUMNS = [
   'id', 'hacienda', 'planter', 'sector', 'variety', 'crop_class', 'area_ha',
-  'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries',
+  'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries', 'row_version',
 ].join(',');
 
 export function getKnownDbLotIds() {
   try {
-    const raw = localStorage.getItem(KNOWN_DB_IDS_KEY);
+    const raw = getLotStorageItem(KNOWN_DB_IDS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return new Set(
       Array.isArray(parsed)
@@ -41,7 +43,7 @@ export function saveKnownDbLotIds(ids = []) {
     for (const id of ids) {
       if (id) current.add(String(id).trim().toUpperCase());
     }
-    localStorage.setItem(KNOWN_DB_IDS_KEY, JSON.stringify(Array.from(current)));
+    setLotStorageItem(KNOWN_DB_IDS_KEY, JSON.stringify(Array.from(current)));
   } catch {}
 }
 
@@ -79,7 +81,7 @@ export function normalizeHoleRings(raw) {
 
 export function getSavedHolesMap() {
   try {
-    const raw = localStorage.getItem(HOLES_KEY);
+    const raw = getLotStorageItem(HOLES_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -95,14 +97,14 @@ export function saveHolesForLot(lotId, holes) {
     } else {
       delete map[String(lotId)];
     }
-    localStorage.setItem(HOLES_KEY, JSON.stringify(map));
+    setLotStorageItem(HOLES_KEY, JSON.stringify(map));
   } catch {}
 }
 
 
 export function getSavedOriginalCoordsMap() {
   try {
-    const raw = localStorage.getItem(ORIG_COORDS_KEY);
+    const raw = getLotStorageItem(ORIG_COORDS_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -117,7 +119,7 @@ export function saveOriginalCoordsForLot(lotId, coords) {
     } else {
       delete map[String(lotId)];
     }
-    localStorage.setItem(ORIG_COORDS_KEY, JSON.stringify(map));
+    setLotStorageItem(ORIG_COORDS_KEY, JSON.stringify(map));
   } catch {}
 }
 
@@ -163,7 +165,7 @@ export function loadCachedLots({ includeGeometry = true } = {}) {
     : [LOT_SUMMARIES_CACHE_KEY, LOTS_CACHE_KEY];
   try {
     for (const key of keys) {
-      const lots = safeJsonParse(localStorage.getItem(key), null);
+      const lots = safeJsonParse(getLotStorageItem(key), null);
       if (Array.isArray(lots)) return { lots, isCache: true, hasGeometry: key === LOTS_CACHE_KEY };
     }
   } catch {}
@@ -177,29 +179,33 @@ export function saveCachedLots(lots, { includeGeometry = true } = {}) {
       coordinates, multiCoordinates, cutGeometry, holes, originalGeometry, originalCoordinates,
       storedBoundary, storedMultiCoordinates, ...summary
     }) => summary);
-    localStorage.setItem(LOT_SUMMARIES_CACHE_KEY, JSON.stringify(summaries));
-    if (includeGeometry) localStorage.setItem(LOTS_CACHE_KEY, JSON.stringify(lots));
+    setLotStorageItem(LOT_SUMMARIES_CACHE_KEY, JSON.stringify(summaries));
+    if (includeGeometry) setLotStorageItem(LOTS_CACHE_KEY, JSON.stringify(lots));
   } catch {}
 }
 
-export function getPendingOperations() {
+export function getPendingOperations(scope = getLotStorageScope()) {
+  if (!scope?.editable) return [];
   try {
-    const raw = localStorage.getItem(PENDING_OPS_KEY);
+    const raw = getLotStorageItem(PENDING_OPS_KEY, scope);
     const parsed = safeJsonParse(raw, []);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.filter((op) => op?.owner === scope.key) : [];
   } catch {
     return [];
   }
 }
 
-export function savePendingOperations(ops) {
+export function savePendingOperations(ops, scope = getLotStorageScope()) {
+  if (!scope?.editable) return;
   try {
-    localStorage.setItem(PENDING_OPS_KEY, JSON.stringify(ops));
+    setLotStorageItem(PENDING_OPS_KEY, JSON.stringify(ops), scope);
   } catch {}
 }
 
-export function enqueuePendingOperation(op) {
-  const current = getPendingOperations();
+export function enqueuePendingOperation(op, scope = getLotStorageScope()) {
+  if (!scope?.editable) return [];
+  const current = getPendingOperations(scope);
+  const previous = current.find((item) => item.lotId === op.lotId && item.type === op.type);
   const filtered = current.filter(
     (item) =>
       !(item.lotId === op.lotId && item.type === op.type && op.type !== 'CREATE_LOT')
@@ -211,9 +217,11 @@ export function enqueuePendingOperation(op) {
         : 'op-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
     timestamp: new Date().toISOString(),
     ...op,
+    expectedVersion: previous ? previous.expectedVersion : op.expectedVersion,
+    owner: scope.key,
   };
   const next = [...filtered, entry];
-  savePendingOperations(next);
+  savePendingOperations(next, scope);
   return next;
 }
 
@@ -450,6 +458,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     holes: cutGeometry ? normalizeHoleRings(cutGeometry.holes) : row.holes,
     originalGeometry: cutGeometry ? cutGeometry.original ?? null : row.originalGeometry ?? null,
     originalCoordinates: cutGeometry ? null : row.originalCoordinates,
+    rowVersion: row.row_version ?? row.rowVersion ?? null,
     storedBoundary: row.svg_points ?? row.svgPoints ?? row.storedBoundary ?? null,
     storedMultiCoordinates: row.storedMultiCoordinates ?? row.multi_coordinates ?? null,
     dispatch: {
@@ -549,7 +558,12 @@ function formatSupabaseError(error) {
   return error.code ? `${base} (code ${error.code})` : base;
 }
 
+function withExpectedVersion(query, version) {
+  return version ? query.eq('row_version', version) : query;
+}
+
 export async function fetchAllLots({ includeGeometry = true } = {}) {
+  const scope = getLotStorageScope();
   let lastErrorMsg = null;
 
   if (supabase) {
@@ -569,6 +583,7 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
       if (error) {
         lastErrorMsg = `Supabase read error: ${formatSupabaseError(error)}`;
       } else if (Array.isArray(data)) {
+        if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
         saveKnownDbLotIds(data.map((r) => r?.id).filter(Boolean));
         const merged = mergeLotsWithPendingOps(data.map((row) => fromSqlRow(row, { includeGeometry: hasGeometry })));
         return {
@@ -587,9 +602,11 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
   }
 
   try {
+    if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
     const res = await fetchWithTimeout(`${API_URL}/lots`);
     if (res.ok) {
       const data = await res.json();
+      if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
       const merged = mergeLotsWithPendingOps(data.map((row) => fromSqlRow(row)));
       return {
         ok: true,
@@ -607,6 +624,7 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
     }
   }
 
+  if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
   const { lots: cachedLots, isCache, hasGeometry } = loadCachedLots({ includeGeometry });
   const mergedOffline = mergeLotsWithPendingOps(cachedLots.map((row) => fromSqlRow(row, { includeGeometry: hasGeometry })));
   return {
@@ -621,7 +639,8 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
   };
 }
 
-export async function createFarmLot(newLot) {
+export async function createFarmLot(newLot, client = supabase) {
+  const scope = getLotStorageScope();
   let supabaseError = null;
   const todayIso = new Date().toISOString().split('T')[0];
   let finalId = nextAvailableLotId(newLot.id);
@@ -655,12 +674,12 @@ export async function createFarmLot(newLot) {
     ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
-  if (supabase) {
+  if (client) {
     const extraCollisionIds = [];
 
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await client
           .from('farm_lots')
           .insert([
             {
@@ -687,12 +706,13 @@ export async function createFarmLot(newLot) {
         if (error) {
           if (error.code === '23505') {
             extraCollisionIds.push(finalId);
-            const { data: dbRows } = await supabase.from('farm_lots').select('id');
+            const { data: dbRows } = await client.from('farm_lots').select('id');
             if (Array.isArray(dbRows)) {
               for (const r of dbRows) {
                 if (r?.id) extraCollisionIds.push(r.id);
               }
             }
+            if (scope !== getLotStorageScope()) return { ok: false, error: 'Account changed during sync.' };
             saveKnownDbLotIds(extraCollisionIds);
             finalId = nextAvailableLotId(finalId, extraCollisionIds);
             continue;
@@ -703,7 +723,7 @@ export async function createFarmLot(newLot) {
           supabaseError = 'Insert blocked by Supabase RLS policy (0 rows returned).';
           break;
         } else {
-          saveKnownDbLotIds([finalId]);
+          if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);
           return {
             ok: true,
             id: finalId,
@@ -722,7 +742,7 @@ export async function createFarmLot(newLot) {
   // Supabase is the source of truth for reads. If it rejected this write, do NOT
   // report success from the Express fallback: the next refresh would read Supabase
   // again and the change would silently disappear. Fail so it is queued and shown.
-  if (supabase) {
+  if (client) {
     console.error('[CaneReadyPH] create failed:', supabaseError);
     return { ok: false, id: finalId, error: supabaseError || 'Failed to save lot', source: 'Supabase Cloud DB' };
   }
@@ -734,7 +754,7 @@ export async function createFarmLot(newLot) {
       body: JSON.stringify({ ...newLot, id: finalId }),
     });
     if (res.ok) {
-      saveKnownDbLotIds([finalId]);
+      if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);
       return { ok: true, id: finalId, error: null, source: 'Express API Server' };
     }
   } catch (err) {
@@ -754,7 +774,8 @@ export async function createFarmLot(newLot) {
   };
 }
 
-export async function updateLotDetails(lotId, updates) {
+export async function updateLotDetails(lotId, updates, write = {}) {
+  const { client = supabase, expectedVersion } = write;
   let supabaseError = null;
   const normalizedEntries = normalizeHarvestEntries(updates.harvestEntries);
 
@@ -803,13 +824,14 @@ export async function updateLotDetails(lotId, updates) {
     row.multi_coordinates = normalizeMultiCoordinates(updates.multiCoordinates);
   }
 
-  if (supabase) {
+  if (client) {
     try {
-      const { data, error } = await supabase
+      const query = client
         .from('farm_lots')
         .update(row)
-        .eq('id', lotId)
-        .select();
+        .eq('id', lotId);
+      const { data, error } = await withExpectedVersion(query, expectedVersion).select();
+      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
 
       if (error) {
         supabaseError = /multi_coordinates/i.test(error.message || '')
@@ -828,7 +850,7 @@ export async function updateLotDetails(lotId, updates) {
   // Supabase is the source of truth for reads. If it rejected this write, do NOT
   // report success from the Express fallback: the next refresh would read Supabase
   // again and the change would silently disappear. Fail so it is queued and shown.
-  if (supabase) {
+  if (client) {
     console.error('[CaneReadyPH] update failed:', supabaseError);
     return { ok: false, error: supabaseError || 'Update failed', source: 'Supabase Cloud DB' };
   }
@@ -857,7 +879,8 @@ export async function updateLotDetails(lotId, updates) {
   };
 }
 
-export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, longitude, existingLot = null) {
+export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, longitude, existingLot = null, write = {}) {
+  const { client = supabase, expectedVersion } = write;
   let supabaseError = null;
 
   const metaPayload = {
@@ -872,17 +895,18 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     harvestEntries: normalizeHarvestEntries(existingLot?.harvestEntries),
   };
 
-  if (supabase) {
+  if (client) {
     try {
-      const { data, error } = await supabase
+      const query = client
         .from('farm_lots')
         .update({
           svg_points: JSON.stringify(coordinates),
           area_ha: areaHa,
           label_pos: metaPayload,
         })
-        .eq('id', lotId)
-        .select();
+        .eq('id', lotId);
+      const { data, error } = await withExpectedVersion(query, expectedVersion).select();
+      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -899,7 +923,7 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
   // Supabase is the source of truth for reads. If it rejected this write, do NOT
   // report success from the Express fallback: the next refresh would read Supabase
   // again and the change would silently disappear. Fail so it is queued and shown.
-  if (supabase) {
+  if (client) {
     console.error('[CaneReadyPH] boundary failed:', supabaseError);
     return { ok: false, error: supabaseError || 'Boundary save failed', source: 'Supabase Cloud DB' };
   }
@@ -928,16 +952,18 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
   };
 }
 
-export async function updateLotDispatch(lotId, dispatchData) {
+export async function updateLotDispatch(lotId, dispatchData, write = {}) {
+  const { client = supabase, expectedVersion } = write;
   let supabaseError = null;
 
-  if (supabase) {
+  if (client) {
     try {
-      const { data, error } = await supabase
+      const query = client
         .from('farm_lots')
         .update({ dispatch: dispatchData })
-        .eq('id', lotId)
-        .select();
+        .eq('id', lotId);
+      const { data, error } = await withExpectedVersion(query, expectedVersion).select();
+      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -954,7 +980,7 @@ export async function updateLotDispatch(lotId, dispatchData) {
   // Supabase is the source of truth for reads. If it rejected this write, do NOT
   // report success from the Express fallback: the next refresh would read Supabase
   // again and the change would silently disappear. Fail so it is queued and shown.
-  if (supabase) {
+  if (client) {
     console.error('[CaneReadyPH] dispatch failed:', supabaseError);
     return { ok: false, error: supabaseError || 'Harvest schedule save failed', source: 'Supabase Cloud DB' };
   }
@@ -983,16 +1009,18 @@ export async function updateLotDispatch(lotId, dispatchData) {
   };
 }
 
-export async function deleteFarmLot(lotId) {
+export async function deleteFarmLot(lotId, write = {}) {
+  const { client = supabase, expectedVersion } = write;
   let supabaseError = null;
 
-  if (supabase) {
+  if (client) {
     try {
-      const { data, error } = await supabase
+      const query = client
         .from('farm_lots')
         .delete()
-        .eq('id', lotId)
-        .select();
+        .eq('id', lotId);
+      const { data, error } = await withExpectedVersion(query, expectedVersion).select();
+      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -1017,7 +1045,7 @@ export async function deleteFarmLot(lotId) {
   // Supabase is the source of truth for reads. If it rejected this write, do NOT
   // report success from the Express fallback: the next refresh would read Supabase
   // again and the change would silently disappear. Fail so it is queued and shown.
-  if (supabase) {
+  if (client) {
     console.error('[CaneReadyPH] delete failed:', supabaseError);
     return { ok: false, error: supabaseError || 'Delete failed', source: 'Supabase Cloud DB' };
   }
@@ -1044,8 +1072,8 @@ export async function deleteFarmLot(lotId) {
   };
 }
 
-export async function replayPendingOperations() {
-  const queue = getPendingOperations();
+export async function replayPendingOperations(scope = getLotStorageScope()) {
+  const queue = getPendingOperations(scope);
   if (queue.length === 0) {
     return { replayed: 0, remaining: 0, errors: [] };
   }
@@ -1054,8 +1082,11 @@ export async function replayPendingOperations() {
   const remainingOps = [];
   const errors = [];
   const failedLotIds = new Set();
+  const completed = new Set();
+  const versions = new Map();
 
   for (const op of queue) {
+    if (scope !== getLotStorageScope()) break;
     if (op.dependsOn && failedLotIds.has(String(op.dependsOn))) {
       remainingOps.push(op);
       errors.push({
@@ -1067,30 +1098,44 @@ export async function replayPendingOperations() {
     }
 
     let result = { ok: false, error: 'Unknown operation' };
+    const expectedVersion = versions.get(op.lotId)?.get(op.expectedVersion) ?? op.expectedVersion;
+    if (op.type !== 'CREATE_LOT' && !expectedVersion) {
+      result = { ok: false, error: 'No saved lot version. Review this change before applying it.' };
+    } else {
+      const { data } = await supabase.auth.getSession();
+      if (scope !== getLotStorageScope() || data?.session?.user?.id !== scope.userId ||
+          checkIsReadOnly(data.session.user) || !data.session.access_token) break;
+      const token = data.session.access_token;
+      const client = createSessionClient(async () => {
+        if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
+        return token;
+      });
+      const write = { client, expectedVersion };
 
-    if (op.type === 'CREATE_LOT') {
-      result = await createFarmLot(op.payload);
-      if (!result.ok && result.code === '23505') {
-        result = { ok: true, error: null };
+      if (op.type === 'CREATE_LOT') {
+        result = await createFarmLot(op.payload, client);
+      } else if (op.type === 'UPDATE_DETAILS') {
+        result = await updateLotDetails(op.lotId, op.payload, write);
+      } else if (op.type === 'UPDATE_BOUNDARY') {
+        result = await updateLotBoundary(
+          op.lotId, op.payload.coordinates, op.payload.areaHa,
+          op.payload.latitude, op.payload.longitude, op.payload.existingLot, write
+        );
+      } else if (op.type === 'UPDATE_DISPATCH') {
+        result = await updateLotDispatch(op.lotId, op.payload.dispatch, write);
+      } else if (op.type === 'DELETE_LOT') {
+        result = await deleteFarmLot(op.lotId, write);
       }
-    } else if (op.type === 'UPDATE_DETAILS') {
-      result = await updateLotDetails(op.lotId, op.payload);
-    } else if (op.type === 'UPDATE_BOUNDARY') {
-      result = await updateLotBoundary(
-        op.lotId,
-        op.payload.coordinates,
-        op.payload.areaHa,
-        op.payload.latitude,
-        op.payload.longitude
-      );
-    } else if (op.type === 'UPDATE_DISPATCH') {
-      result = await updateLotDispatch(op.lotId, op.payload.dispatch);
-    } else if (op.type === 'DELETE_LOT') {
-      result = await deleteFarmLot(op.lotId);
     }
 
     if (result.ok) {
       replayed++;
+      completed.add(op.opId);
+      if (expectedVersion && result.data?.row_version) {
+        const history = versions.get(op.lotId) ?? new Map();
+        history.set(op.expectedVersion, result.data.row_version);
+        versions.set(op.lotId, history);
+      }
     } else {
       failedLotIds.add(String(op.lotId));
       remainingOps.push({ ...op, lastError: result.error });
@@ -1098,25 +1143,28 @@ export async function replayPendingOperations() {
     }
   }
 
-  savePendingOperations(remainingOps);
-  return { replayed, remaining: remainingOps.length, errors };
+  const failures = new Map(remainingOps.map((op) => [op.opId, op]));
+  const remaining = getPendingOperations(scope).filter((op) => !completed.has(op.opId)).map((op) => {
+    const failed = failures.get(op.opId) ?? op;
+    const expectedVersion = versions.get(op.lotId)?.get(op.expectedVersion) ?? op.expectedVersion;
+    return { ...failed, expectedVersion };
+  });
+  savePendingOperations(remaining, scope);
+  return { replayed, remaining: remaining.length, errors };
 }
 
-export function clearPendingOperations() {
+export function clearPendingOperations(scope = getLotStorageScope()) {
   try {
-    Object.keys(localStorage).forEach((key) => {
-      const k = key.toLowerCase();
-      if (k.startsWith('caneready_') && (k.includes('pending') || k.includes('cache'))) {
-        localStorage.removeItem(key);
-      }
-    });
-  } catch (e) {}
+    for (const key of [PENDING_OPS_KEY, LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY]) {
+      removeLotStorageItem(key, scope);
+    }
+  } catch {}
   return [];
 }
 
 export function getSavedMultiPolygonsMap() {
   try {
-    const raw = localStorage.getItem(MULTI_POLYGONS_KEY);
+    const raw = getLotStorageItem(MULTI_POLYGONS_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -1131,13 +1179,13 @@ export function saveMultiPolygonsForLot(lotId, rings) {
     } else {
       delete map[String(lotId)];
     }
-    localStorage.setItem(MULTI_POLYGONS_KEY, JSON.stringify(map));
+    setLotStorageItem(MULTI_POLYGONS_KEY, JSON.stringify(map));
   } catch {}
 }
 
 export function getAbsorbedLotIds() {
   try {
-    const raw = localStorage.getItem(ABSORBED_IDS_KEY);
+    const raw = getLotStorageItem(ABSORBED_IDS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return new Set(Array.isArray(parsed) ? parsed : []);
   } catch {
@@ -1151,7 +1199,7 @@ export function markLotsAbsorbed(lotIds = []) {
     for (const id of lotIds) {
       set.add(String(id));
     }
-    localStorage.setItem(ABSORBED_IDS_KEY, JSON.stringify(Array.from(set)));
+    setLotStorageItem(ABSORBED_IDS_KEY, JSON.stringify(Array.from(set)));
   } catch {}
 }
 
@@ -1177,6 +1225,7 @@ function updateGeometryCaches(lot) {
 }
 
 export async function mergeFarmLotsWithCuts(lots, primaryLot) {
+  const scope = getLotStorageScope();
   if (lots.some((lot) => lot.pendingSync)) {
     return { ok: false, error: 'Sync the pending parcel edits before merging lots with cuts.' };
   }
@@ -1206,6 +1255,7 @@ export async function mergeFarmLotsWithCuts(lots, primaryLot) {
       return { ok: false, error: 'Could not verify the merge. Refresh the map before retrying.' };
     }
     const mergedLot = fromSqlRow(data);
+    if (scope !== getLotStorageScope()) return { ok: false, error: 'Account changed during merge.' };
     updateGeometryCaches(mergedLot);
     const absorbedIds = lots.filter((lot) => lot.id !== primaryLot.id).map((lot) => lot.id);
     for (const id of absorbedIds) updateGeometryCaches({ id, multiCoordinates: null });
@@ -1261,6 +1311,7 @@ async function saveLotCutGeometry(lot, geometry) {
 }
 
 export async function unmergeFarmLot(lot, existingLots = []) {
+  const scope = getLotStorageScope();
   if (!lot?.id) return { ok: false, error: 'No lot selected to unmerge.' };
   const { buildUnmergedCutParts, getLotOuterRings } = await import('../utils/cutHoleEngine.js');
   const rings = getLotOuterRings(lot, getSavedMultiPolygonsMap());
@@ -1301,6 +1352,7 @@ export async function unmergeFarmLot(lot, existingLots = []) {
     if (!Array.isArray(data) || data.length !== parts.length) {
       return { ok: false, error: 'Could not verify the unmerge. Refresh the lot before retrying.' };
     }
+    if (scope !== getLotStorageScope()) return { ok: false, error: 'Account changed during unmerge.' };
     const saved = data.map(fromSqlRow);
     const updatedPrimary = saved.find((part) => part.id === lot.id);
     const createdLots = saved.filter((part) => part.id !== lot.id);
@@ -1353,8 +1405,10 @@ export async function clearHolesInFarmLot(lot) {
   return saved.ok ? { ...restored, ...saved } : saved;
 }
 
-export async function batchDeleteFarmLots(lotIds = []) {
-  const uniqueIds = Array.from(new Set(lotIds.filter(Boolean).map(String)));
+export async function batchDeleteFarmLots(lots = []) {
+  const scope = getLotStorageScope();
+  const versions = new Map(lots.filter((lot) => lot?.id).map((lot) => [String(lot.id), lot.rowVersion]));
+  const uniqueIds = [...versions.keys()];
   if (uniqueIds.length === 0) return { ok: true, deletedIds: [], errors: [] };
 
   const deletedIds = [];
@@ -1368,7 +1422,7 @@ export async function batchDeleteFarmLots(lotIds = []) {
       if (res.ok) {
         deletedIds.push(id);
       } else {
-        enqueuePendingOperation({ type: 'DELETE_LOT', lotId: id });
+        enqueuePendingOperation({ type: 'DELETE_LOT', lotId: id, expectedVersion: versions.get(id) }, scope);
         deletedIds.push(id);
         if (res.error) errors.push({ id, error: res.error });
       }
@@ -1376,6 +1430,7 @@ export async function batchDeleteFarmLots(lotIds = []) {
   );
 
   try {
+    if (scope !== getLotStorageScope()) return { ok: true, deletedIds, errors };
     const { lots: cached, hasGeometry } = loadCachedLots();
     const remaining = cached.filter((l) => !uniqueIds.includes(String(l.id)));
     saveCachedLots(remaining, { includeGeometry: hasGeometry });

@@ -1,3 +1,4 @@
+import { getLotStorageScope } from './services/lotStorage.js';
 import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, WifiOff, X } from 'lucide-react';
 import {
@@ -15,11 +16,11 @@ import {
   updateLotDispatch,
   loadCachedLots,
   saveCachedLots,
-  getPendingOperations,
-  savePendingOperations,
-  enqueuePendingOperation,
+  getPendingOperations as readPendingOperations,
+  savePendingOperations as writePendingOperations,
+  enqueuePendingOperation as appendPendingOperation,
   replayPendingOperations,
-  clearPendingOperations,
+  clearPendingOperations as discardPendingOperations,
   getSavedMultiPolygonsMap,
   saveMultiPolygonsForLot,
   getAbsorbedLotIds,
@@ -41,6 +42,10 @@ const GisAdvancedTools = lazy(loadGisTools);
 const EMPTY_MAP_LOTS = [];
 
 export default function App({ session, user, isReadOnly = false }) {
+  const [storageScope] = useState(getLotStorageScope);
+  const getPendingOperations = useCallback(() => readPendingOperations(storageScope), [storageScope]);
+  const savePendingOperations = (ops) => writePendingOperations(ops, storageScope);
+  const clearPendingOperations = () => discardPendingOperations(storageScope);
   const [darkMode, setDarkMode] = useState(() => {
     try {
       return localStorage.getItem('caneready_theme') === 'dark';
@@ -50,6 +55,10 @@ export default function App({ session, user, isReadOnly = false }) {
   });
 
   const [rawLots, setRawLots] = useState(() => loadCachedLots({ includeGeometry: false }).lots);
+  const enqueuePendingOperation = (op) => appendPendingOperation({
+    ...op,
+    expectedVersion: rawLots.find((lot) => String(lot.id) === String(op.lotId))?.rowVersion,
+  }, storageScope);
   const [hasGeometry, setHasGeometry] = useState(false);
   const geometryRequested = useRef(false);
   const geometryReady = useRef(false);
@@ -150,6 +159,7 @@ export default function App({ session, user, isReadOnly = false }) {
   }, []);
 
   const syncLots = useCallback(() => {
+    if (storageScope !== getLotStorageScope()) return Promise.resolve({ hasGeometry: false });
     if (lotSync.current) return lotSync.current.promise;
 
     const includeGeometry = geometryRequested.current;
@@ -158,7 +168,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     const promise = (async () => {
       if (!isReadOnly && getPendingOperations().length > 0) {
-        const replayResult = await replayPendingOperations();
+        const replayResult = await replayPendingOperations(storageScope);
         setPendingOps(getPendingOperations());
         if (replayResult.replayed > 0) {
           showToast(
@@ -169,7 +179,9 @@ export default function App({ session, user, isReadOnly = false }) {
         }
       }
 
+      if (storageScope !== getLotStorageScope()) return { hasGeometry: false };
       const result = await fetchAllLots({ includeGeometry });
+      if (storageScope !== getLotStorageScope()) return { hasGeometry: false };
       geometryReady.current = result.hasGeometry;
       canCacheLots.current = result.canCache !== false;
       setHasGeometry(result.hasGeometry);
@@ -196,7 +208,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     lotSync.current = { includeGeometry, promise };
     return promise;
-  }, [showToast, isReadOnly]);
+  }, [showToast, isReadOnly, storageScope, getPendingOperations]);
 
   const ensureLotGeometry = useCallback(async () => {
     geometryRequested.current = true;
@@ -210,12 +222,6 @@ export default function App({ session, user, isReadOnly = false }) {
   }, [syncLots]);
 
   useEffect(() => {
-    try {
-      if (!localStorage.getItem('caneready_restored_polygons_v2')) {
-        clearPendingOperations();
-        localStorage.setItem('caneready_restored_polygons_v2', '1');
-      }
-    } catch {}
     syncLots();
   }, [syncLots]);
 
@@ -229,8 +235,8 @@ export default function App({ session, user, isReadOnly = false }) {
   }, [syncLots, showToast]);
 
   useEffect(() => {
-    if (!isLoading && canCacheLots.current) saveCachedLots(rawLots, { includeGeometry: hasGeometry });
-  }, [rawLots, hasGeometry, isLoading]);
+    if (storageScope === getLotStorageScope() && !isLoading && canCacheLots.current) saveCachedLots(rawLots, { includeGeometry: hasGeometry });
+  }, [rawLots, hasGeometry, isLoading, storageScope]);
 
   useEffect(() => {
     if (/\d+\.\d/.test(searchQuery)) void ensureLotGeometry();
@@ -384,6 +390,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setRawLots((prev) => [{ ...newLot, pendingSync: true }, ...prev]);
 
     const res = await createFarmLot(newLot);
+    if (storageScope !== getLotStorageScope()) return res;
     const finalId = res.id || tempId;
 
     if (
@@ -426,7 +433,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((l) =>
-        l.id === tempId ? { ...l, id: finalId, pendingSync: false } : l
+        l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, pendingSync: false } : l
       )
     );
     setPendingPolygonCoords(null);
@@ -460,7 +467,9 @@ export default function App({ session, user, isReadOnly = false }) {
 
     for (const lot of newLots) {
       const tempId = lot.id;
+      if (storageScope !== getLotStorageScope()) break;
       const res = await createFarmLot(lot);
+      if (storageScope !== getLotStorageScope()) break;
       const finalId = res.id || tempId;
 
       if (
@@ -476,7 +485,7 @@ export default function App({ session, user, isReadOnly = false }) {
         savedCount++;
         setRawLots((prev) =>
           prev.map((l) =>
-            l.id === tempId ? { ...l, id: finalId, pendingSync: false } : l
+            l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, pendingSync: false } : l
           )
         );
       } else {
@@ -549,7 +558,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
-          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
           : lot
       )
     );
@@ -814,6 +823,7 @@ export default function App({ session, user, isReadOnly = false }) {
     let firstError = null;
 
     const upd = await updateLotDetails(primaryLot.id, payload);
+    if (storageScope !== getLotStorageScope()) return false;
     if (upd.ok) {
       setRawLots((prev) =>
         prev.map((lot) => lot.id === primaryLot.id
@@ -821,12 +831,14 @@ export default function App({ session, user, isReadOnly = false }) {
               ...lot,
               storedBoundary: upd.data?.svg_points ?? lot.storedBoundary,
               storedMultiCoordinates: upd.data?.multi_coordinates ?? lot.storedMultiCoordinates,
+              rowVersion: upd.data?.row_version ?? lot.rowVersion,
               pendingSync: false,
             }
           : lot
         )
       );
       for (const oldId of absorbedIds) {
+        if (storageScope !== getLotStorageScope()) return false;
         const del = await deleteFarmLot(oldId);
         if (!del.ok) {
           enqueuePendingOperation({
@@ -962,7 +974,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
-          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, pendingSync: false }
+          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
           : lot
       )
     );
@@ -1029,7 +1041,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((lot) =>
-        lot.id === lotId ? { ...lot, pendingSync: false } : lot
+        lot.id === lotId ? { ...lot, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false } : lot
       )
     );
     showToast(

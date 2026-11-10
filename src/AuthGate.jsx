@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabaseClient.js';
-import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './services/lotCacheKeys.js';
+import { setLotStorageSession } from './services/lotStorage.js';
 import { checkIsReadOnly } from './utils/lotPermissions.js';
 import './AuthGate.css';
 
@@ -80,21 +80,22 @@ export default function AuthGate({ children }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let subscribed = true;
+    let receivedAuthEvent = false;
+    const applySession = (nextSession) => {
+      setLotStorageSession(import.meta.env.VITE_SUPABASE_URL, nextSession?.user);
+      setSession(nextSession);
+    };
     supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+      if (!subscribed) return;
+      if (!receivedAuthEvent) applySession(data.session);
       setLoading(false);
     });
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, newSession) => {
-      setSession(newSession);
-      if (event === 'SIGNED_OUT') {
-        // Do not leave planter data cached in this browser after signing out
-        try {
-          localStorage.removeItem(LOTS_CACHE_KEY);
-          localStorage.removeItem(LOT_SUMMARIES_CACHE_KEY);
-        } catch { /* ignore */ }
-      }
+      receivedAuthEvent = true;
+      applySession(newSession);
       // Signed out (here or in another tab): wipe the form so nothing is left behind
       if (!newSession) {
         setEmail('');
@@ -104,7 +105,10 @@ export default function AuthGate({ children }) {
         setError('');
       }
     });
-    return () => subscription.unsubscribe();
+    return () => {
+      subscribed = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   async function handleLogin(e) {
@@ -251,7 +255,10 @@ export default function AuthGate({ children }) {
     <>
       {React.Children.map(children, (child) =>
         React.isValidElement(child)
-          ? React.cloneElement(child, { session, user: session.user, isReadOnly })
+          ? React.cloneElement(child, {
+              key: `${session.user.id}:${isReadOnly}`,
+              session, user: session.user, isReadOnly,
+            })
           : child
       )}
     </>
