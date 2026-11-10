@@ -9,8 +9,14 @@ import {
 } from '../utils/caneCalculations';
 import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
+import { createFallbackApi, validateFallbackLots } from './fallbackApi.js';
 
-const API_URL = import.meta.env?.VITE_API_URL || 'http://localhost:5000/api';
+const fetchWithTimeout = createFallbackApi({
+  origin: globalThis.location?.origin,
+  development: import.meta.env?.DEV,
+  configuredUrl: import.meta.env?.VITE_API_URL,
+  getSession: () => supabase.auth.getSession(),
+});
 
 export const PENDING_OPS_KEY = 'caneready_pending_ops_v2';
 const MULTI_POLYGONS_KEY = 'caneready_multipolygons_v1';
@@ -529,26 +535,6 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
   return Array.from(lotMap.values());
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 2200) {
-  const headers = new Headers(options.headers || {});
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data?.session?.access_token;
-    if (token) headers.set('Authorization', `Bearer ${token}`);
-  } catch {}
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { ...options, headers, signal: controller.signal });
-    clearTimeout(timer);
-    return res;
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
-  }
-}
-
 function formatSupabaseError(error) {
   if (!error) return 'Unknown Supabase error';
   if (error.code === '23505') {
@@ -603,9 +589,9 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
 
   try {
     if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
-    const res = await fetchWithTimeout(`${API_URL}/lots`);
+    const res = await fetchWithTimeout('/lots');
     if (res.ok) {
-      const data = await res.json();
+      const data = validateFallbackLots(await res.json());
       if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
       const merged = mergeLotsWithPendingOps(data.map((row) => fromSqlRow(row)));
       return {
@@ -748,7 +734,7 @@ export async function createFarmLot(newLot, client = supabase) {
   }
 
   try {
-    const res = await fetchWithTimeout(`${API_URL}/lots`, {
+    const res = await fetchWithTimeout('/lots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...newLot, id: finalId }),
@@ -856,7 +842,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
   }
 
   try {
-    const res = await fetchWithTimeout(`${API_URL}/lots/${lotId}`, {
+    const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
@@ -929,7 +915,7 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
   }
 
   try {
-    const res = await fetchWithTimeout(`${API_URL}/lots/${lotId}/boundary`, {
+    const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}/boundary`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ coordinates, areaHa, latitude, longitude }),
@@ -986,7 +972,7 @@ export async function updateLotDispatch(lotId, dispatchData, write = {}) {
   }
 
   try {
-    const res = await fetchWithTimeout(`${API_URL}/lots/${lotId}/dispatch`, {
+    const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}/dispatch`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dispatch: dispatchData }),
@@ -1051,7 +1037,7 @@ export async function deleteFarmLot(lotId, write = {}) {
   }
 
   try {
-    const res = await fetchWithTimeout(`${API_URL}/lots/${lotId}`, {
+    const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}`, {
       method: 'DELETE',
     });
     if (res.ok) {
