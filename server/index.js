@@ -1,4 +1,5 @@
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
@@ -8,6 +9,7 @@ import mongoose from 'mongoose';
 import { createClient } from '@supabase/supabase-js';
 import { INITIAL_LOTS } from '../src/data/initialLots.js';
 import { checkIsReadOnly } from '../src/utils/lotPermissions.js';
+import { InvalidLotInput, parseNewLot, parseBrix, parseDispatch, validLotId } from './lotValidation.js';
 
 dotenv.config();
 
@@ -94,6 +96,29 @@ function readJsonDb() {
 }
 function writeJsonDb(data) {
   fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function updateJsonLot(id, fields) {
+  const lots = readJsonDb();
+  const index = lots.findIndex((lot) => lot.id === id);
+  if (index === -1) return false;
+  lots[index] = { ...lots[index], ...fields };
+  writeJsonDb(lots);
+  return true;
+}
+
+function lotNotFound(res) {
+  return res.status(404).json({ error: 'Lot not found' });
+}
+
+function sendApiError(res, error) {
+  if (error instanceof InvalidLotInput) return res.status(400).json({ error: 'Invalid lot data' });
+  if (error?.code === 'ER_DUP_ENTRY' || error?.code === 11000) {
+    return res.status(409).json({ error: 'Lot already exists' });
+  }
+  const reference = randomUUID();
+  console.error('Lot API failed', reference);
+  return res.status(500).json({ error: 'Could not complete the lot request', reference });
 }
 
 let mysqlPool = null;
@@ -188,13 +213,13 @@ app.get('/api/lots', async (req, res) => {
     }
     return res.json(readJsonDb());
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendApiError(res, err);
   }
 });
 
 app.post('/api/lots', async (req, res) => {
   try {
-    const newLot = req.body;
+    const newLot = parseNewLot(req.body);
     if (DB_ENGINE === 'mysql' && mysqlPool) {
       await mysqlPool.query(
         'INSERT INTO farm_lots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -212,64 +237,74 @@ app.post('/api/lots', async (req, res) => {
       return res.status(201).json(newLot);
     }
     const lots = readJsonDb();
+    if (lots.some((lot) => lot.id === newLot.id)) return res.status(409).json({ error: 'Lot already exists' });
     lots.unshift(newLot);
     writeJsonDb(lots);
     return res.status(201).json(newLot);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendApiError(res, err);
   }
 });
 
 app.patch('/api/lots/:id/brix', async (req, res) => {
   try {
     const { id } = req.params;
-    const { topBrix, bottomBrix, lastSampled } = req.body;
+    if (!validLotId(id)) throw new InvalidLotInput();
+    const fields = parseBrix(req.body);
+    const { topBrix, bottomBrix, lastSampled } = fields;
 
     if (DB_ENGINE === 'mysql' && mysqlPool) {
-      await mysqlPool.query(
+      const [result] = await mysqlPool.query(
         'UPDATE farm_lots SET topBrix = ?, bottomBrix = ?, lastSampled = ? WHERE id = ?',
         [topBrix, bottomBrix, lastSampled, id]
       );
+      if (result.affectedRows === 0) return lotNotFound(res);
       return res.json({ id, topBrix, bottomBrix, lastSampled });
     }
     if (DB_ENGINE === 'mongodb' && LotModel) {
-      await LotModel.updateOne({ id }, { $set: { topBrix, bottomBrix, lastSampled } });
+      const result = await LotModel.updateOne({ id }, { $set: fields });
+      if (result.matchedCount === 0) return lotNotFound(res);
       return res.json({ id, topBrix, bottomBrix, lastSampled });
     }
-    const lots = readJsonDb().map((l) =>
-      l.id === id ? { ...l, topBrix, bottomBrix, lastSampled } : l
-    );
-    writeJsonDb(lots);
+    if (!updateJsonLot(id, fields)) return lotNotFound(res);
     return res.json({ id, topBrix, bottomBrix, lastSampled });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendApiError(res, err);
   }
 });
 
 app.patch('/api/lots/:id/dispatch', async (req, res) => {
   try {
     const { id } = req.params;
-    const { dispatch } = req.body;
+    if (!validLotId(id)) throw new InvalidLotInput();
+    const fields = parseDispatch(req.body);
+    const { dispatch } = fields;
 
     if (DB_ENGINE === 'mysql' && mysqlPool) {
-      await mysqlPool.query(
+      const [result] = await mysqlPool.query(
         'UPDATE farm_lots SET dispatch = ? WHERE id = ?',
         [JSON.stringify(dispatch), id]
       );
+      if (result.affectedRows === 0) return lotNotFound(res);
       return res.json({ id, dispatch });
     }
     if (DB_ENGINE === 'mongodb' && LotModel) {
-      await LotModel.updateOne({ id }, { $set: { dispatch } });
+      const result = await LotModel.updateOne({ id }, { $set: fields });
+      if (result.matchedCount === 0) return lotNotFound(res);
       return res.json({ id, dispatch });
     }
-    const lots = readJsonDb().map((l) =>
-      l.id === id ? { ...l, dispatch } : l
-    );
-    writeJsonDb(lots);
+    if (!updateJsonLot(id, fields)) return lotNotFound(res);
     return res.json({ id, dispatch });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendApiError(res, err);
   }
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
+  if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+  return sendApiError(res, error);
 });
 
 // Comment out or remove the local listener for production
