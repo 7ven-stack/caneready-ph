@@ -36,6 +36,7 @@ import {
 } from '../utils/caneCalculations';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
+import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -548,6 +549,7 @@ function parseCoordinateInput(rawInput) {
 }
 
 function parseKmlDocument(xmlText, fileName = 'Imported KML') {
+  if (/<!DOCTYPE/i.test(xmlText)) throw new Error('KML document type declarations are unsupported.');
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
   const parserError = xmlDoc.querySelector('parsererror');
@@ -556,6 +558,7 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
   }
 
   const features = [];
+  const budget = createMapImportBudget();
   let counter = 1;
   const batchStamp = Date.now();
 
@@ -563,16 +566,16 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
     if (!coordStr) return [];
     const tuples = coordStr
       .trim()
-      .split(/\s+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
+      .split(/\s+/);
+    budget.addVertices(tuples.length);
 
     const coords = [];
     for (const tuple of tuples) {
-      const parts = tuple.split(',').map((n) => parseFloat(n));
-      if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-        coords.push([Number(parts[1].toFixed(6)), Number(parts[0].toFixed(6))]);
-      }
+      const [lngText, latText] = tuple.split(',');
+      const lng = lngText ? Number(lngText) : NaN;
+      const lat = latText ? Number(latText) : NaN;
+      validateMapCoordinate(lng, lat);
+      coords.push([Number(lat.toFixed(6)), Number(lng.toFixed(6))]);
     }
     if (
       coords.length > 3 &&
@@ -593,8 +596,9 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
     return '';
   }
 
-  function traverseNode(node, folderPath = []) {
+  function traverseNode(node, folderPath = [], depth = 0) {
     if (!node || !node.children) return;
+    if (depth > 32) throw new Error('This KML contains too many nested folders.');
 
     for (const child of Array.from(node.children)) {
       const tag = child.localName;
@@ -602,10 +606,10 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
       if (tag === 'Document' || tag === 'kml') {
         const docName = getDirectChildText(child, 'name');
         const nextPath = docName ? [...folderPath, docName] : folderPath;
-        traverseNode(child, nextPath);
+        traverseNode(child, nextPath, depth + 1);
       } else if (tag === 'Folder') {
         const folderName = getDirectChildText(child, 'name') || 'Unnamed Folder';
-        traverseNode(child, [...folderPath, folderName]);
+        traverseNode(child, [...folderPath, folderName], depth + 1);
       } else if (tag === 'Placemark') {
         const name =
           getDirectChildText(child, 'name') || `KML Parcel ${counter}`;
@@ -617,9 +621,11 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
 
         const polygons = child.getElementsByTagNameNS('*', 'Polygon');
         if (polygons.length > 0) {
+          budget.addFeatures(polygons.length);
           for (let i = 0; i < polygons.length; i++) {
             const polyNode = polygons[i];
             const coordNodes = polyNode.getElementsByTagNameNS('*', 'coordinates');
+            if (coordNodes.length !== 1) throw new Error('Each KML polygon must have one outer ring. Interior rings are unsupported.');
             if (coordNodes.length > 0) {
               const ringCoords = parseCoordsText(coordNodes[0].textContent);
               if (ringCoords.length >= 3) {
@@ -644,6 +650,7 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
 
         const points = child.getElementsByTagNameNS('*', 'Point');
         if (points.length > 0) {
+          budget.addFeatures(points.length);
           const coordNodes = points[0].getElementsByTagNameNS('*', 'coordinates');
           if (coordNodes.length > 0) {
             const ptCoords = parseCoordsText(coordNodes[0].textContent);
@@ -667,6 +674,8 @@ function parseKmlDocument(xmlText, fileName = 'Imported KML') {
               });
             }
           }
+        } else {
+          throw new Error('Only KML Polygon and Point placemarks are supported.');
         }
       }
     }
@@ -681,12 +690,7 @@ function parseGeoJsonDocument(jsonText, fileName = 'Imported GeoJSON') {
   const features = [];
   let counter = 1;
   const batchStamp = Date.now();
-  const rawFeatures =
-    geo.type === 'FeatureCollection'
-      ? geo.features || []
-      : geo.type === 'Feature'
-      ? [geo]
-      : [];
+  const rawFeatures = validateGeoJsonFeatures(geo);
 
   const folderName = fileName.replace(/\.(geo)?json$/i, '');
 
@@ -3603,6 +3607,13 @@ export default function ParcelMapView({
     const input = e.target;
     const file = input.files?.[0];
     if (!file) return;
+    try {
+      validateMapImportFile(file);
+    } catch (error) {
+      input.value = '';
+      alert(error.message);
+      return;
+    }
 
     setImportStatus({ phase: 'reading', name: file.name });
 

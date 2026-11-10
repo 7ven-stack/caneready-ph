@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createMapImportBudget, validateMapImportFile } from './mapImportLimits.js';
 
 export function sendToTerminal(level, source, message, details = null) {
   const payload = {
@@ -44,6 +45,7 @@ function getAllByLocalTag(rootNode, localName) {
 }
 
 function inspectKmlLayers(kmlText, fileName) {
+  if (/<!DOCTYPE/i.test(kmlText)) throw new Error('KML document type declarations are unsupported.');
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(kmlText, 'text/xml');
   const parserErrors = xmlDoc.getElementsByTagName('parsererror');
@@ -57,6 +59,13 @@ function inspectKmlLayers(kmlText, fileName) {
 
   const folders = getAllByLocalTag(xmlDoc, 'Folder');
   const allPlacemarks = getAllByLocalTag(xmlDoc, 'Placemark');
+  const budget = createMapImportBudget();
+  budget.addFeatures(folders.length);
+  budget.addFeatures(allPlacemarks.length);
+  for (const node of getAllByLocalTag(xmlDoc, 'coordinates')) {
+    const text = node.textContent.trim();
+    budget.addVertices(text ? text.split(/\s+/).length : 0);
+  }
   sendToTerminal(
     'INFO',
     'KML-XML-DOM',
@@ -536,6 +545,7 @@ export function installTerminalErrorForwarder() {
 
       const file = target.files && target.files[0];
       if (!file) return;
+      if (!/\.kml$/i.test(file.name)) return;
 
       sendToTerminal(
         'INFO',
@@ -548,6 +558,13 @@ export function installTerminalErrorForwarder() {
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') {
         e.stopImmediatePropagation();
+      }
+      try {
+        validateMapImportFile(file);
+      } catch (error) {
+        target.value = '';
+        window.alert(error.message);
+        return;
       }
 
       const reader = new FileReader();
@@ -589,6 +606,7 @@ export function installTerminalErrorForwarder() {
             );
           }
         } catch (err) {
+          window.alert(err.message);
           sendToTerminal('ERROR', 'KML-OnLoad', err.message, err.stack);
         }
       };
