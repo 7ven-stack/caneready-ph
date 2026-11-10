@@ -1212,6 +1212,7 @@ export default function ParcelMapView({
   onBatchAddLots,
   isActive = true,
   isReadOnly = false,
+  boundaryStatus = null,
 }) {
   // On phones and small tablets the list panel starts closed so the map is visible
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(
@@ -1324,12 +1325,10 @@ export default function ParcelMapView({
   const zoomTrackRafRef = useRef(0);
   const suppressContextMenuRef = useRef(false);
 
-  // Dynamic diagonal square geometry so rotating NEVER shows empty dark corners on left/right
-  const [canvasBox, setCanvasBox] = useState({
-    size: 2200,
-    left: -400,
-    top: -600,
-  });
+  // Use the visible viewport until rotation needs coverage beyond its edges.
+  const [canvasBox, setCanvasBox] = useState(null);
+  const syncCanvasSizeRef = useRef(null);
+  const rotationCanvasExpandedRef = useRef(false);
 
   const [coordQuery, setCoordQuery] = useState('');
   const [coordError, setCoordError] = useState('');
@@ -1575,6 +1574,11 @@ export default function ParcelMapView({
   const applyLiveRotationDom = useCallback(
     (nextBearing) => {
       const normBearing = ((nextBearing % 360) + 360) % 360;
+      // Expand once before rotating, never resize the tile grid on every frame.
+      if (normBearing !== 0 && !rotationCanvasExpandedRef.current) {
+        rotationCanvasExpandedRef.current = true;
+        syncCanvasSizeRef.current?.();
+      }
       bearingRef.current = normBearing;
 
       if (mapContainerRef.current) {
@@ -2720,7 +2724,7 @@ export default function ParcelMapView({
     labelTimerRef.current = setTimeout(refreshLabels, 35);
   }, [refreshLabels]);
 
-  // ---- Map creation + Dynamic Diagonal Square Sizing -----------------------------
+  // ---- Map creation + Viewport Sizing -------------------------------------------
   useEffect(() => {
     if (!mapContainerRef.current || !mapViewportRef.current || mapInstanceRef.current)
       return;
@@ -2735,7 +2739,7 @@ export default function ParcelMapView({
       doubleClickZoom: false,
       boxZoom: false,
       preferCanvas: true,
-      renderer: L.canvas({ padding: 0.55, tolerance: 4 }),
+      renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
     });
 
     // 2D rotation-aware mouseEventToContainerPoint so clicking polygons works at ANY angle
@@ -2794,9 +2798,8 @@ export default function ParcelMapView({
     map.on('zoomend', stopZoomTrackLoop);
     map.on('moveend', scheduleLabelRefresh);
 
-    // Dynamically size mapContainerRef as a square equal to the viewport's diagonal
-    // sqrt(vw^2 + vh^2) + 48px so rotating 0..360° NEVER exposes empty left/right corners!
-    const syncDiagonalCanvasSize = () => {
+    // North-up needs only the visible rectangle. Rotation retains diagonal coverage.
+    const syncCanvasSize = () => {
       const vp = mapViewportRef.current;
       const mc = mapContainerRef.current;
       if (!vp || !mc) return;
@@ -2804,32 +2807,43 @@ export default function ParcelMapView({
       const vh = vp.clientHeight;
       if (vw === 0 || vh === 0) return;
 
-      const diag = Math.ceil(Math.hypot(vw, vh)) + 48;
-      const left = Math.round((vw - diag) / 2);
-      const top = Math.round((vh - diag) / 2);
+      const diag = rotationCanvasExpandedRef.current
+        ? Math.ceil(Math.hypot(vw, vh)) + 48
+        : 0;
+      const width = diag || vw;
+      const height = diag || vh;
+      const left = Math.round((vw - width) / 2);
+      const top = Math.round((vh - height) / 2);
+      if (
+        mc.style.width === `${width}px` && mc.style.height === `${height}px` &&
+        mc.style.left === `${left}px` && mc.style.top === `${top}px`
+      ) return;
 
-      mc.style.width = `${diag}px`;
-      mc.style.height = `${diag}px`;
+      mc.style.width = `${width}px`;
+      mc.style.height = `${height}px`;
       mc.style.left = `${left}px`;
       mc.style.top = `${top}px`;
 
       setCanvasBox((prev) =>
-        prev.size === diag && prev.left === left && prev.top === top
+        prev?.width === width && prev.height === height &&
+        prev.left === left && prev.top === top
           ? prev
-          : { size: diag, left, top }
+          : { width, height, left, top }
       );
 
-      map.invalidateSize({ pan: false });
+      // Keep the same geographic center when expanding or shrinking the canvas.
+      map.invalidateSize({ pan: true, animate: false });
       syncScreenLabelsPosition();
       scheduleLabelRefresh();
     };
 
-    syncDiagonalCanvasSize();
+    syncCanvasSizeRef.current = syncCanvasSize;
+    syncCanvasSize();
 
     let resizeTimer = 0;
     const resizeObserver = new ResizeObserver(() => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(syncDiagonalCanvasSize, 90);
+      resizeTimer = setTimeout(syncCanvasSize, 90);
     });
     resizeObserver.observe(mapViewportRef.current);
 
@@ -2837,6 +2851,8 @@ export default function ParcelMapView({
       if (rotAnimFrameRef.current) cancelAnimationFrame(rotAnimFrameRef.current);
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       clearTimeout(labelTimerRef.current);
+      clearTimeout(resizeTimer);
+      syncCanvasSizeRef.current = null;
       resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
@@ -2845,6 +2861,13 @@ export default function ParcelMapView({
       activeLabelMarkersRef.current = new Map();
     };
   }, [scheduleLabelRefresh, syncScreenLabelsPosition]);
+
+  useEffect(() => {
+    if (isRotatingMap) return;
+    // Shrink only after a rotation finishes at north-up, avoiding mid-gesture jumps.
+    rotationCanvasExpandedRef.current = bearingRef.current !== 0;
+    syncCanvasSizeRef.current?.();
+  }, [isRotatingMap, mapBearing]);
 
   // ---- Right-Click + Drag (or Alt + Left-Drag) 2D Map Rotation -------------------
   const handleViewportMouseDown = useCallback(
@@ -4477,15 +4500,15 @@ export default function ParcelMapView({
           }}
           className="absolute inset-0 z-0 w-full h-full bg-[#0f172a] overflow-hidden select-none"
         >
-          {/* Dynamically Diagonal-Sized Square Map Canvas (Full Coverage at Any Angle) */}
+          {/* Viewport-sized at north-up, expanded for full coverage while rotated. */}
           <div
             ref={mapContainerRef}
             style={{
               position: 'absolute',
-              width: `${canvasBox.size}px`,
-              height: `${canvasBox.size}px`,
-              left: `${canvasBox.left}px`,
-              top: `${canvasBox.top}px`,
+              width: canvasBox ? `${canvasBox.width}px` : '100%',
+              height: canvasBox ? `${canvasBox.height}px` : '100%',
+              left: `${canvasBox?.left ?? 0}px`,
+              top: `${canvasBox?.top ?? 0}px`,
               transformOrigin: '50% 50%',
               transform: mapBearing === 0 ? 'none' : `rotate(${mapBearing}deg)`,
             }}
@@ -4497,6 +4520,12 @@ export default function ParcelMapView({
             ref={screenLabelsContainerRef}
             className="pointer-events-none absolute inset-0 z-[410] overflow-hidden"
           />
+
+          {boundaryStatus && (
+            <div className="pointer-events-none absolute inset-0 z-[470] flex items-center justify-center p-4">
+              {boundaryStatus}
+            </div>
+          )}
 
           {/* Live Heading HUD Pill (Appears when rotated) */}
           {mapBearing !== 0 && (

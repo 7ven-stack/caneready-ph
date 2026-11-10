@@ -38,6 +38,7 @@ const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
 const GisAdvancedTools = lazy(loadGisTools);
+const EMPTY_MAP_LOTS = [];
 
 export default function App({ session, user, isReadOnly = false }) {
   const [darkMode, setDarkMode] = useState(() => {
@@ -1236,25 +1237,14 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {/* FULL-SCREEN MAP MODE vs. DASHBOARD TABLE MODE */}
-      {viewMode === 'map' && !hasGeometry && (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-sm text-slate-600 dark:text-slate-300" role="status">
-          <span>{isLoading ? 'Loading parcel boundaries…' : 'Parcel boundaries are unavailable.'}</span>
-          {!isLoading && (
-            <button type="button" onClick={() => void ensureLotGeometry()} className="rounded-md bg-emerald-700 px-3 py-1.5 text-white">
-              Retry map load
-            </button>
-          )}
-        </div>
-      )}
-
-      {hasOpenedMap && hasGeometry && (
+      {hasOpenedMap && (
         <main
           className={
             'flex-1 min-h-0 w-full flex-col overflow-hidden ' +
             (viewMode === 'map' ? 'flex' : 'hidden')
           }
         >
-          {viewMode === 'map' && isMergeMode && !isReadOnly && (() => {
+          {viewMode === 'map' && hasGeometry && isMergeMode && !isReadOnly && (() => {
             const selectedLotsList = evaluatedLots.filter((l) =>
               mergeSelectedIds.includes(l.id)
             );
@@ -1448,9 +1438,19 @@ export default function App({ session, user, isReadOnly = false }) {
           <Suspense fallback={<div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
             <ParcelMapView
               isActive={viewMode === 'map'}
-              lots={evaluatedLots}
-              isReadOnly={isReadOnly}
-              isMergeMode={!isReadOnly && isMergeMode}
+              lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
+              isReadOnly={isReadOnly || !hasGeometry}
+              isMergeMode={hasGeometry && !isReadOnly && isMergeMode}
+              boundaryStatus={!hasGeometry && (
+                <div className="max-w-sm rounded-xl bg-white/95 dark:bg-slate-900/95 px-4 py-3 text-center text-sm text-slate-700 dark:text-slate-200 shadow-lg" role="status">
+                  <p>{isLoading ? 'Loading parcel boundaries…' : 'Parcel boundaries are unavailable.'}</p>
+                  {!isLoading && (
+                    <button type="button" onClick={() => void ensureLotGeometry()} className="pointer-events-auto mt-2 min-h-11 rounded-md bg-emerald-700 px-3 py-2 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500">
+                      Retry map load
+                    </button>
+                  )}
+                </div>
+              )}
               mergeSelectedIds={mergeSelectedIds}
               onToggleMergeMode={handleToggleMergeMode}
               onSelectLot={handleSelectLotOrMerge}
