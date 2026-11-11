@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMapImportBudget, validateMapImportFile } from './mapImportLimits.js';
 
+const forwardedKmlChanges = new WeakSet();
+
 export function sendToTerminal(level, source, message, details = null) {
   const payload = {
     level,
@@ -288,9 +290,7 @@ function StandaloneKmlSelectorApp() {
         chosenIndices
       );
 
-      const inputEl =
-        pendingKml.inputElement ||
-        document.querySelector('input[type="file"][data-map-import]');
+      const inputEl = pendingKml.inputElement;
       const fileName = pendingKml.fileName;
 
       setPendingKml(null);
@@ -304,11 +304,11 @@ function StandaloneKmlSelectorApp() {
           .join(', ')}`
       );
 
-      if (!inputEl) {
+      if (!inputEl?.isConnected) {
         sendToTerminal(
           'ERROR',
           'KML-Dispatch',
-          'Could not locate <input type="file"> element on page.'
+          'The original map import input is no longer available.'
         );
         return;
       }
@@ -319,9 +319,10 @@ function StandaloneKmlSelectorApp() {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(filteredFile);
 
-      window.__bypassCaneReadyKmlIntercept = true;
+      const changeEvent = new Event('change', { bubbles: true });
+      forwardedKmlChanges.add(changeEvent);
       inputEl.files = dataTransfer.files;
-      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+      inputEl.dispatchEvent(changeEvent);
     } catch (err) {
       sendToTerminal('ERROR', 'KML-Confirm-Error', err.message, err.stack);
     }
@@ -525,16 +526,14 @@ export function installTerminalErrorForwarder() {
     window.addEventListener('DOMContentLoaded', mountModalHost);
   }
 
-  // Global KML File Input Capture Listener
+  // Let the layer selector handle KML files from the map importer.
   document.addEventListener(
     'change',
     (e) => {
       const target = e.target;
-      if (!target || target.tagName !== 'INPUT' || target.type !== 'file')
-        return;
+      if (!target?.matches?.('input[type="file"][data-map-import]')) return;
 
-      if (window.__bypassCaneReadyKmlIntercept) {
-        window.__bypassCaneReadyKmlIntercept = false;
+      if (forwardedKmlChanges.has(e)) {
         sendToTerminal(
           'INFO',
           'KML-Import',
@@ -544,8 +543,7 @@ export function installTerminalErrorForwarder() {
       }
 
       const file = target.files && target.files[0];
-      if (!file) return;
-      if (!/\.kml$/i.test(file.name)) return;
+      if (!file || !/\.(kml|xml)$/i.test(file.name) || file.type.startsWith('image/')) return;
 
       sendToTerminal(
         'INFO',
