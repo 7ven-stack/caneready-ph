@@ -1,8 +1,9 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Calendar,
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   calculatePolygonAreaHa,
+  sumParcelAreaHa,
   computeCentroidLatLng,
   getStatusStyles,
   pointInRing,
@@ -37,6 +39,7 @@ import {
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
+import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -1217,6 +1220,7 @@ export default function ParcelMapView({
   onBatchAddLots,
   isActive = true,
   isReadOnly = false,
+  canExportMapReport = false,
   boundaryStatus = null,
 }) {
   const [storageScope] = useState(getLotStorageScope);
@@ -1314,6 +1318,8 @@ export default function ParcelMapView({
 
   // Ctrl / Shift multi-selection state
   const [multiSelectedLotIds, setMultiSelectedLotIds] = useState([]);
+  const [isReportSelectionMode, setIsReportSelectionMode] = useState(false);
+  const reportSelectionModeRef = useRef(false);
   const [multiSelectedKmlIds, setMultiSelectedKmlIds] = useState([]);
   const [isMultiBreakdownOpen, setIsMultiBreakdownOpen] = useState(false);
   const lastClickedLotIdRef = useRef(null);
@@ -1358,6 +1364,7 @@ export default function ParcelMapView({
   const [basemapKey, setBasemapKey] = useState('googleSat');
 
   const [mapMode, setMapMode] = useState('view');
+  reportSelectionModeRef.current = isReportSelectionMode && canExportMapReport && !isMergeMode && mapMode === 'view';
   const [editingLotId, setEditingLotId] = useState(null);
   const [cuttingLotId, setCuttingLotId] = useState(null);
   const [draftCoords, setDraftCoords] = useState([]);
@@ -1922,12 +1929,14 @@ export default function ParcelMapView({
   const multiSelectionSummary = useMemo(() => {
     const selectedLots = lots.filter((l) => multiLotSet.has(l.id));
     const selectedKmls = importedFeatures.filter((f) => multiKmlSet.has(f.id));
+    const selectedKmlPolygons = selectedKmls.filter((feature) => feature.type === 'polygon');
     const totalCount = selectedLots.length + selectedKmls.length;
     if (totalCount === 0) return null;
 
     const lotsHa = selectedLots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0);
     const kmlHa = selectedKmls.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0);
     const totalAreaHa = Number((lotsHa + kmlHa).toFixed(2));
+    const parcelAreaHa = sumParcelAreaHa([...selectedLots, ...selectedKmlPolygons]);
 
     const allSelectedHidden =
       selectedLots.every((l) => hiddenLotSet.has(l.id)) &&
@@ -1959,12 +1968,33 @@ export default function ParcelMapView({
     return {
       totalCount,
       totalAreaHa,
+      parcelAreaHa,
       allSelectedHidden,
       selectedLots,
       selectedKmls,
+      selectedKmlPolygons,
       items,
     };
   }, [lots, importedFeatures, multiLotSet, multiKmlSet, hiddenLotSet, hiddenKmlSet]);
+
+  const openMapReport = (selectedLots, selectedKmlPolygons = []) => {
+    const holesMap = getSavedHolesMap();
+    const parcels = selectedLots.map((lot) => {
+      const rings = getLotRings(lot, lots.indexOf(lot));
+      const geometry = ringsToLatLngsWithHoles(rings, lot.holes ?? holesMap[String(lot.id)] ?? []);
+      const polygons = rings.length > 1
+        ? geometry
+        : [Array.isArray(geometry[0]?.[0]) ? geometry : [geometry]];
+      return { lot, polygons };
+    });
+    selectedKmlPolygons.forEach((feature) => {
+      parcels.push({
+        lot: { id: feature.id, planter: feature.name, hacienda: feature.folder, areaHa: feature.areaHa, harvestEntries: [], status: 'Unscheduled' },
+        polygons: [[feature.coordinates]],
+      });
+    });
+    if (parcels.length) setMapReport({ parcels });
+  };
 
   const clearMultiSelection = useCallback(() => {
     setMultiSelectedLotIds([]);
@@ -2193,6 +2223,7 @@ export default function ParcelMapView({
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         clearMultiSelection();
+        setIsReportSelectionMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2459,6 +2490,11 @@ export default function ParcelMapView({
         return;
       }
 
+      if (reportSelectionModeRef.current) {
+        toggleLotInMultiSelection(lot);
+        return;
+      }
+
       const isShift = Boolean(event?.shiftKey);
       const isCtrl = Boolean(event?.ctrlKey || event?.metaKey);
 
@@ -2518,6 +2554,10 @@ export default function ParcelMapView({
   const handleKmlTreeFocus = useCallback(
     (feat, event, shownFolderFeats = []) => {
       if (isMergeModeRef.current) return;
+      if (reportSelectionModeRef.current) {
+        toggleKmlInMultiSelection(feat);
+        return;
+      }
 
       const isShift = Boolean(event?.shiftKey);
       const isCtrl = Boolean(event?.ctrlKey || event?.metaKey);
@@ -3199,7 +3239,7 @@ export default function ParcelMapView({
             return;
           }
           const orig = e.originalEvent;
-          if (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey)) {
+          if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
             toggleLotInMultiSelection(lot);
             return;
           }
@@ -3322,7 +3362,7 @@ export default function ParcelMapView({
           L.DomEvent.stopPropagation(e);
           if (isMergeModeRef.current) return;
           const orig = e.originalEvent;
-          if (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey)) {
+          if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
             toggleKmlInMultiSelection(feat);
             return;
           }
@@ -3857,7 +3897,7 @@ export default function ParcelMapView({
   // After tapping a lot/KML row on a phone, drop the sheet back to its handle so the map and popup are visible.
   // Multi-select (Ctrl/Shift) and merge mode keep it open.
   const closePanelAfterPick = (e) => {
-    if (isDesktop || isMergeMode) return;
+    if (isDesktop || isMergeMode || reportSelectionModeRef.current) return;
     if (e && (e.shiftKey || e.ctrlKey || e.metaKey)) return;
     setSheetSnap('peek');
     setSheetDragH(null);
@@ -4154,6 +4194,23 @@ export default function ParcelMapView({
 
         {/* Right: Basemap, topology and drawing groups */}
         <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 sm:ml-auto md:overflow-x-auto xl:overflow-visible">
+          {canExportMapReport && (
+            <button
+              type="button"
+              disabled={isMergeMode || mapMode !== 'view'}
+              aria-pressed={isReportSelectionMode}
+              title="Select plots for a combined map report"
+              onClick={() => {
+                setIsReportSelectionMode((previous) => !previous);
+                if (!isReportSelectionMode && activePopupLot) toggleLotInMultiSelection(activePopupLot);
+              }}
+              className={'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 ' +
+                (isReportSelectionMode ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300')}
+            >
+              <Camera className="h-4 w-4" aria-hidden="true" />
+              {isReportSelectionMode ? 'Done selecting' : 'Select plots'}
+            </button>
+          )}
           {/* Group 1: Basemap Switcher + Fit All View */}
           <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
             {!isPhone && (
@@ -4222,6 +4279,7 @@ export default function ParcelMapView({
               <input
                 ref={fileInputRef}
                 type="file"
+                data-map-import
                 accept=".kml,.geojson,.json,.xml"
                 onChange={handleKmlOrGeoJsonUpload}
                 className="hidden"
@@ -4682,6 +4740,7 @@ export default function ParcelMapView({
               </div>
 
               <div className="p-4 space-y-3 text-xs">
+                {isReportSelectionMode && <p className="text-slate-600 dark:text-slate-300">Tap plots to add or remove them from this report.</p>}
                 <button
                   type="button"
                   onClick={() => setIsMultiBreakdownOpen((prev) => !prev)}
@@ -4689,10 +4748,10 @@ export default function ParcelMapView({
                 >
                   <div>
                     <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      Approximate sum of areas
+                      Selected parcel area
                     </div>
                     <div className="mt-0.5 text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                      {multiSelectionSummary.totalAreaHa.toFixed(2)} ha
+                      {multiSelectionSummary.parcelAreaHa.toFixed(2)} ha
                     </div>
                   </div>
                   <ChevronDown
@@ -4890,6 +4949,16 @@ export default function ParcelMapView({
                 )}
 
                 <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {canExportMapReport && (multiSelectionSummary.selectedLots.length > 0 || multiSelectionSummary.selectedKmlPolygons.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => openMapReport(multiSelectionSummary.selectedLots, multiSelectionSummary.selectedKmlPolygons)}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+                    >
+                      <Camera className="h-4 w-4" aria-hidden="true" />
+                      Create map report
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleFitMultiSelection}
@@ -5249,6 +5318,17 @@ export default function ParcelMapView({
                   </span>
                 </div>
 
+                {canExportMapReport && (
+                  <button
+                    type="button"
+                    onClick={() => openMapReport([activePopupLot])}
+                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-300"
+                  >
+                    <Camera className="h-4 w-4" aria-hidden="true" />
+                    Create map report
+                  </button>
+                )}
+
                 {isReadOnly ? (
                   <button
                     type="button"
@@ -5297,6 +5377,9 @@ export default function ParcelMapView({
           )}
         </div>
       </div>
+      {isActive && canExportMapReport && mapReport && (
+        <ParcelMapReportDialog report={mapReport} imagery={BASEMAPS.esriWorld} onClose={() => setMapReport(null)} />
+      )}
     </div>
   );
 }

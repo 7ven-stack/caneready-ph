@@ -1452,6 +1452,7 @@ export default function App({ session, user, isReadOnly = false }) {
               isActive={viewMode === 'map'}
               lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
               isReadOnly={isReadOnly || !hasGeometry}
+              canExportMapReport={hasGeometry && !isReadOnly}
               isMergeMode={hasGeometry && !isReadOnly && isMergeMode}
               boundaryStatus={!hasGeometry && (
                 <div className="max-w-sm rounded-xl bg-white/95 dark:bg-slate-900/95 px-4 py-3 text-center text-sm text-slate-700 dark:text-slate-200 shadow-lg" role="status">

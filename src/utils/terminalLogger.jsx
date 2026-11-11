@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMapImportBudget, validateMapImportFile } from './mapImportLimits.js';
 
@@ -290,7 +290,7 @@ function StandaloneKmlSelectorApp() {
 
       const inputEl =
         pendingKml.inputElement ||
-        document.querySelector('input[type="file"]');
+        document.querySelector('input[type="file"][data-map-import]');
       const fileName = pendingKml.fileName;
 
       setPendingKml(null);

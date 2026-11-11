@@ -344,6 +344,14 @@ export function computePolygonAreaHa(coords = []) {
 
 export const calculatePolygonAreaHa = computePolygonAreaHa;
 
+export function sumParcelAreaHa(parcels) {
+  const total = parcels.reduce((sum, parcel) => {
+    const area = Number(parcel.areaHa);
+    return Number.isFinite(area) && area > 0 ? sum + area : sum;
+  }, 0);
+  return Number(total.toFixed(2));
+}
+
 export function computeCropAgeMonths(plantingDate, fallbackMonths = 11) {
   if (!plantingDate) return Number(fallbackMonths) || 11;
   const start = new Date(plantingDate);
