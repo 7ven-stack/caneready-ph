@@ -1,5 +1,4 @@
 import { HPCO_LOGO_JPEG_HEX, HPCO_LOGO_W, HPCO_LOGO_H } from './hpcoLogoPdf.js';
-import { DEFAULT_YIELD_TC_HA } from './caneCalculations.js';
 const PDF_LOGO_H_PT = 26;
 const PDF_LOGO_W_PT = PDF_LOGO_H_PT * (HPCO_LOGO_W / HPCO_LOGO_H);
 
@@ -53,19 +52,16 @@ const REPORT_COLUMNS = [
   { key: 'contact', title: 'Contact Number', width: 19 },
   { key: 'association', title: 'Association', width: 16 },
   { key: 'hacienda', title: 'Hacienda', width: 24 },
+  { key: 'coordinates', title: 'Longitude, Latitude', width: 25 },
   { key: 'barangay', title: 'Barangay', width: 21 },
   { key: 'city', title: 'City / Municipality', width: 21 },
   { key: 'area', title: 'Hectarage (ha)', width: 15, decimals: 2 },
   { key: 'progress', title: 'Harvest Progress (%)', width: 15, decimals: 0 },
   { key: 'netCane', title: 'Net Cane (MT)', width: 15, decimals: 2 },
   { key: 'lkgTc', title: 'LKG/TC', width: 11, decimals: 3 },
-  { key: 'estimatedCane', title: 'Est. Cane (MT)', width: 15, decimals: 0 },
   { key: 'harvestDate', title: 'Target Harvest Date', width: 23 },
   { key: 'status', title: 'Schedule Status', width: 22 },
   { key: 'timeline', title: 'Harvest Timeline', width: 34 },
-  { key: 'latitude', title: 'Latitude', width: 13, decimals: 5 },
-  { key: 'longitude', title: 'Longitude', width: 13, decimals: 5 },
-  { key: 'notes', title: 'Planter Notes / Remarks', width: 42 },
 ];
 
 export const REPORT_HEADERS = REPORT_COLUMNS.map(({ title }) => title);
@@ -85,6 +81,11 @@ export function buildReportData(lots = []) {
   );
   const rows = sorted.map((lot, index) => {
     const area = roundNumber(lot.areaHa, 2) ?? 0;
+    const longitude = roundNumber(lot.longitude, 5);
+    const latitude = roundNumber(lot.latitude, 5);
+    const coordinates = longitude === null && latitude === null
+      ? ''
+      : `${longitude?.toFixed(5) ?? ''}, ${latitude?.toFixed(5) ?? ''}`;
     return {
       number: index + 1,
       planter: lot.planter || '',
@@ -97,14 +98,10 @@ export function buildReportData(lots = []) {
       progress: roundNumber(lot.harvestProgress, 0) ?? 0,
       netCane: roundNumber(lot.tonsNetCane ?? lot.tons_net_cane, 2),
       lkgTc: roundNumber(lot.lkgTc ?? lot.lkg_tc, 3),
-      estimatedCane: roundNumber(lot.estimatedTons, 0) ??
-        roundNumber(area * (roundNumber(lot.expectedTcHa, 2) ?? DEFAULT_YIELD_TC_HA), 0) ?? 0,
       harvestDate: lot.formattedHarvestDate || formatDateReadable(lot.plannedHarvestDate),
       status: lot.statusBadgeLabel || lot.status || 'Unscheduled',
       timeline: lot.harvestTimelineLabel || (lot.plannedHarvestDate ? '' : 'No date set'),
-      latitude: roundNumber(lot.latitude, 5),
-      longitude: roundNumber(lot.longitude, 5),
-      notes: cleanFieldNotes(lot.harvestNotes),
+      coordinates,
     };
   });
   const totals = {
@@ -113,7 +110,6 @@ export function buildReportData(lots = []) {
     netCane: rows.some((row) => row.netCane !== null)
       ? roundNumber(rows.reduce((sum, row) => sum + (row.netCane ?? 0), 0), 2)
       : null,
-    estimatedCane: rows.reduce((sum, row) => sum + row.estimatedCane, 0),
   };
   return { rows, totals };
 }
@@ -135,19 +131,19 @@ function triggerBlobDownload(blob, filename) {
 export function exportReportCsv(lots = [], baseFilename = 'HPCO_Harvest_Profile') {
   const { rows, totals } = buildReportData(lots);
 
-  const escapeCsvField = (value) => {
+  const escapeCsvField = (value, isCoordinatePair = false) => {
     let str = String(value ?? '');
-    if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(str)) str = "'" + str;
+    if (!isCoordinatePair && typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(str)) str = "'" + str;
     if (/[",\r\n]/.test(str)) {
       return '"' + str.replace(/"/g, '""') + '"';
     }
     return str;
   };
 
-  const csvRows = [REPORT_HEADERS.map(escapeCsvField).join(',')];
+  const csvRows = [REPORT_HEADERS.map((title) => escapeCsvField(title)).join(',')];
   for (const row of [...rows, totals]) {
     csvRows.push(REPORT_COLUMNS.map(({ key, decimals }) =>
-      typeof row[key] === 'number' ? row[key].toFixed(decimals) : escapeCsvField(row[key])
+      typeof row[key] === 'number' ? row[key].toFixed(decimals) : escapeCsvField(row[key], key === 'coordinates')
     ).join(','));
   }
 
@@ -455,29 +451,21 @@ export function exportReportPdf(lots = [], baseFilename = 'HPCO_Harvest_Profile'
   const maxRowLines = Math.floor((bodyHeight - rowPadding) / lineHeight);
 
   const columns = [
-    { title: 'No.', width: 22, value: (row) => row.number },
-    { title: 'Planter / Contact', width: 112, bold: true, value: (row) => [row.planter, row.contact].filter(Boolean).join('\n') },
-    { title: 'Assoc.', width: 64, value: (row) => row.association },
-    { title: 'Hacienda / Location', width: 122, value: (row) => [row.hacienda, row.barangay, row.city].filter(Boolean).join('\n') },
-    { title: 'Hectarage / Cut', width: 75, value: (row) => `${row.area.toFixed(2)} ha\n${row.progress}% cut` },
+    { title: 'No.', width: 24, value: (row) => row.number },
+    { title: 'Planter / Contact', width: 143, bold: true, value: (row) => [row.planter, row.contact].filter(Boolean).join('\n') },
+    { title: 'Assoc.', width: 70, value: (row) => row.association },
+    { title: 'Hacienda / Location', width: 147, value: (row) => [row.hacienda, row.barangay, row.city].filter(Boolean).join('\n') },
+    { title: 'Hectarage / Cut', width: 83, value: (row) => `${row.area.toFixed(2)} ha\n${row.progress}% cut` },
+    { title: 'Longitude, Latitude', width: 105, value: (row) => row.coordinates },
     {
       title: 'Cane / LKG/TC',
-      width: 84,
+      width: 102,
       value: (row) => [
         row.netCane === null ? '' : `Net ${row.netCane.toFixed(2)} MT`,
-        `Est. ${row.estimatedCane.toLocaleString('en-PH')} MT`,
         row.lkgTc === null ? '' : `LKG/TC ${row.lkgTc.toFixed(3)}`,
       ].filter(Boolean).join('\n'),
     },
-    { title: 'Harvest Date / Status', width: 113, value: (row) => [...new Set([row.harvestDate, row.status, row.timeline])].filter(Boolean).join('\n') },
-    {
-      title: 'Lat. / Long.',
-      width: 66,
-      value: (row) => row.latitude === null && row.longitude === null
-        ? ''
-        : [row.latitude?.toFixed(5) ?? '—', row.longitude?.toFixed(5) ?? '—'].join('\n'),
-    },
-    { title: 'Planter Notes / Remarks', width: 136, value: (row) => row.notes },
+    { title: 'Harvest Date / Status', width: 120, value: (row) => [...new Set([row.harvestDate, row.status, row.timeline])].filter(Boolean).join('\n') },
   ];
 
   const canvas = document.createElement('canvas');
@@ -568,9 +556,8 @@ export function exportReportPdf(lots = [], baseFilename = 'HPCO_Harvest_Profile'
       text(totals.planter, columnPositions[1], y - 15, 8, '/F2', green);
       text(`${totals.area.toFixed(2)} ha`, columnPositions[4], y - 15, 8, '/F2', green);
       if (totals.netCane !== null) {
-        text(`Net ${totals.netCane.toFixed(2)} MT`, columnPositions[5], y - 10, 8, '/F2', green);
+        text(`Net ${totals.netCane.toFixed(2)} MT`, columnPositions[6], y - 15, 8, '/F2', green);
       }
-      text(`Est. ${totals.estimatedCane.toLocaleString('en-PH')} MT`, columnPositions[5], y - 20, 8, '/F2', green);
     }
 
     return cmds.join('\n');
