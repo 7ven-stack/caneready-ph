@@ -7,6 +7,7 @@ import {
   Moon,
   Table,
   Map,
+  BarChart3,
   Bell,
   CheckCircle2,
   X,
@@ -18,6 +19,11 @@ import { supabase } from '../supabaseClient.js';
 // Hidden for now: the "View Only" badge and the database/sync status pill.
 // Change to true to show them again (the pill is also the re-sync button).
 const SHOW_STATUS_BADGES = false;
+const MAIN_VIEWS = [
+  { id: 'table', label: 'Table', icon: Table },
+  { id: 'map', label: 'Map', icon: Map },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+];
 
 export default function Navbar({
   onOpenNewLotModal,
@@ -34,6 +40,8 @@ export default function Navbar({
   onSelectLot,
   isReadOnly = false,
 }) {
+  const canExport = !isReadOnly && Boolean(onExport);
+  const showExport = canExport && viewMode !== 'analytics';
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState('ALL');
   const notifRef = useRef(null);
@@ -137,7 +145,7 @@ const handleInstallClick = async () => {
   const handleSignOut = () => supabase.auth.signOut();
 
   return (
-    <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex items-center select-none">
+    <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex shrink-0 items-center select-none">
       <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
         {/* Brand Identity */}
         <div className="flex items-center gap-2.5 min-w-0">
@@ -220,33 +228,25 @@ const handleInstallClick = async () => {
           )}
 
           {onViewModeChange && (
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => onViewModeChange('table')}
-                className={
-                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-[7px] sm:py-1.5 rounded-md text-xs font-bold transition-all ' +
-                  (viewMode === 'table'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white')
-                }
-              >
-                <Table className="cane-navbar-table-icon w-3.5 h-3.5" />
-                <span>Table</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onViewModeChange('map')}
-                className={
-                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-[7px] sm:py-1.5 rounded-md text-xs font-bold transition-all ' +
-                  (viewMode === 'map'
-                    ? 'bg-emerald-700 text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white')
-                }
-              >
-                <span>Map</span>
-              </button>
-            </div>
+            <nav aria-label="Main views" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              {MAIN_VIEWS.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={viewMode === id ? 'page' : undefined}
+                  onClick={() => onViewModeChange(id)}
+                  className={
+                    'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-[7px] text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 sm:px-3 sm:py-1.5 ' +
+                    (viewMode === id
+                      ? 'bg-emerald-700 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white')
+                  }
+                >
+                  <Icon className="hidden h-3.5 w-3.5 lg:block" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </nav>
           )}
 
           {/* NOTIFICATION BELL & REFINED ENTERPRISE POPOVER */}
@@ -470,12 +470,16 @@ const handleInstallClick = async () => {
             )}
           </button>
 
-          {!isReadOnly && (
+          {canExport && (
             <button
               type="button"
               onClick={() => onExport()}
+              disabled={!showExport}
               title="Export planter harvest schedule & coordinates"
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
+              className={
+                'hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors' +
+                (showExport ? '' : ' invisible')
+              }
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export</span>
@@ -520,7 +524,7 @@ const handleInstallClick = async () => {
                 {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 {darkMode ? 'Light mode' : 'Dark mode'}
               </button>
-              {!isReadOnly && (
+              {showExport && (
                 <button
                   type="button"
                   onClick={(e) => {
