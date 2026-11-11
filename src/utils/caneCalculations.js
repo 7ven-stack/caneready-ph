@@ -48,6 +48,44 @@ function toOptionalNum(val) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+const tableTonsFormat = new Intl.NumberFormat('en-PH', { useGrouping: false, maximumFractionDigits: 2 });
+const tableLkgFormat = new Intl.NumberFormat('en-PH', { useGrouping: false, maximumFractionDigits: 3 });
+
+export function getTableLotProduction(lot) {
+  const tons = toOptionalNum(lot.tonsNetCane ?? lot.tons_net_cane);
+  const rate = toOptionalNum(lot.lkgTc ?? lot.lkg_tc);
+  return {
+    tonsNetCane: tons === null ? null : Number(tableTonsFormat.format(tons)),
+    lkgTc: rate === null ? null : Number(tableLkgFormat.format(rate)),
+  };
+}
+
+export function summarizeTableLotProduction(lots) {
+  let totalTons = null;
+  let lotsWithTons = 0;
+  let tonsWithLkg = 0;
+  let weightedLkg = 0;
+
+  for (const lot of lots) {
+    const { tonsNetCane, lkgTc } = getTableLotProduction(lot);
+    if (tonsNetCane !== null) {
+      totalTons = (totalTons ?? 0) + tonsNetCane;
+      lotsWithTons += 1;
+    }
+    if (tonsNetCane > 0 && lkgTc !== null) {
+      tonsWithLkg += tonsNetCane;
+      weightedLkg += tonsNetCane * lkgTc;
+    }
+  }
+
+  return {
+    totalTons,
+    lotsWithTons,
+    tonsWithLkg,
+    lkgTc: tonsWithLkg > 0 ? weightedLkg / tonsWithLkg : null,
+  };
+}
+
 export function normalizeHarvestEntries(raw) {
   let list = raw;
   if (typeof raw === 'string' && raw.trim()) {
@@ -57,8 +95,12 @@ export function normalizeHarvestEntries(raw) {
   return list
     .map((item, idx) => {
       if (!item || typeof item !== 'object') return null;
-      const areaHa = Number(item.areaHa);
-      if (!Number.isFinite(areaHa) || areaHa <= 0) return null;
+      const hasArea = item.areaHa != null && item.areaHa !== '';
+      const areaHa = hasArea ? Number(Number(item.areaHa).toFixed(2)) : null;
+      const tonsNetCane = toOptionalNum(item.tonsNetCane);
+      const lkgTc = toOptionalNum(item.lkgTc);
+      if (hasArea && (!Number.isFinite(areaHa) || areaHa <= 0)) return null;
+      if (!hasArea && tonsNetCane === null && lkgTc === null) return null;
       const coordinates =
         Array.isArray(item.coordinates) && item.coordinates.length >= 3
           ? item.coordinates
@@ -66,9 +108,9 @@ export function normalizeHarvestEntries(raw) {
       return {
         id: String(item.id || ('cut-' + idx + '-' + (item.date || 'log'))),
         date: String(item.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
-        areaHa: Number(areaHa.toFixed(2)),
-        tonsNetCane: toOptionalNum(item.tonsNetCane),
-        lkgTc: toOptionalNum(item.lkgTc),
+        areaHa,
+        tonsNetCane,
+        lkgTc,
         notes: String(item.notes || '').trim(),
         coordinates,
       };
@@ -412,14 +454,14 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     }
   }
 
-  // Auto-aggregate Tons Net Cane & LKG/TC from logged cuts when present
+  // Production figures can come from either measured cuts or entries without area.
   const entriesWithTons = harvestEntries.filter((e) => toOptionalNum(e.tonsNetCane) !== null);
   const loggedTonsSum =
     entriesWithTons.length > 0
       ? Number(
           entriesWithTons
             .reduce((sum, e) => sum + Number(e.tonsNetCane), 0)
-            .toFixed(2)
+            .toFixed(3)
         )
       : null;
 

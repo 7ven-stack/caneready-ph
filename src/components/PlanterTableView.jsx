@@ -5,15 +5,18 @@ import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   Phone,
   MapPin,
   Pencil,
   CalendarClock,
-  Users,
-  List,
 } from 'lucide-react';
-import { getStatusStyles, harvestPickerFromLot, harvestPayloadFromPicker } from '../utils/caneCalculations';
+import {
+  getStatusStyles,
+  getTableLotProduction,
+  harvestPickerFromLot,
+  harvestPayloadFromPicker,
+  summarizeTableLotProduction,
+} from '../utils/caneCalculations';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 
 function WeekTag() {
@@ -22,10 +25,6 @@ function WeekTag() {
       Week
     </span>
   );
-}
-
-function hasNumber(value) {
-  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 }
 
 function formatNumber(value, maxDecimals = 2) {
@@ -62,8 +61,6 @@ export default function PlanterTableView({
   const [bulkNotes, setBulkNotes] = useState('Planter group harvest schedule');
   const [currentPage, setCurrentPage] = useState(1);
 
-  const [mobileLayout, setMobileLayout] = useState('compact');
-  const [expandedPlanters, setExpandedPlanters] = useState({});
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
   const isDesktop = useSyncExternalStore(subscribeToDesktopLayout, getDesktopLayout, getServerLayout);
 
@@ -100,19 +97,8 @@ export default function PlanterTableView({
       if (sortCol === 'area') return ((a.areaHa || 0) - (b.areaHa || 0)) * dir;
       if (sortCol === 'progress')
         return ((Number(a.harvestProgress) || 0) - (Number(b.harvestProgress) || 0)) * dir;
-      if (sortCol === 'tonsNetCane') {
-        const valA = a.tonsNetCane ?? a.tons_net_cane;
-        const valB = b.tonsNetCane ?? b.tons_net_cane;
-        const nA = hasNumber(valA) ? Number(valA) : -1;
-        const nB = hasNumber(valB) ? Number(valB) : -1;
-        return (nA - nB) * dir;
-      }
-      if (sortCol === 'lkgTc') {
-        const valA = a.lkgTc ?? a.lkg_tc;
-        const valB = b.lkgTc ?? b.lkg_tc;
-        const nA = hasNumber(valA) ? Number(valA) : -1;
-        const nB = hasNumber(valB) ? Number(valB) : -1;
-        return (nA - nB) * dir;
+      if (sortCol === 'tonsNetCane' || sortCol === 'lkgTc') {
+        return ((getTableLotProduction(a)[sortCol] ?? -1) - (getTableLotProduction(b)[sortCol] ?? -1)) * dir;
       }
       if (sortCol === 'harvestDate') {
         const dA = a.plannedHarvestDate || '9999-12-31';
@@ -125,6 +111,7 @@ export default function PlanterTableView({
     });
   }, [lots, sortCol, sortDir]);
 
+  const production = useMemo(() => summarizeTableLotProduction(lots), [lots]);
   const totalPages =
     pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(sortedLots.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -137,33 +124,6 @@ export default function PlanterTableView({
     pageSize === 'ALL' ? visibleLots.slice(0, mobileLimit) : visibleLots;
   const remainingMobileLots =
     pageSize === 'ALL' ? Math.max(0, visibleLots.length - mobileLimit) : 0;
-
-  const planterGroups = useMemo(() => {
-    if (isDesktop) return [];
-    const map = new Map();
-    for (const lot of visibleLots) {
-      const key = (lot.planter || 'Unknown Planter').trim();
-      if (!map.has(key)) {
-        map.set(key, {
-          planter: key,
-          association: lot.association,
-          contactNumber: lot.contactNumber,
-          lots: [],
-          totalHa: 0,
-          cutHa: 0,
-          topLot: lot,
-        });
-      }
-      const g = map.get(key);
-      g.lots.push(lot);
-      g.totalHa += Number(lot.areaHa) || 0;
-      g.cutHa += Number(lot.harvestedAreaHa) || 0;
-      if ((lot.statusPriority ?? 99) < (g.topLot.statusPriority ?? 99)) {
-        g.topLot = lot;
-      }
-    }
-    return Array.from(map.values());
-  }, [visibleLots, isDesktop]);
 
   const allVisibleSelected =
     visibleLots.length > 0 &&
@@ -233,17 +193,16 @@ export default function PlanterTableView({
 
   const visibleHa = visibleLots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0);
 
-  const renderCompactMobileCard = (lot, hidePlanterHeader = false) => {
+  const renderCompactMobileCard = (lot) => {
     const styles = getStatusStyles(lot.status);
     const isChecked = !isReadOnly && selectedIds.includes(lot.id);
     const hasContact =
       lot.contactNumber &&
       String(lot.contactNumber).trim() !== '' &&
       String(lot.contactNumber).toLowerCase() !== 'not provided';
-    const tonsVal = lot.tonsNetCane ?? lot.tons_net_cane;
-    const lkgVal = lot.lkgTc ?? lot.lkg_tc;
-    const hasTons = hasNumber(tonsVal);
-    const hasLkg = hasNumber(lkgVal);
+    const { tonsNetCane: tonsVal, lkgTc: lkgVal } = getTableLotProduction(lot);
+    const hasTons = tonsVal !== null;
+    const hasLkg = lkgVal !== null;
     const prog = Number(lot.harvestProgress) || 0;
     const cutHa = Number(lot.harvestedAreaHa) || 0;
 
@@ -291,15 +250,9 @@ export default function PlanterTableView({
               )}
 
               <div className="min-w-0 flex-1">
-                {hidePlanterHeader ? (
-                  <div className="font-semibold text-slate-800 dark:text-slate-100 text-[13px] truncate">
-                    {lot.hacienda}
-                  </div>
-                ) : (
-                  <div className="font-bold text-slate-900 dark:text-white text-[14px] leading-tight truncate">
-                    {lot.planter}
-                  </div>
-                )}
+                <div className="font-bold text-slate-900 dark:text-white text-[14px] leading-tight truncate">
+                  {lot.planter}
+                </div>
               </div>
             </div>
 
@@ -314,7 +267,7 @@ export default function PlanterTableView({
                 {lot.statusBadgeLabel || lot.status}
               </span>
 
-              {hasContact && !hidePlanterHeader && (
+              {hasContact && (
                 <a
                   href={'tel:' + String(lot.contactNumber).replace(/[^\d+]/g, '')}
                   onClick={(e) => e.stopPropagation()}
@@ -332,7 +285,7 @@ export default function PlanterTableView({
             <div className="flex items-center gap-1 min-w-0 truncate">
               <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
               <span className="font-medium text-slate-700 dark:text-slate-300 truncate">
-                {hidePlanterHeader ? `${lot.barangay}, ${lot.city}` : `${lot.hacienda} · ${lot.barangay}, ${lot.city}`}
+                {lot.hacienda} · {lot.barangay}, {lot.city}
               </span>
             </div>
             {lot.association && (
@@ -489,175 +442,52 @@ export default function PlanterTableView({
       )}
 
       <div className="shrink-0 lg:shrink lg:flex-1 lg:min-h-0 flex flex-col bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-xs">
-        {!isDesktop && <div>
-          <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 text-[12px]">
-            <div className="flex items-center gap-2.5">
-              {!isReadOnly && (
-                <label className="flex items-center gap-2 font-semibold text-slate-600 dark:text-slate-300 select-none cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    onChange={toggleSelectAllVisible}
-                    className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                  <span>All</span>
-                </label>
-              )}
-              <span className="tabular-nums font-semibold text-slate-600 dark:text-slate-300">
-                {visibleLots.length} lots · {formatNumber(visibleHa, 2)} ha
-              </span>
-            </div>
-
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-slate-900 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setMobileLayout('compact')}
-                className={
-                  'inline-flex items-center gap-1 px-2 py-1 rounded-md transition-colors ' +
-                  (mobileLayout === 'compact'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-500 dark:text-slate-400')
-                }
-              >
-                <List className="w-3 h-3" />
-                <span>Compact</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileLayout('grouped')}
-                className={
-                  'inline-flex items-center gap-1 px-2 py-1 rounded-md transition-colors ' +
-                  (mobileLayout === 'grouped'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-500 dark:text-slate-400')
-                }
-              >
-                <Users className="w-3 h-3" />
-                <span>By Planter ({planterGroups.length})</span>
-              </button>
-            </div>
+        {!isDesktop && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-slate-200 px-3.5 py-2 text-xs dark:border-slate-800">
+            {!isReadOnly && (
+              <label className="flex items-center gap-2 font-semibold text-slate-600 dark:text-slate-300 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span>All</span>
+              </label>
+            )}
+            <span className="tabular-nums font-semibold text-slate-600 dark:text-slate-300">
+              {visibleLots.length} lots · {formatNumber(visibleHa, 2)} ha
+            </span>
           </div>
 
-          {mobileLayout === 'compact' && (
-            <>
-              <ul className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50/70 dark:bg-slate-950/30">
-                {mobileLots.map((lot) => renderCompactMobileCard(lot, false))}
-              </ul>
+        )}
 
-              {remainingMobileLots > 0 && (
-                <div className="p-3 bg-slate-50/70 dark:bg-slate-950/30 border-t border-slate-200/60 dark:border-slate-800 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMobileLimit((prev) => prev + MOBILE_INITIAL_STEP)}
-                    className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors"
-                  >
-                    Show {Math.min(MOBILE_INITIAL_STEP, remainingMobileLots)} More ({remainingMobileLots} left)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileLimit(visibleLots.length)}
-                    className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs"
-                  >
-                    Show All
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {mobileLayout === 'grouped' && (
-            <ul className="p-2.5 space-y-2 bg-slate-50/70 dark:bg-slate-950/30">
-              {planterGroups.map((group) => {
-                const isOpen = Boolean(expandedPlanters[group.planter]);
-                const topStyles = getStatusStyles(group.topLot.status);
-                const hasContact =
-                  group.contactNumber &&
-                  String(group.contactNumber).trim() !== '' &&
-                  String(group.contactNumber).toLowerCase() !== 'not provided';
-
-                return (
-                  <li
-                    key={group.planter}
-                    className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs"
-                  >
-                    <div
-                      onClick={() => {
-                        if (group.lots.length === 1) {
-                          onSelectLot(group.lots[0]);
-                        } else {
-                          setExpandedPlanters((prev) => ({
-                            ...prev,
-                            [group.planter]: !prev[group.planter],
-                          }));
-                        }
-                      }}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/60"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white text-[14px] truncate">
-                            {group.planter}
-                          </span>
-                          <span className="shrink-0 px-1.5 py-0.2 rounded-full text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 tabular-nums">
-                            {group.lots.length} {group.lots.length === 1 ? 'lot' : 'lots'}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                            {formatNumber(group.totalHa, 2)} ha total
-                          </span>
-                          {group.cutHa > 0 && (
-                            <span className="font-bold text-amber-700 dark:text-amber-400">
-                              • {formatNumber(group.cutHa, 2)} ha cut
-                            </span>
-                          )}
-                          {group.association && <span>• {group.association}</span>}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={
-                            'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ' +
-                            topStyles.badge
-                          }
-                        >
-                          <span className={'w-1.5 h-1.5 rounded-full ' + topStyles.dot} />
-                          {group.topLot.statusBadgeLabel || group.topLot.status}
-                        </span>
-
-                        {hasContact && (
-                          <a
-                            href={'tel:' + String(group.contactNumber).replace(/[^\d+]/g, '')}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center justify-center w-7 h-7 rounded-full text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70"
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-
-                        {group.lots.length > 1 && (
-                          <ChevronDown
-                            className={
-                              'w-4 h-4 text-slate-400 transition-transform ' +
-                              (isOpen ? 'rotate-180 text-emerald-600' : '')
-                            }
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {isOpen && group.lots.length > 1 && (
-                      <ul className="p-2 pt-1 space-y-1.5 bg-slate-50/80 dark:bg-slate-950/50 border-t border-slate-100 dark:border-slate-800">
-                        {group.lots.map((lot) => renderCompactMobileCard(lot, true))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
+        {!isDesktop && (
+          <>
+            <ul className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50/70 dark:bg-slate-950/30">
+              {mobileLots.map(renderCompactMobileCard)}
             </ul>
-          )}
-        </div>}
+
+            {remainingMobileLots > 0 && (
+              <div className="p-3 bg-slate-50/70 dark:bg-slate-950/30 border-t border-slate-200/60 dark:border-slate-800 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileLimit((prev) => prev + MOBILE_INITIAL_STEP)}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors"
+                >
+                  Show {Math.min(MOBILE_INITIAL_STEP, remainingMobileLots)} More ({remainingMobileLots} left)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileLimit(visibleLots.length)}
+                  className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs"
+                >
+                  Show All
+                </button>
+              </div>
+            )}
+          </>
+        )}
 
         {isDesktop && <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto">
           <table className="w-full text-left border-collapse">
@@ -768,10 +598,9 @@ export default function PlanterTableView({
                   lot.contactNumber &&
                   String(lot.contactNumber).trim() !== '' &&
                   String(lot.contactNumber).toLowerCase() !== 'not provided';
-                const tonsVal = lot.tonsNetCane ?? lot.tons_net_cane;
-                const lkgVal = lot.lkgTc ?? lot.lkg_tc;
-                const hasTons = hasNumber(tonsVal);
-                const hasLkg = hasNumber(lkgVal);
+                const { tonsNetCane: tonsVal, lkgTc: lkgVal } = getTableLotProduction(lot);
+                const hasTons = tonsVal !== null;
+                const hasLkg = lkgVal !== null;
                 const prog = Number(lot.harvestProgress) || 0;
                 const cutHa = Number(lot.harvestedAreaHa) || 0;
 
@@ -980,6 +809,16 @@ export default function PlanterTableView({
               <option value={30}>30 rows</option>
               <option value="ALL">All rows</option>
             </select>
+          </div>
+
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+            <span>All matching lots</span>
+            <span className="tabular-nums">
+              Net cane <strong>{production.totalTons === null ? '—' : `${formatNumber(production.totalTons, 2)} MT`}</strong>
+            </span>
+            <span className="tabular-nums">
+              Weighted LKG/TC <strong>{production.lkgTc === null ? '—' : formatNumber(production.lkgTc, 3)}</strong>
+            </span>
           </div>
 
           {totalPages > 1 && (

@@ -1,0 +1,108 @@
+.planter-analytics {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.planter-analytics-donut {
+  inline-size: clamp(8rem, 32vw, 11rem);
+  aspect-ratio: 1;
+  padding: clamp(0.5rem, 1.5vw, 0.875rem);
+}
+
+.planter-analytics-percentage {
+  font-size: 1.5rem;
+}
+
+@media (min-width: 1024px) and (min-height: 720px) and (max-height: 840px) {
+  .planter-analytics-ranking,
+  .planter-analytics-area {
+    padding: 0.75rem;
+  }
+
+  .planter-analytics-ranking ol {
+    gap: 0.375rem;
+    padding-top: 0.5rem;
+  }
+}
+
+@media (min-width: 1024px) and (min-height: 720px) {
+  .planter-analytics {
+    display: flex;
+    overflow: clip;
+  }
+
+  .planter-analytics-workspace {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .planter-analytics-content {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .planter-analytics-panels {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .planter-analytics-charts {
+    align-self: stretch;
+    min-height: 0;
+  }
+
+  .planter-analytics-area {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .planter-analytics-area-body {
+    flex: 1;
+    flex-wrap: nowrap;
+    min-height: 0;
+    container-type: size;
+  }
+
+  .planter-analytics-donut {
+    inline-size: clamp(4.5rem, calc(55dvh - 20rem), 14rem);
+    padding: 0.5rem;
+  }
+
+  @supports (width: 1cqh) {
+    .planter-analytics-donut {
+      inline-size: min(14rem, 100cqh, 45cqw);
+      padding: clamp(0.375rem, 7cqh, 1rem);
+    }
+
+    .planter-analytics-percentage {
+      font-size: clamp(0.875rem, 16cqh, 2rem);
+    }
+  }
+
+  .planter-analytics-directory {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .planter-analytics-rows {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .planter-analytics-columns {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}

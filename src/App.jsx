@@ -33,6 +33,7 @@ import KpiStrip from './components/KpiStrip';
 import NeedsAttentionPanel from './components/NeedsAttentionPanel';
 import FilterToolbar from './components/FilterToolbar';
 import PlanterTableView from './components/PlanterTableView';
+import PlanterAnalytics from './components/PlanterAnalytics';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
@@ -621,7 +622,7 @@ export default function App({ session, user, isReadOnly = false }) {
   };
 
   const handleViewModeChange = useCallback((mode) => {
-    // Merge mode only makes sense on the map; never leave it armed in the table view.
+    // Merge mode only makes sense on the map.
     if (mode !== 'map') {
       setIsMergeMode(false);
       setMergeSelectedIds([]);
@@ -999,7 +1000,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setIsNewLotModalOpen(true);
   };
 
-  const handleSaveDispatch = async (lotId, dispatchData) => {
+  const handleSaveDispatch = async (lotId, dispatchData, harvestLogMessage) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
@@ -1033,7 +1034,7 @@ export default function App({ session, user, isReadOnly = false }) {
       setPendingOps(nextQueue);
       showToast(
         'warning',
-        `Harvest Date Pending (${lotId})`,
+        `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Pending (${lotId})`,
         `${res.error}. Queued for automatic retry.`
       );
       return res;
@@ -1046,10 +1047,10 @@ export default function App({ session, user, isReadOnly = false }) {
     );
     showToast(
       'success',
-      'Planned Harvest Date Saved',
-      dispatchData?.scheduledDate
+      harvestLogMessage ? 'Harvest Log Updated' : 'Planned Harvest Date Saved',
+      harvestLogMessage ?? (dispatchData?.scheduledDate
         ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
-        : `${lotId} harvest date cleared.`
+        : `${lotId} harvest date cleared.`)
     );
     return res;
   };
@@ -1116,7 +1117,8 @@ export default function App({ session, user, isReadOnly = false }) {
     <div
       className={
         'flex flex-col bg-slate-50 text-slate-900 transition-colors ' +
-        'cane-app-shell h-[100dvh] overflow-hidden' + (viewMode === 'map' ? ' cane-app-map' : '')
+        'cane-app-shell h-[100dvh] overflow-hidden' +
+        (viewMode === 'map' ? ' cane-app-map' : ' cane-app-workspace')
       }
     >
       <Navbar
@@ -1146,7 +1148,7 @@ export default function App({ session, user, isReadOnly = false }) {
         onSelectLot={openLotDetails}
       />
 
-      {!isReadOnly && viewMode === 'table' && (isOfflineCopy || pendingOps.length > 0) && (
+      {!isReadOnly && viewMode !== 'map' && (isOfflineCopy || pendingOps.length > 0) && (
         <div className="bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800 px-3 sm:px-6 lg:px-8 py-2 text-xs">
           <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
@@ -1478,7 +1480,7 @@ export default function App({ session, user, isReadOnly = false }) {
         </main>
       )}
 
-      {viewMode !== 'map' && (
+      {viewMode === 'table' && (
         <main className="flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-col gap-2.5 overflow-y-auto lg:overflow-hidden">
           <div className="shrink-0">
             <KpiStrip
@@ -1531,6 +1533,21 @@ export default function App({ session, user, isReadOnly = false }) {
             />
           )}
         </main>
+      )}
+
+      {viewMode === 'analytics' && (
+        <PlanterAnalytics
+          lots={filteredLots}
+          cities={cities}
+          associations={associations}
+          city={cityFilter === 'ALL' ? '' : cityFilter}
+          association={associationFilter === 'ALL' ? '' : associationFilter}
+          onCityChange={(value) => setCityFilter(value || 'ALL')}
+          onAssociationChange={(value) => setAssociationFilter(value || 'ALL')}
+          hasTableSearchOrStatus={Boolean(searchQuery || statusFilter !== 'ALL')}
+          isLoading={isLoading}
+          onSelectLot={openLotDetails}
+        />
       )}
 
       {viewMode === 'table' && (
