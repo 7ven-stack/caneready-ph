@@ -1347,6 +1347,7 @@ export default function ParcelMapView({
   const [searchedPin, setSearchedPin] = useState(null);
 
   const [activePopupLotId, setActivePopupLotId] = useState(null);
+  const [mapReport, setMapReport] = useState(null);
   const [holesTick, setHolesTick] = useState(0);
   useEffect(() => {
     const bump = () => setHolesTick((t) => t + 1);
