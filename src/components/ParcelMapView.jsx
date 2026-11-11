@@ -10,6 +10,7 @@ import {
   ChevronsUpDown,
   Compass,
   Crosshair,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -39,6 +40,7 @@ import {
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
+import { downloadKml } from '../utils/kmlExporter.js';
 import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
@@ -288,13 +290,17 @@ const PolygonNodeIcon = React.memo(function PolygonNodeIcon({
   );
 });
 
+function isPolygonRing(ring) {
+  return Array.isArray(ring) && ring.length >= 3;
+}
+
+function getStoredLotBoundary(lot) {
+  return [lot.coordinates, lot.polygon].find(isPolygonRing);
+}
+
 function getLotCoordinates(lot, index) {
-  if (lot.coordinates && Array.isArray(lot.coordinates) && lot.coordinates.length >= 3) {
-    return lot.coordinates;
-  }
-  if (lot.polygon && Array.isArray(lot.polygon) && lot.polygon.length >= 3) {
-    return lot.polygon;
-  }
+  const boundary = getStoredLotBoundary(lot);
+  if (boundary) return boundary;
   const lat = Number(lot.latitude) || 10.8185;
   const lng = Number(lot.longitude) || 123.0145;
   const areaHa = Math.max(0.5, Number(lot.areaHa) || 6);
@@ -314,7 +320,7 @@ function isMultiRingLot(lot) {
 
 function getLotRings(lot, index) {
   if (isMultiRingLot(lot)) {
-    const rings = lot.multiCoordinates.filter((r) => Array.isArray(r) && r.length >= 3);
+    const rings = lot.multiCoordinates.filter(isPolygonRing);
     if (rings.length > 1) return rings;
   }
   return [getLotCoordinates(lot, index)];
@@ -355,6 +361,12 @@ function ringsToLatLngsWithHoles(rings, holes) {
     rings[0],
     ...validHoles.filter((hole) => hole.some(([lat, lng]) => ringHasPoint(rings[0], Number(lat), Number(lng)))),
   ];
+}
+
+function getPolygonsWithHoles(rings, holes) {
+  const geometry = ringsToLatLngsWithHoles(rings, holes);
+  if (rings.length > 1) return geometry;
+  return [Array.isArray(geometry[0]?.[0]) ? geometry : [geometry]];
 }
 
 function getRingsBounds(rings) {
@@ -1982,11 +1994,7 @@ export default function ParcelMapView({
     const holesMap = getSavedHolesMap();
     const parcels = selectedLots.map((lot) => {
       const rings = getLotRings(lot, lots.indexOf(lot));
-      const geometry = ringsToLatLngsWithHoles(rings, lot.holes ?? holesMap[String(lot.id)] ?? []);
-      const polygons = rings.length > 1
-        ? geometry
-        : [Array.isArray(geometry[0]?.[0]) ? geometry : [geometry]];
-      return { lot, polygons };
+      return { lot, polygons: getPolygonsWithHoles(rings, lot.holes ?? holesMap[String(lot.id)]) };
     });
     selectedKmlPolygons.forEach((feature) => {
       parcels.push({
@@ -1995,6 +2003,45 @@ export default function ParcelMapView({
       });
     });
     if (parcels.length) setMapReport({ parcels });
+  };
+
+  const hasKmlExportSelection = Boolean(multiSelectionSummary || activePopupLot || activeKmlFeature);
+  const kmlExportLabel = hasKmlExportSelection ? 'Export KML (selected features)' : 'Export KML (all unhidden features)';
+
+  const handleExportKml = () => {
+    const selectedLots = multiSelectionSummary?.selectedLots ??
+      (hasKmlExportSelection ? [activePopupLot].filter(Boolean) : lots.filter((lot) => !hiddenLotSet.has(lot.id)));
+    const selectedImports = multiSelectionSummary?.selectedKmls ??
+      (hasKmlExportSelection ? [activeKmlFeature].filter(Boolean) : importedFeatures.filter((feature) => !hiddenKmlSet.has(feature.id)));
+    const holesMap = getSavedHolesMap();
+    const features = [];
+
+    for (const lot of selectedLots) {
+      const parts = Array.isArray(lot.multiCoordinates) ? lot.multiCoordinates.filter(isPolygonRing) : [];
+      const rings = parts.length ? parts : [getStoredLotBoundary(lot)].filter(Boolean);
+      if (rings.length === 0) continue;
+      features.push({
+        name: [lot.id, lot.planter, lot.hacienda].filter(Boolean).join(' · '),
+        folder: 'Registered lots',
+        polygons: getPolygonsWithHoles(rings, lot.holes ?? holesMap[String(lot.id)]),
+      });
+    }
+    for (const feature of selectedImports) {
+      const geometry = feature.type === 'point'
+        ? { point: [feature.latitude, feature.longitude] }
+        : { polygons: [[feature.coordinates]] };
+      features.push({ name: feature.name, folder: feature.folder || 'Imported features', ...geometry });
+    }
+
+    if (!features.length) {
+      alert('There are no parcel boundaries or points to export.');
+      return;
+    }
+    try {
+      downloadKml(features, hasKmlExportSelection ? 'caneready-selection.kml' : 'caneready-map.kml');
+    } catch (error) {
+      alert('Could not export KML. ' + error.message);
+    }
   };
 
   const clearMultiSelection = useCallback(() => {
@@ -4194,7 +4241,7 @@ export default function ParcelMapView({
         )}
 
         {/* Right: Basemap, topology and drawing groups */}
-        <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 sm:ml-auto md:overflow-x-auto xl:overflow-visible">
+        <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
           {canExportMapReport && (
             <button
               type="button"
@@ -4274,7 +4321,7 @@ export default function ParcelMapView({
             </div>
           )}
 
-          {/* Group 3: Import & Draw Actions */}
+          {/* Group 3: File & Draw Actions */}
           {!isReadOnly && (
             <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-1 shrink-0">
               <input
@@ -4295,6 +4342,17 @@ export default function ParcelMapView({
               >
                 <Upload className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden md:inline">Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportKml}
+                disabled={isMergeMode || mapMode !== 'view' || Boolean(importStatus) || (!lots.length && !importedFeatures.length)}
+                title={kmlExportLabel}
+                aria-label={kmlExportLabel}
+                className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">Export KML</span>
               </button>
 
               {!isPhone && drawButton}
