@@ -163,7 +163,7 @@ function layoutReportTitle(ctx, [title, subtitle]) {
   }
 }
 
-function drawPhoto(ctx, photo, index, { halfSize, centerY, headerOffset }) {
+function layoutPhoto(photo, index, headerOffset) {
   const frameWidth = 380;
   const frameHeight = 360;
   const right = WIDTH - frameWidth - 26;
@@ -174,8 +174,18 @@ function drawPhoto(ctx, photo, index, { halfSize, centerY, headerOffset }) {
   const ratio = Math.min(frameWidth / photo.naturalWidth, frameHeight / photo.naturalHeight);
   const width = photo.naturalWidth * ratio;
   const height = photo.naturalHeight * ratio;
-  const x = frameX + (frameWidth - width) / 2;
-  const y = frameY + (index >= 2 ? frameHeight - height : 0);
+  return {
+    x: frameX + (frameWidth - width) / 2,
+    y: frameY + (index >= 2 ? frameHeight - height : 0),
+    width,
+    height,
+  };
+}
+
+// Where an arrow sits until the user moves it: from the photo's inner edge toward
+// the parcel, stopping just outside it. Points are fractions (0-1) of the report,
+// so a custom position stays correct at every export resolution.
+function defaultArrow({ x, y, width, height }, index, { halfSize, centerY }) {
   const startX = index % 2 ? x : x + width;
   const startY = y + height / 2;
   const dx = startX - WIDTH / 2;
@@ -183,6 +193,17 @@ function drawPhoto(ctx, photo, index, { halfSize, centerY, headerOffset }) {
   const edge = Math.min((halfSize.x + 16) / Math.abs(dx), (halfSize.y + 16) / Math.abs(dy));
   const endX = WIDTH / 2 + dx * edge;
   const endY = centerY + dy * edge;
+  return {
+    start: { x: startX / WIDTH, y: startY / HEIGHT },
+    end: { x: endX / WIDTH, y: endY / HEIGHT },
+  };
+}
+
+function drawArrow(ctx, { start, end }) {
+  const startX = start.x * WIDTH;
+  const startY = start.y * HEIGHT;
+  const endX = end.x * WIDTH;
+  const endY = end.y * HEIGHT;
   const angle = Math.atan2(endY - startY, endX - startX);
   ctx.beginPath();
   ctx.moveTo(startX, startY);
@@ -198,6 +219,9 @@ function drawPhoto(ctx, photo, index, { halfSize, centerY, headerOffset }) {
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = 5;
   ctx.stroke();
+}
+
+function drawPhoto(ctx, photo, { x, y, width, height }) {
   panel(ctx, x - 4, y - 4, width + 8, height + 8, '#fff');
   ctx.save();
   ctx.beginPath();
@@ -211,7 +235,7 @@ function drawReportLabels(ctx, title, parcelAreaHa, style, entries, cuts) {
   const { lines, size, lineHeight, headerOffset, subtitle } = title;
   const logged = entries.reduce((total, entry) => total + (entry.areaHa ?? 0), 0);
   const exceedsParcelArea = parcelAreaHa > 0 && Math.round(logged * 100) > Math.round(parcelAreaHa * 100);
-  const share = parcelAreaHa > 0 && logged > 0 ? `${(100 * logged / parcelAreaHa).toFixed(1)}%` : '—';
+  const share = parcelAreaHa > 0 ? `${(100 * logged / parcelAreaHa).toFixed(1)}%` : '—';
   const missingCuts = entries.some((entry) => entry.areaHa !== null && !entry.coordinates);
   const notes = [];
   if (exceedsParcelArea) notes.push({ text: 'Logged harvest exceeds parcel area.', color: '#9a3412' });
@@ -229,9 +253,9 @@ function drawReportLabels(ctx, title, parcelAreaHa, style, entries, cuts) {
   if (subtitle) write(ctx, subtitle, 50, 126 + headerOffset, { size: 22, color: '#475569', width: TITLE_WIDTH });
 
   const metrics = [
-    ['Total parcel area', `${parcelAreaHa.toFixed(2)} ha`],
-    ['Logged harvest', logged > 0 ? `${logged.toFixed(2)} ha` : 'No area logged'],
-    ['Logged / parcel area', share],
+    ['Total mapped area', `${parcelAreaHa.toFixed(2)} ha`],
+    ['Total harvested area', `${logged.toFixed(2)} ha`],
+    ['% of area harvested', share],
   ];
   metrics.forEach(([label, value], index) => {
     const x = 740 + index * 272;
@@ -307,17 +331,26 @@ async function setPngDpi(png, dpi) {
   throw new Error('Could not set the PNG print DPI.');
 }
 
-export async function createParcelMapReport({ lot, polygons, parcels, photos, imagery, signal, width = WIDTH, dpi = 96 }) {
+// Loads the imagery and photos once, then returns a render() that can redraw the
+// report quickly with different arrow positions (no tiles are fetched again).
+// Call dispose() when the report is no longer needed.
+export async function prepareParcelMapReport({ lot, polygons, parcels, photos, imagery, signal, width = WIDTH, dpi = 96 }) {
   const selected = [...new Map((parcels ?? [{ lot, polygons }]).map((parcel) => [String(parcel.lot.id), parcel])).values()];
   if (!selected.length) throw new Error('Select at least one plotted area.');
   const allPolygons = selected.flatMap((parcel) => parcel.polygons);
   const parcelAreaHa = sumParcelAreaHa(selected.map(({ lot }) => lot));
   const outputScale = width / WIDTH;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = HEIGHT * outputScale;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot create a map image.');
+  const makeCanvas = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = HEIGHT * outputScale;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('This browser cannot create a map image.');
+    return { canvas, context };
+  };
+  // `base` holds the imagery and parcels; `output` is redrawn from it on every render.
+  const { canvas: base, context: ctx } = makeCanvas();
+  const { canvas, context: out } = makeCanvas();
   ctx.scale(outputScale, outputScale);
   ctx.imageSmoothingQuality = 'high';
 
@@ -326,6 +359,7 @@ export async function createParcelMapReport({ lot, polygons, parcels, photos, im
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   const photoUrls = photos.map((file) => URL.createObjectURL(file));
+  const dispose = () => photoUrls.forEach((url) => URL.revokeObjectURL(url));
   try {
     const [, images] = await Promise.all([
       drawImagery(ctx, view, imagery.url, signal, outputScale),
@@ -355,13 +389,36 @@ export async function createParcelMapReport({ lot, polygons, parcels, photos, im
       ctx.stroke(parcelPath);
     });
 
-    images.forEach((image, index) => drawPhoto(ctx, image, index, view));
-    drawReportLabels(ctx, title, parcelAreaHa, style, entries, cuts);
-    const png = await new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
-    });
-    return await setPngDpi(png, dpi);
+    const layouts = images.map((image, index) => layoutPhoto(image, index, title.headerOffset));
+    const defaultArrows = layouts.map((layout, index) => defaultArrow(layout, index, view));
+
+    // `arrows` is an array of { start, end } points (fractions of the report);
+    // any missing entry falls back to its default position.
+    const render = async (arrows) => {
+      out.setTransform(1, 0, 0, 1, 0, 0);
+      out.drawImage(base, 0, 0);
+      out.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+      out.imageSmoothingQuality = 'high';
+      defaultArrows.forEach((fallback, index) => drawArrow(out, arrows?.[index] ?? fallback));
+      images.forEach((image, index) => drawPhoto(out, image, layouts[index]));
+      drawReportLabels(out, title, parcelAreaHa, style, entries, cuts);
+      const png = await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
+      });
+      return setPngDpi(png, dpi);
+    };
+    return { arrows: defaultArrows, render, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+export async function createParcelMapReport(options) {
+  const report = await prepareParcelMapReport(options);
+  try {
+    return await report.render(options.arrows);
   } finally {
-    photoUrls.forEach((url) => URL.revokeObjectURL(url));
+    report.dispose();
   }
 }

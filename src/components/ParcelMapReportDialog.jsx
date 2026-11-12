@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, Images, LoaderCircle, Map, X } from 'lucide-react';
-import { createParcelMapReport, getMapReportTitle, MAP_REPORT_RESOLUTIONS } from '../utils/parcelMapReport.js';
+import { ChevronDown, Download, Images, LoaderCircle, Map, RotateCcw, X } from 'lucide-react';
+import { getMapReportTitle, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
 
 export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const dialogRef = useRef(null);
@@ -13,10 +13,30 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const [dpi, setDpi] = useState(300);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const reportRef = useRef(null); // { prepared, width, dpi } behind the preview on screen
+  const arrowsRef = useRef(null); // latest arrow positions; source of truth while dragging
+  const versionRef = useRef(0);
+  const renderRef = useRef({ busy: false, queued: false });
+  const stageRef = useRef(null);
+  const [arrows, setArrows] = useState(null);
+  const [defaultArrows, setDefaultArrows] = useState(null);
+  const [stale, setStale] = useState(false); // the PNG does not show the latest arrow positions yet
+  const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     dialogRef.current?.showModal();
-    return () => requestRef.current?.abort();
+    return () => {
+      requestRef.current?.abort();
+      reportRef.current?.prepared.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setStageBox({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(stageRef.current);
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => () => {
@@ -34,12 +54,22 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     const selectPhotos = () => {
       const files = Array.from(input.files);
       setPhotos(files.length <= 4 ? files : []);
-      setPreview(null);
+      discardReport();
       setError(files.length > 4 ? 'Choose up to four photos.' : '');
     };
     input.addEventListener('change', selectPhotos);
     return () => input.removeEventListener('change', selectPhotos);
   }, []);
+
+  function discardReport() {
+    reportRef.current?.prepared.dispose();
+    reportRef.current = null;
+    arrowsRef.current = null;
+    setArrows(null);
+    setDefaultArrows(null);
+    setStale(false);
+    setPreview(null);
+  }
 
   async function generatePreview(event) {
     event.preventDefault();
@@ -55,10 +85,26 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     requestRef.current = request;
     setWorking(true);
     setError('');
+    let prepared = null;
     try {
-      const blob = await createParcelMapReport({ ...report, photos: files, imagery, width, dpi, signal: request.signal });
-      if (!request.signal.aborted) setPreview({ url: URL.createObjectURL(blob), width, dpi });
+      prepared = await prepareParcelMapReport({ ...report, photos: files, imagery, width, dpi, signal: request.signal });
+      // Arrows the user already moved survive a resolution or DPI change.
+      const initial = arrowsRef.current?.length === prepared.arrows.length ? arrowsRef.current : prepared.arrows;
+      const blob = await prepared.render(initial);
+      if (request.signal.aborted) {
+        prepared.dispose();
+        return;
+      }
+      reportRef.current?.prepared.dispose();
+      reportRef.current = { prepared, width, dpi };
+      arrowsRef.current = initial;
+      versionRef.current = 0;
+      setArrows(initial);
+      setDefaultArrows(prepared.arrows);
+      setStale(false);
+      setPreview({ url: URL.createObjectURL(blob), width, dpi });
     } catch (err) {
+      prepared?.dispose();
       if (!request.signal.aborted) setError(err.message || 'Could not generate the map report.');
     } finally {
       requestRef.current = null;
@@ -67,10 +113,54 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     }
   }
 
+  // Re-draws the PNG with the latest arrows. Only one render runs at a time;
+  // changes that arrive meanwhile are folded into one follow-up render.
+  async function applyArrows() {
+    const state = renderRef.current;
+    if (state.busy) {
+      state.queued = true;
+      return;
+    }
+    state.busy = true;
+    try {
+      do {
+        state.queued = false;
+        const current = reportRef.current;
+        if (!current) break;
+        const version = versionRef.current;
+        const blob = await current.prepared.render(arrowsRef.current);
+        if (reportRef.current !== current) break;
+        setPreview({ url: URL.createObjectURL(blob), width: current.width, dpi: current.dpi });
+        if (versionRef.current === version) setStale(false);
+      } while (state.queued);
+    } catch (err) {
+      setError(err.message || 'Could not update the arrows.');
+      setStale(false);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function setArrowPositions(next) {
+    versionRef.current += 1;
+    arrowsRef.current = next;
+    setArrows(next);
+    setStale(true);
+  }
+
+  function moveArrow(index, arrow) {
+    setArrowPositions(arrowsRef.current.map((current, position) => (position === index ? arrow : current)));
+  }
+
+  function resetArrows() {
+    setArrowPositions(defaultArrows);
+    applyArrows();
+  }
+
   function clearPhotos() {
     photoInputRef.current.value = '';
     setPhotos([]);
-    setPreview(null);
+    discardReport();
     setError('');
   }
 
@@ -80,6 +170,18 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const select = 'mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900';
   const previewMatchesSettings = preview?.width === width && preview.dpi === dpi;
   const dimensions = MAP_REPORT_RESOLUTIONS.find((size) => size.width === (preview?.width ?? width));
+  // Largest box with the report's aspect ratio that fits the preview area (minus 12px padding).
+  const aspect = dimensions.width / dimensions.height;
+  const stageWidth = Math.max(0, Math.min(stageBox.width - 24, (stageBox.height - 24) * aspect));
+  const stageHeight = stageWidth / aspect;
+  const arrowsEdited = Boolean(preview && arrows && defaultArrows && JSON.stringify(arrows) !== JSON.stringify(defaultArrows));
+  const previewMessage = preview && !previewMatchesSettings
+    ? 'Generate a new preview to apply your settings.'
+    : stale
+      ? 'Updating arrows…'
+      : preview && arrows?.length > 0
+        ? 'Drag a dot to move an arrow end, or drag the line to move it whole. Arrow keys nudge a focused dot.'
+        : '';
   const parcels = report.parcels ?? [report];
   const reportTitle = getMapReportTitle(parcels);
   const fileTitle = reportTitle.join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
@@ -177,13 +279,25 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
           </form>
 
           <section aria-labelledby="parcel-report-preview-title" className="flex min-h-0 min-w-0 flex-col gap-2 bg-slate-100 px-4 py-2.5 sm:gap-3 sm:p-5 dark:bg-slate-950">
-            <div className="flex shrink-0 items-baseline justify-between gap-2">
+            <div className="flex shrink-0 items-center justify-between gap-2">
               <h3 id="parcel-report-preview-title" className="text-sm font-semibold">Preview</h3>
-              <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">{dimensions.width} × {dimensions.height} px</p>
+              <div className="flex items-center gap-2">
+                {arrowsEdited && (
+                  <button type="button" onClick={resetArrows} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-800 hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-slate-800">
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Reset arrows
+                  </button>
+                )}
+                <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">{dimensions.width} × {dimensions.height} px</p>
+              </div>
             </div>
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
+            <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
               {preview ? (
-                <img src={preview.url} alt="Plotted area report preview" className="absolute inset-0 h-full w-full object-contain p-2 sm:p-3" />
+                <div className="relative shrink-0" style={{ width: stageWidth, height: stageHeight }}>
+                  <img src={preview.url} alt="Plotted area report preview" draggable={false} className="block h-full w-full select-none" />
+                  {arrows?.length > 0 && (
+                    <ArrowEditor arrows={arrows} showGuides={stale} onMove={moveArrow} onCommit={applyArrows} />
+                  )}
+                </div>
               ) : (
                 <div role="status" className="flex flex-col items-center gap-2 px-4 text-center text-xs text-slate-600 sm:text-sm dark:text-slate-300">
                   {working ? (
@@ -199,9 +313,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
               {error ? (
                 <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>
               ) : (
-                <p role="status" className="text-slate-600 dark:text-slate-300">
-                  {preview && !previewMatchesSettings && 'Generate a new preview to apply your settings.'}
-                </p>
+                <p role="status" className="text-slate-600 dark:text-slate-300">{previewMessage}</p>
               )}
             </div>
           </section>
@@ -211,7 +323,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
           <button type="submit" form="parcel-report-form" disabled={working} className={button + ' min-w-0 flex-1 sm:min-w-40 sm:flex-none' + (previewMatchesSettings ? secondaryButton : primaryButton)}>
             {working ? 'Generating…' : 'Generate preview'}
           </button>
-          {previewMatchesSettings ? (
+          {previewMatchesSettings && !stale ? (
             <a href={preview.url} download={fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png'} className={button + ' min-w-0 flex-1 bg-emerald-700 text-white hover:bg-emerald-800 sm:min-w-40 sm:flex-none dark:bg-emerald-600 dark:hover:bg-emerald-500'}>
               <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> Download PNG
             </a>
@@ -223,5 +335,101 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
         </footer>
       </div>
     </dialog>
+  );
+}
+
+const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
+const NUDGE = 0.002; // fraction of the report per key press (x5 with Shift)
+
+// Draggable arrow ends drawn over the preview. Points are fractions (0-1) of the
+// report, so they map 1:1 onto the exported PNG at any resolution.
+function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
+  const svgRef = useRef(null);
+  const dragRef = useRef(null);
+
+  function pointerPosition(event) {
+    const rect = svgRef.current.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+  }
+
+  function beginDrag(event, index, part) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = { pointerId: event.pointerId, index, part, origin: pointerPosition(event), arrow: arrows[index] };
+  }
+
+  function drag(event) {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const point = pointerPosition(event);
+    const { start, end } = state.arrow;
+    if (state.part === 'body') {
+      const dx = clamp(point.x - state.origin.x, -Math.min(start.x, end.x), 1 - Math.max(start.x, end.x));
+      const dy = clamp(point.y - state.origin.y, -Math.min(start.y, end.y), 1 - Math.max(start.y, end.y));
+      onMove(state.index, { start: { x: start.x + dx, y: start.y + dy }, end: { x: end.x + dx, y: end.y + dy } });
+    } else {
+      onMove(state.index, { ...state.arrow, [state.part]: { x: clamp(point.x), y: clamp(point.y) } });
+    }
+  }
+
+  function endDrag(event) {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    onCommit();
+  }
+
+  function nudge(event, index, part) {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const size = event.shiftKey ? NUDGE * 5 : NUDGE;
+    const arrow = arrows[index];
+    const point = arrow[part];
+    onMove(index, { ...arrow, [part]: { x: clamp(point.x + step[0] * size), y: clamp(point.y + step[1] * size) } });
+    onCommit();
+  }
+
+  const percent = (value) => `${value * 100}%`;
+  const dragEvents = { onPointerMove: drag, onPointerUp: endDrag, onPointerCancel: endDrag };
+
+  return (
+    <svg ref={svgRef} role="group" aria-label="Photo arrows" className="absolute inset-0 h-full w-full touch-none overflow-visible">
+      {arrows.map(({ start, end }, index) => (
+        <g key={index}>
+          {showGuides && (
+            <line x1={percent(start.x)} y1={percent(start.y)} x2={percent(end.x)} y2={percent(end.y)} stroke="#f59e0b" strokeWidth="2" strokeDasharray="6 6" pointerEvents="none" />
+          )}
+          <line
+            x1={percent(start.x)}
+            y1={percent(start.y)}
+            x2={percent(end.x)}
+            y2={percent(end.y)}
+            stroke="transparent"
+            strokeWidth="24"
+            strokeLinecap="round"
+            className="cursor-move"
+            onPointerDown={(event) => beginDrag(event, index, 'body')}
+            {...dragEvents}
+          />
+          {[['start', start, 'tail'], ['end', end, 'tip']].map(([part, point, name]) => (
+            <g
+              key={part}
+              tabIndex={0}
+              role="button"
+              aria-label={`Photo ${index + 1} arrow ${name}. Use the arrow keys to move it.`}
+              className="group cursor-grab outline-none active:cursor-grabbing"
+              onPointerDown={(event) => beginDrag(event, index, part)}
+              onKeyDown={(event) => nudge(event, index, part)}
+              {...dragEvents}
+            >
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="18" fill="transparent" />
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="10" fill="rgba(15, 23, 42, .45)" pointerEvents="none" />
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="7" fill={part === 'end' ? '#f59e0b' : '#fff'} stroke={part === 'end' ? '#fff' : '#f59e0b'} strokeWidth="3" pointerEvents="none" />
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="14" fill="none" stroke="#0ea5e9" strokeWidth="2.5" pointerEvents="none" className="opacity-0 group-focus-visible:opacity-100" />
+            </g>
+          ))}
+        </g>
+      ))}
+    </svg>
   );
 }
