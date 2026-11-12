@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, Images, LoaderCircle, Map, RotateCcw, X } from 'lucide-react';
 import { getMapReportTitle, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
 
+// Chrome, Edge and Opera can ask where to save a file; other browsers fall back to a normal download.
+const canPickLocation = typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+
 export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const dialogRef = useRef(null);
   const photoInputRef = useRef(null);
@@ -20,6 +23,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const stageRef = useRef(null);
   const [arrows, setArrows] = useState(null);
   const [defaultArrows, setDefaultArrows] = useState(null);
+  const [savedAs, setSavedAs] = useState('');
   const [stale, setStale] = useState(false); // the PNG does not show the latest arrow positions yet
   const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
@@ -42,6 +46,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   useEffect(() => () => {
     if (preview) URL.revokeObjectURL(preview.url);
   }, [preview]);
+
+  useEffect(() => setSavedAs(''), [preview]);
 
   useEffect(() => {
     const urls = photos.map((file) => ({ name: file.name, url: URL.createObjectURL(file) }));
@@ -157,6 +163,28 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     applyArrows();
   }
 
+  // Opens the system "Save as" dialog so the user picks the folder and file name.
+  // The browser remembers the last folder used for this dialog.
+  async function saveReport() {
+    setError('');
+    try {
+      const handle = await window.showSaveFilePicker({
+        id: 'parcel-report',
+        startIn: 'downloads',
+        suggestedName: downloadName,
+        types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
+      });
+      const blob = await (await fetch(preview.url)).blob();
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      setSavedAs(handle.name);
+    } catch (err) {
+      if (err.name === 'AbortError') return; // the user closed the dialog
+      setError(err.message || 'Could not save the file.');
+    }
+  }
+
   function clearPhotos() {
     photoInputRef.current.value = '';
     setPhotos([]);
@@ -179,12 +207,17 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     ? 'Generate a new preview to apply your settings.'
     : stale
       ? 'Updating arrows…'
-      : preview && arrows?.length > 0
+      : savedAs
+        ? `Saved as ${savedAs}.`
+        : preview && arrows?.length > 0
         ? 'Drag a dot to move an arrow end, or drag the line to move it whole. Arrow keys nudge a focused dot.'
         : '';
   const parcels = report.parcels ?? [report];
   const reportTitle = getMapReportTitle(parcels);
   const fileTitle = reportTitle.join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
+  const downloadName = fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png';
+  const downloadLabel = canPickLocation ? 'Save PNG as…' : 'Download PNG';
+  const downloadClass = button + ' min-w-0 flex-1 bg-emerald-700 text-white hover:bg-emerald-800 sm:min-w-40 sm:flex-none dark:bg-emerald-600 dark:hover:bg-emerald-500';
   return (
     <dialog
       ref={dialogRef}
@@ -324,12 +357,18 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             {working ? 'Generating…' : 'Generate preview'}
           </button>
           {previewMatchesSettings && !stale ? (
-            <a href={preview.url} download={fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png'} className={button + ' min-w-0 flex-1 bg-emerald-700 text-white hover:bg-emerald-800 sm:min-w-40 sm:flex-none dark:bg-emerald-600 dark:hover:bg-emerald-500'}>
-              <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> Download PNG
-            </a>
+            canPickLocation ? (
+              <button type="button" onClick={saveReport} className={downloadClass}>
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
+              </button>
+            ) : (
+              <a href={preview.url} download={downloadName} className={downloadClass}>
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
+              </a>
+            )
           ) : (
             <button type="button" disabled className={button + secondaryButton + ' min-w-0 flex-1 sm:min-w-40 sm:flex-none'}>
-              <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> Download PNG
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
             </button>
           )}
         </footer>
