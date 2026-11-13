@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -25,6 +25,7 @@ import {
   harvestPayloadFromPicker,
   formatWeekRange,
   normalizeHarvestEntries,
+  getHarvestPlanSummary,
 } from '../utils/caneCalculations';
 import { hasLotCuts } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
@@ -259,6 +260,7 @@ export default function LotInspectorDrawer({
   const lat = Number(renderedLot.latitude);
   const lng = Number(renderedLot.longitude);
   const geometryLocked = hasLotCuts(renderedLot);
+  const planSummary = getHarvestPlanSummary(renderedLot);
 
   const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
   const isHistoryTab = activeTab === 'dispatch';
@@ -624,18 +626,38 @@ export default function LotInspectorDrawer({
                 <div>
                   <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                     <Calendar className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                    Planned harvest
+                    {planSummary.heading}
                   </h3>
-                  <p className="mt-1 text-base font-bold text-slate-900 dark:text-white">{planText(renderedLot)}</p>
+                  <p className="mt-1 text-base font-bold text-slate-900 dark:text-white">
+                    {planSummary.phase === 'planned' ? planText(renderedLot) : planSummary.value}
+                  </p>
+                  {planSummary.phase !== 'planned' && planSummary.note && (
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      {planSummary.unplanned && (
+                        <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                          Unplanned
+                        </span>
+                      )}
+                      <span>{planSummary.note}</span>
+                    </p>
+                  )}
                 </div>
                 {!isReadOnly && (
                   <button
                     type="button"
                     aria-expanded={isScheduleOpen}
                     onClick={isScheduleOpen ? () => setIsScheduleOpen(false) : handleOpenSchedule}
-                    className={BTN_SECONDARY}
+                    className={
+                      planSummary.canSchedule
+                        ? BTN_SECONDARY
+                        : 'inline-flex min-h-10 items-center rounded-lg px-2 text-xs font-semibold text-emerald-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:text-emerald-400'
+                    }
                   >
-                    {renderedLot.plannedHarvestDate ? 'Reschedule' : 'Set harvest date'}
+                    {!planSummary.canSchedule
+                      ? 'Edit plan'
+                      : renderedLot.plannedHarvestDate
+                        ? 'Reschedule'
+                        : 'Set harvest date'}
                   </button>
                 )}
               </div>

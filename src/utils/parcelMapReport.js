@@ -1,5 +1,5 @@
 import L from 'leaflet';
-import { getStatusStyles, normalizeHarvestEntries, sumParcelAreaHa } from './caneCalculations.js';
+import { getCanonicalStatusBucket, getStatusStyles, normalizeHarvestEntries, sumParcelAreaHa } from './caneCalculations.js';
 
 const WIDTH = 1600;
 const HEIGHT = 1132;
@@ -94,6 +94,30 @@ async function drawImagery(ctx, view, urlTemplate, signal, outputScale) {
   }
   ctx.fillStyle = 'rgba(15, 23, 42, .15)';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
+}
+
+// Same buckets and colors as the live map (getStatusStyles), listed in a fixed order.
+const STATUS_LEGEND = [
+  ['Harvest Due', 'Due for harvest'],
+  ['Partially Harvested', 'Partially harvested'],
+  ['Upcoming', 'Upcoming harvest'],
+  ['Planned Later', 'Scheduled later'],
+  ['No Date Set', 'Unscheduled'],
+  ['Fully Harvested', 'Fully harvested'],
+];
+
+// One legend entry per harvest status that actually appears in this report.
+function buildStatusLegend(parcels) {
+  const counts = new Map();
+  for (const { lot } of parcels) {
+    const bucket = getCanonicalStatusBucket(lot.status);
+    counts.set(bucket, (counts.get(bucket) || 0) + 1);
+  }
+  return STATUS_LEGEND.filter(([bucket]) => counts.has(bucket)).map(([bucket, label]) => ({
+    label,
+    count: counts.get(bucket),
+    style: getStatusStyles(bucket),
+  }));
 }
 
 function polygonPath(rings, project) {
@@ -231,7 +255,7 @@ function drawPhoto(ctx, photo, { x, y, width, height }) {
   ctx.restore();
 }
 
-function drawReportLabels(ctx, title, parcelAreaHa, style, entries, cuts) {
+function drawReportLabels(ctx, title, parcelAreaHa, legend, entries, cuts, parcelCount) {
   const { lines, size, lineHeight, headerOffset, subtitle } = title;
   const logged = entries.reduce((total, entry) => total + (entry.areaHa ?? 0), 0);
   const exceedsParcelArea = parcelAreaHa > 0 && Math.round(logged * 100) > Math.round(parcelAreaHa * 100);
@@ -266,25 +290,47 @@ function drawReportLabels(ctx, title, parcelAreaHa, style, entries, cuts) {
     write(ctx, value, x + 18, metricY + 70, { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: 222 });
   });
 
-  const legendHeight = 83 + (cuts.length ? 31 : 0) + notes.length * 31;
+  // Legend: one row per harvest status shown on the map (+ mapped cuts), two columns when crowded.
+  const items = [
+    ...legend.map(({ label, count, style }) => ({
+      kind: 'status',
+      style,
+      text: parcelCount > 1 ? `${label} · ${count} ${count === 1 ? 'plot' : 'plots'}` : label,
+    })),
+    ...(cuts.length ? [{ kind: 'cut', text: 'Mapped harvest cut' }] : []),
+  ];
+  const columns = items.length > 3 ? 2 : 1;
+  const perColumn = Math.ceil(items.length / columns);
+  const panelWidth = columns === 2 ? 600 : 500;
+  const panelX = 800 - panelWidth / 2;
+  const left = panelX + 24;
+  const columnWidth = (panelWidth - 48) / columns;
+  const legendHeight = 52 + (perColumn + notes.length) * 31;
   ctx.save();
   ctx.translate(0, headerOffset);
-  panel(ctx, 550, 172, 500, legendHeight, '#ffffff');
-  write(ctx, 'Map legend', 574, 203, { size: 21, bold: true, color: '#064e3b' });
-  ctx.fillStyle = style.polygonFill;
-  ctx.fillRect(574, 219, 27, 17);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = style.polygonStroke;
-  ctx.strokeRect(574, 219, 27, 17);
-  write(ctx, 'Plotted parcel boundary', 614, 235, { size: 20, color: '#0f172a' });
-  if (cuts.length) {
-    const swatch = new Path2D();
-    swatch.rect(574, 250, 27, 17);
-    drawHatch(ctx, swatch, swatch);
-    write(ctx, 'Mapped harvest cut', 614, 266, { size: 20, color: '#0f172a' });
-  }
+  panel(ctx, panelX, 172, panelWidth, legendHeight, '#ffffff');
+  write(ctx, 'Map legend', left, 203, { size: 21, bold: true, color: '#064e3b' });
+  write(ctx, 'Plot color shows harvest status', left + 125, 203, { size: 16, color: '#64748b', width: panelWidth - 173 });
+  items.forEach((item, index) => {
+    const x = left + Math.floor(index / perColumn) * columnWidth;
+    const baseline = 235 + (index % perColumn) * 31;
+    if (item.kind === 'cut') {
+      const swatch = new Path2D();
+      swatch.rect(x, baseline - 16, 27, 17);
+      drawHatch(ctx, swatch, swatch);
+    } else {
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = item.style.polygonFill;
+      ctx.fillRect(x, baseline - 16, 27, 17);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = item.style.polygonStroke;
+      ctx.strokeRect(x, baseline - 16, 27, 17);
+    }
+    write(ctx, item.text, x + 40, baseline, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+  });
   notes.forEach(({ text, color }, index) => {
-    write(ctx, text, 574, 266 + (index + Number(cuts.length > 0)) * 31, { size: 17, color, width: 452 });
+    write(ctx, text, left, 235 + (perColumn + index) * 31, { size: 17, color, width: panelWidth - 48 });
   });
   ctx.restore();
 
@@ -365,12 +411,11 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       drawImagery(ctx, view, imagery.url, signal, outputScale),
       Promise.all(photoUrls.map((url, index) => loadImage(url, signal, `Photo ${index + 1} could not be opened. Try a JPG or PNG file.`))),
     ]);
-    const style = selected.length === 1
-      ? getStatusStyles(selected[0].lot.status)
-      : { polygonFill: '#10b981', polygonStroke: '#059669' };
+    const legend = buildStatusLegend(selected);
     const entries = [];
     const cuts = [];
     selected.forEach((parcel) => {
+      const style = getStatusStyles(parcel.lot.status);
       const parcelPath = polygonPath(parcel.polygons.flat(), view.project);
       const harvestEntries = normalizeHarvestEntries(parcel.lot.harvestEntries);
       const parcelCuts = harvestEntries.filter((entry) => entry.coordinates);
@@ -401,7 +446,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       out.imageSmoothingQuality = 'high';
       defaultArrows.forEach((fallback, index) => drawArrow(out, arrows?.[index] ?? fallback));
       images.forEach((image, index) => drawPhoto(out, image, layouts[index]));
-      drawReportLabels(out, title, parcelAreaHa, style, entries, cuts);
+      drawReportLabels(out, title, parcelAreaHa, legend, entries, cuts, selected.length);
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
       });

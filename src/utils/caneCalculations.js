@@ -203,6 +203,112 @@ export function describeHarvestPlan({ scheduledDate, precision, week } = {}) {
   return formatHarvestDateReadable(scheduledDate);
 }
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+function parseIsoDay(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+function daysBetween(later, earlier) {
+  return Math.round((later.getTime() - earlier.getTime()) / MS_PER_DAY);
+}
+
+function formatDayCount(n) {
+  return n === 1 ? '1 day' : `${n} days`;
+}
+
+/**
+ * Plan-vs-actual summary for the "Planned harvest" card (lot drawer) and the
+ * "Target Harvest Date" tile (map popup).
+ *
+ * The harvest log is the truth about what happened; the planned date is only a
+ * forecast. Once cutting has started, the card reports the actual harvest
+ * instead of an empty plan, so "100% harvested" never sits next to
+ * "Not scheduled".
+ *
+ * phase: 'planned' (nothing cut yet) | 'in_progress' | 'completed'
+ * varianceDays (completed + had a plan): > 0 late, < 0 early, 0 on time
+ */
+export function getHarvestPlanSummary(lot) {
+  const progress = Number(lot?.harvestProgress) || 0;
+  const plannedRaw = lot?.plannedHarvestDate ? String(lot.plannedHarvestDate).trim() : '';
+  const hasPlan = Boolean(plannedRaw);
+  const planLabel = hasPlan
+    ? lot?.formattedHarvestDate || formatHarvestDateReadable(plannedRaw)
+    : null;
+
+  const entryDates = normalizeHarvestEntries(lot?.harvestEntries)
+    .map((entry) => entry.date)
+    .filter(Boolean)
+    .sort();
+  const startedDate = entryDates[0] || null;
+  const completedDate = entryDates[entryDates.length - 1] || null;
+
+  if (progress >= 100) {
+    let note = 'No schedule was set';
+    let varianceDays = null;
+
+    if (hasPlan) {
+      const done = parseIsoDay(completedDate);
+      const isWeek = lot?.harvestPrecision === 'week';
+      const windowStart = parseIsoDay(
+        isWeek && lot?.harvestWindowStart ? lot.harvestWindowStart : plannedRaw
+      );
+      const windowEnd = parseIsoDay(
+        isWeek && lot?.harvestWindowEnd ? lot.harvestWindowEnd : plannedRaw
+      );
+
+      if (done && windowStart && windowEnd) {
+        if (daysBetween(done, windowEnd) > 0) varianceDays = daysBetween(done, windowEnd);
+        else if (daysBetween(done, windowStart) < 0) varianceDays = daysBetween(done, windowStart);
+        else varianceDays = 0;
+      }
+
+      let verdict = '';
+      if (varianceDays > 0) verdict = ` · ${formatDayCount(varianceDays)} late`;
+      else if (varianceDays < 0) verdict = ` · ${formatDayCount(-varianceDays)} early`;
+      else if (varianceDays === 0) verdict = isWeek ? ' · within planned week' : ' · on schedule';
+      note = `Planned ${planLabel}${verdict}`;
+    }
+
+    return {
+      phase: 'completed',
+      heading: 'Harvest completed',
+      label: 'Harvest Completed',
+      value: completedDate ? formatHarvestDateReadable(completedDate) : 'Fully harvested',
+      note,
+      unplanned: !hasPlan,
+      varianceDays,
+      canSchedule: false,
+    };
+  }
+
+  if (progress > 0) {
+    return {
+      phase: 'in_progress',
+      heading: 'Harvest in progress',
+      label: 'Harvest Started',
+      value: startedDate ? `Started ${formatHarvestDateReadable(startedDate)}` : 'In progress',
+      note: hasPlan ? `Planned ${planLabel}` : 'No schedule was set',
+      unplanned: !hasPlan,
+      varianceDays: null,
+      canSchedule: true,
+    };
+  }
+
+  return {
+    phase: 'planned',
+    heading: 'Planned harvest',
+    label: 'Target Harvest Date',
+    value: planLabel || 'Not Scheduled',
+    note: lot?.harvestTimelineLabel || '',
+    unplanned: false,
+    varianceDays: null,
+    canSchedule: true,
+  };
+}
+
 export function pointInRing(point, ring = []) {
   if (!point || !Array.isArray(ring) || ring.length < 3) return false;
   const py = Array.isArray(point)
@@ -541,7 +647,7 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
         if (daysAfterEnd > 0) {
           harvestTimelineLabel = `Week passed • ${plural(daysAfterEnd)} overdue`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Due';
+          statusBadgeLabel = 'Due for harvest';
           statusPriority = 1;
         } else if (daysUntilHarvest <= 0) {
           harvestTimelineLabel =
@@ -549,7 +655,7 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
               ? `Week ends today • ${range}`
               : `Week in progress • ${plural(daysLeftInWindow)} left`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'In Harvest Week';
+          statusBadgeLabel = 'In harvest week';
           statusPriority = 1;
         } else if (daysUntilHarvest <= 7) {
           harvestTimelineLabel =
@@ -557,17 +663,17 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
               ? `Week starts tomorrow • ${range}`
               : `Week starts in ${daysUntilHarvest} days • ${range}`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Due';
+          statusBadgeLabel = 'Due for harvest';
           statusPriority = 1;
         } else if (daysUntilHarvest <= 30) {
           harvestTimelineLabel = `Week starts in ${daysUntilHarvest} days • ${range}`;
           status = 'Upcoming';
-          statusBadgeLabel = 'Upcoming (30d)';
+          statusBadgeLabel = 'Upcoming harvest';
           statusPriority = 2;
         } else {
           harvestTimelineLabel = `Week starts in ${daysUntilHarvest} days • ${range}`;
           status = 'Planned Later';
-          statusBadgeLabel = 'Scheduled';
+          statusBadgeLabel = 'Scheduled later';
           statusPriority = 3;
         }
       } else {
@@ -581,32 +687,32 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
               ? `${weekday} • 1 day overdue`
               : `${weekday} • ${overdueDays} days overdue`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Due';
+          statusBadgeLabel = 'Due for harvest';
           statusPriority = 1;
         } else if (daysUntilHarvest === 0) {
           harvestTimelineLabel = `Today (${weekday}) • Ready to cut`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Today';
+          statusBadgeLabel = 'Due today';
           statusPriority = 1;
         } else if (daysUntilHarvest === 1) {
           harvestTimelineLabel = `Tomorrow (${weekday}) • 1 day left`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Due';
+          statusBadgeLabel = 'Due for harvest';
           statusPriority = 1;
         } else if (daysUntilHarvest <= 7) {
           harvestTimelineLabel = `This week (${weekday}) • ${daysUntilHarvest} days left`;
           status = 'Harvest Due';
-          statusBadgeLabel = 'Harvest Due';
+          statusBadgeLabel = 'Due for harvest';
           statusPriority = 1;
         } else if (daysUntilHarvest <= 30) {
           harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
           status = 'Upcoming';
-          statusBadgeLabel = 'Upcoming (30d)';
+          statusBadgeLabel = 'Upcoming harvest';
           statusPriority = 2;
         } else {
           harvestTimelineLabel = `${weekday} • ${daysUntilHarvest} days left`;
           status = 'Planned Later';
-          statusBadgeLabel = 'Scheduled';
+          statusBadgeLabel = 'Scheduled later';
           statusPriority = 3;
         }
       }
@@ -616,12 +722,12 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
   // Override status when partial or full harvest cuts have been logged
   if (harvestProgress >= 100) {
     status = 'Fully Harvested';
-    statusBadgeLabel = 'Fully Harvested';
+    statusBadgeLabel = 'Fully harvested';
     statusPriority = 5;
     harvestTimelineLabel = `100% harvested (${harvestedAreaHa.toFixed(2)} ha cut)`;
   } else if (harvestProgress > 0) {
     status = 'Partially Harvested';
-    statusBadgeLabel = `${harvestProgress}% Harvested`;
+    statusBadgeLabel = `${harvestProgress}% harvested`;
     statusPriority = 0;
     harvestTimelineLabel = `${harvestedAreaHa.toFixed(2)} / ${areaHa.toFixed(2)} ha cut (${remainingAreaHa.toFixed(2)} ha left)`;
   }

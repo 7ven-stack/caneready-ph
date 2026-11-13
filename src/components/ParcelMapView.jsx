@@ -1,14 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Calendar,
   Camera,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
   Compass,
+  Copy,
   Crosshair,
   Download,
   ExternalLink,
@@ -20,6 +22,7 @@ import {
   Layers,
   MapPin,
   Pencil,
+  Phone,
   Plus,
   RotateCcw,
   RotateCw,
@@ -36,6 +39,7 @@ import {
   getStatusStyles,
   pointInRing,
   PLANTER_ASSOCIATIONS,
+  getHarvestPlanSummary,
 } from '../utils/caneCalculations';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
@@ -172,6 +176,69 @@ const BASEMAPS = {
     maxZoom: 22,
   },
 };
+
+const POPUP_BTN_BASE =
+  'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-40';
+const POPUP_BTN_PRIMARY = POPUP_BTN_BASE + ' bg-emerald-700 text-white shadow-sm hover:bg-emerald-800';
+const POPUP_BTN_OUTLINE =
+  POPUP_BTN_BASE +
+  ' border border-emerald-600 text-emerald-800 hover:bg-emerald-50 disabled:hover:bg-transparent dark:text-emerald-300 dark:hover:bg-emerald-950/40';
+const POPUP_ICON_BTN =
+  'inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors cursor-pointer hover:bg-slate-100 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white';
+
+const POPUP_BTN_NEUTRAL =
+  POPUP_BTN_BASE +
+  ' border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700';
+
+function describeSelectionMix(summary) {
+  const lots = summary?.selectedLots?.length || 0;
+  const kmls = summary?.selectedKmls?.length || 0;
+  const parts = [];
+  if (lots > 0) parts.push(`${lots} registered ${lots === 1 ? 'lot' : 'lots'}`);
+  if (kmls > 0) parts.push(`${kmls} KML ${kmls === 1 ? 'plot' : 'plots'}`);
+  return parts.join(' · ');
+}
+
+function PopupCoordinates({ latitude, longitude }) {
+  const [copied, setCopied] = useState(false);
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${lat.toFixed(6)}, ${lng.toFixed(6)}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* clipboard unavailable (insecure context or permission denied) */
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+        <Compass className="h-3.5 w-3.5 shrink-0 text-rose-500" aria-hidden="true" />
+        <span className="truncate font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+          {lat.toFixed(5)}° N, {lng.toFixed(5)}° E
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label="Copy coordinates"
+        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold text-slate-600 transition-colors cursor-pointer hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800"
+      >
+        {copied ? (
+          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      </button>
+    </div>
+  );
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -4242,23 +4309,6 @@ export default function ParcelMapView({
 
         {/* Right: Basemap, topology and drawing groups */}
         <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
-          {canExportMapReport && (
-            <button
-              type="button"
-              disabled={isMergeMode || mapMode !== 'view'}
-              aria-pressed={isReportSelectionMode}
-              title="Select plots for a combined map report"
-              onClick={() => {
-                setIsReportSelectionMode((previous) => !previous);
-                if (!isReportSelectionMode && activePopupLot) toggleLotInMultiSelection(activePopupLot);
-              }}
-              className={'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 ' +
-                (isReportSelectionMode ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300')}
-            >
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              {isReportSelectionMode ? 'Done selecting' : 'Select plots'}
-            </button>
-          )}
           {/* Group 1: Basemap Switcher + Fit All View */}
           <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
             {!isPhone && (
@@ -4778,55 +4828,66 @@ export default function ParcelMapView({
               onClick={(e) => e.stopPropagation()}
               className="absolute top-4 right-4 z-[455] w-[355px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-2rem)] select-none"
             >
-              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0">
-                    <Layers className="w-4 h-4" />
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    <Layers className="h-4 w-4" aria-hidden="true" />
                   </div>
-                  <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {multiSelectionSummary.totalCount} selected{' '}
-                    {multiSelectionSummary.totalCount === 1 ? 'feature' : 'features'}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold leading-tight text-slate-900 dark:text-white">
+                      {multiSelectionSummary.totalCount} selected{' '}
+                      {multiSelectionSummary.totalCount === 1 ? 'feature' : 'features'}
+                    </div>
+                    {describeSelectionMix(multiSelectionSummary) && (
+                      <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {describeSelectionMix(multiSelectionSummary)}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={clearMultiSelection}
                   title="Clear selection (Esc)"
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label="Clear selection"
+                  className={POPUP_ICON_BTN}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="p-4 space-y-3 text-xs">
+              <div className="space-y-3.5 p-4 text-xs">
                 {isReportSelectionMode && <p className="text-slate-600 dark:text-slate-300">Tap plots to add or remove them from this report.</p>}
                 <button
                   type="button"
                   onClick={() => setIsMultiBreakdownOpen((prev) => !prev)}
-                  className="w-full flex items-center justify-between gap-2 text-left group cursor-pointer"
+                  aria-expanded={isMultiBreakdownOpen}
+                  className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left transition-colors hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                 >
                   <div>
-                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Selected parcel area
                     </div>
-                    <div className="mt-0.5 text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                      {multiSelectionSummary.parcelAreaHa.toFixed(2)} ha
+                    <div className="mt-0.5 text-2xl font-black leading-tight tabular-nums text-slate-900 dark:text-white">
+                      {multiSelectionSummary.parcelAreaHa.toFixed(2)}
+                      <span className="ml-1 text-sm font-bold text-slate-500 dark:text-slate-400">ha</span>
                     </div>
                   </div>
-                  <ChevronDown
-                    className={
-                      'w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-white transition-transform ' +
-                      (isMultiBreakdownOpen ? 'rotate-180' : '')
-                    }
-                  />
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    {isMultiBreakdownOpen ? 'Hide' : 'Breakdown'}
+                    <ChevronDown
+                      className={'h-4 w-4 transition-transform ' + (isMultiBreakdownOpen ? 'rotate-180' : '')}
+                      aria-hidden="true"
+                    />
+                  </span>
                 </button>
 
                 {isMultiBreakdownOpen && (
-                  <div className="max-h-40 overflow-y-auto border-t border-slate-100 dark:border-slate-800 pt-2 space-y-1">
+                  <div className="max-h-44 space-y-1 overflow-y-auto">
                     {multiSelectionSummary.items.map((item) => (
                       <div
                         key={item.key}
-                        className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-[11px]"
+                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-800/70"
                       >
                         <div
                           className={
@@ -4836,7 +4897,7 @@ export default function ParcelMapView({
                           <div className="font-bold text-slate-800 dark:text-slate-200 truncate uppercase">
                             {item.title}
                           </div>
-                          <div className="text-[10px] text-slate-400 truncate">
+                          <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                             {item.subtitle}
                           </div>
                         </div>
@@ -4861,7 +4922,8 @@ export default function ParcelMapView({
                             }
                           }}
                           title={item.isHidden ? 'Show on map' : 'Hide on map'}
-                          className="text-slate-400 hover:text-sky-500 p-0.5 cursor-pointer"
+                          aria-label={item.isHidden ? 'Show on map' : 'Hide on map'}
+                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-500 hover:bg-slate-200 hover:text-sky-600 dark:text-slate-400 dark:hover:bg-slate-700"
                         >
                           {item.isHidden ? (
                             <EyeOff className="w-3.5 h-3.5" />
@@ -4883,7 +4945,8 @@ export default function ParcelMapView({
                             }
                           }}
                           title="Remove from selection"
-                          className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer"
+                          aria-label="Remove from selection"
+                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-slate-700"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -5007,60 +5070,72 @@ export default function ParcelMapView({
                   </div>
                 )}
 
-                <div className="pt-1 flex flex-wrap items-center gap-2">
-                  {canExportMapReport && (multiSelectionSummary.selectedLots.length > 0 || multiSelectionSummary.selectedKmlPolygons.length > 0) && (
-                    <button
-                      type="button"
-                      onClick={() => openMapReport(multiSelectionSummary.selectedLots, multiSelectionSummary.selectedKmlPolygons)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-                    >
-                      <Camera className="h-4 w-4" aria-hidden="true" />
-                      Create map report
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleFitMultiSelection}
-                    className="px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                  >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    <span>Fit Selection</span>
-                  </button>
+                {(() => {
+                  const canReport =
+                    canExportMapReport &&
+                    (multiSelectionSummary.selectedLots.length > 0 ||
+                      multiSelectionSummary.selectedKmlPolygons.length > 0);
+                  const canEdit =
+                    multiSelectionSummary.selectedLots.length === 1 &&
+                    multiSelectionSummary.selectedKmls.length === 0;
+                  return (
+                    <div className="space-y-2 pt-0.5">
+                      {(canReport || canEdit) && (
+                        <div className={'grid gap-2 ' + (canReport && canEdit ? 'grid-cols-2' : 'grid-cols-1')}>
+                          {canReport && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openMapReport(
+                                  multiSelectionSummary.selectedLots,
+                                  multiSelectionSummary.selectedKmlPolygons
+                                )
+                              }
+                              className={POPUP_BTN_PRIMARY}
+                            >
+                              <Camera className="h-4 w-4" aria-hidden="true" />
+                              <span>Create map report</span>
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = multiSelectionSummary.selectedLots[0];
+                                clearMultiSelection();
+                                onSelectLot(target);
+                              }}
+                              className={canReport ? POPUP_BTN_OUTLINE : POPUP_BTN_PRIMARY}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                  <button
-                    type="button"
-                    onClick={handleToggleHideMultiSelected}
-                    className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {multiSelectionSummary.allSelectedHidden ? (
-                      <>
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Show Selected</span>
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="w-3.5 h-3.5" />
-                        <span>Hide Selected</span>
-                      </>
-                    )}
-                  </button>
-
-                  {multiSelectionSummary.selectedLots.length === 1 &&
-                    multiSelectionSummary.selectedKmls.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = multiSelectionSummary.selectedLots[0];
-                          clearMultiSelection();
-                          onSelectLot(target);
-                        }}
-                        className="px-3 py-1.5 rounded-full bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                    )}
-                </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={handleFitMultiSelection} className={POPUP_BTN_NEUTRAL}>
+                          <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Fit Selection</span>
+                        </button>
+                        <button type="button" onClick={handleToggleHideMultiSelected} className={POPUP_BTN_NEUTRAL}>
+                          {multiSelectionSummary.allSelectedHidden ? (
+                            <>
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Show Selected</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hide Selected</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -5269,125 +5344,162 @@ export default function ParcelMapView({
                 }
               />
 
-              <div className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-mono font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+              <div className="space-y-3.5 p-4">
+                {/* Header: identity */}
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                         {activePopupLot.id}
                       </span>
                       <span
                         className={
-                          'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ' +
+                          'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ' +
                           getStatusStyles(activePopupLot.status).badge
                         }
                       >
                         <span
-                          className={
-                            'w-1.5 h-1.5 rounded-full ' +
-                            getStatusStyles(activePopupLot.status).dot
-                          }
+                          className={'h-1.5 w-1.5 rounded-full ' + getStatusStyles(activePopupLot.status).dot}
                         />
                         {activePopupLot.statusBadgeLabel || activePopupLot.status}
                       </span>
                       {activePopupIsMerged && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border bg-violet-50 dark:bg-violet-950/70 text-violet-800 dark:text-violet-300 border-violet-200 dark:border-violet-800">
+                        <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-800 dark:border-violet-800 dark:bg-violet-950/70 dark:text-violet-300">
                           {activePopupLot.multiCoordinates.length} slices
                         </span>
                       )}
                     </div>
-                    <h4 className="text-base font-extrabold text-slate-900 dark:text-white mt-1 truncate">
+
+                    <h4 className="truncate text-lg font-extrabold leading-tight text-slate-900 dark:text-white">
                       {activePopupLot.planter}
                     </h4>
-                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                      {activePopupLot.association}
-                      {activePopupLot.contactNumber
-                        ? ` • ${activePopupLot.contactNumber}`
-                        : ''}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {activePopupLot.hacienda}, {activePopupLot.barangay},{' '}
-                      {activePopupLot.city}
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      {activePopupLot.association && (
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">
+                          {activePopupLot.association}
+                        </span>
+                      )}
+                      {activePopupLot.contactNumber && (
+                        <a
+                          href={'tel:' + String(activePopupLot.contactNumber).replace(/[^\d+]/g, '')}
+                          className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-400"
+                        >
+                          <Phone className="h-3 w-3" aria-hidden="true" />
+                          {activePopupLot.contactNumber}
+                        </a>
+                      )}
+                    </div>
+
+                    <p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                      <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {[activePopupLot.hacienda, activePopupLot.barangay, activePopupLot.city]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </span>
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="-mr-1 -mt-1 flex shrink-0 items-center">
                     <button
                       type="button"
                       onClick={() => handleToggleHideLot(activePopupLot)}
                       title="Hide this plotted area on map"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      aria-label="Hide this plotted area on map"
+                      className={POPUP_ICON_BTN}
                     >
-                      <EyeOff className="w-4 h-4" />
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setActivePopupLotId(null)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      aria-label="Close"
+                      className={POPUP_ICON_BTN}
                     >
-                      <X className="w-4 h-4" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                    <div className="text-[10px] text-slate-500">Field Hectarage</div>
-                    <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
-                      {Number(activePopupLot.areaHa).toFixed(2)} ha
-                    </div>
-                  </div>
+                {/* Key facts: area + harvest progress */}
+                {(() => {
+                  const progressPct = Math.max(0, Math.min(100, Number(activePopupLot.harvestProgress) || 0));
+                  const remainingHa = Number(activePopupLot.remainingAreaHa) || 0;
+                  const progressCaption =
+                    progressPct >= 100
+                      ? 'Fully cut'
+                      : progressPct > 0
+                        ? `${remainingHa.toFixed(2)} ha left`
+                        : 'Not started';
+                  return (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-800">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Field area
+                        </div>
+                        <div className="mt-0.5 text-xl font-black tabular-nums leading-tight text-slate-900 dark:text-white">
+                          {Number(activePopupLot.areaHa).toFixed(2)}
+                          <span className="ml-1 text-xs font-bold text-slate-500 dark:text-slate-400">ha</span>
+                        </div>
+                      </div>
 
-                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                    <div className="text-[10px] text-slate-500 flex items-center gap-1">
-                      <Calendar
-                        className={
-                          'w-3 h-3 ' +
-                          (getStatusStyles(activePopupLot.status).icon || 'text-emerald-600')
-                        }
-                      />
-                      <span>Target Harvest Date</span>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-800">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Harvested
+                        </div>
+                        <div className="mt-0.5 text-xl font-black tabular-nums leading-tight text-slate-900 dark:text-white">
+                          {progressPct}
+                          <span className="ml-0.5 text-xs font-bold text-slate-500 dark:text-slate-400">%</span>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label="Harvest progress"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={progressPct}
+                          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700"
+                        >
+                          <div
+                            style={{ width: progressPct + '%' }}
+                            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400"
+                          />
+                        </div>
+                        <div className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          {progressCaption}
+                        </div>
+                      </div>
                     </div>
-                    <div
-                      title={activePopupLot.plannedHarvestDate || 'No harvest date scheduled'}
-                      className={
-                        'text-sm font-extrabold mt-0.5 ' +
-                        (getStatusStyles(activePopupLot.status).text ||
-                          'text-slate-900 dark:text-white')
-                      }
-                    >
-                      {activePopupLot.formattedHarvestDate ||
-                        activePopupLot.plannedHarvestDate ||
-                        'Not Scheduled'}
+                  );
+                })()}
+
+                {/* Harvest plan (full width, tinted by status) */}
+                {(() => {
+                  const plan = getHarvestPlanSummary(activePopupLot);
+                  return (
+                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusStyles(activePopupLot.status).badge}>
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-80">
+                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{plan.label}</span>
+                      </div>
+                      <div className="mt-1 text-base font-extrabold leading-snug">{plan.value}</div>
+                      {(plan.note || plan.unplanned) && (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-medium opacity-90">
+                          {plan.unplanned && (
+                            <span className="inline-flex items-center rounded-full border border-slate-300 bg-white/80 px-1.5 py-px text-[10px] font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-900/70 dark:text-slate-200">
+                              Unplanned
+                            </span>
+                          )}
+                          <span>{plan.note}</span>
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[10px] font-medium text-slate-400">
-                      {activePopupLot.harvestTimelineLabel}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
-                <div className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px]">
-                  <span className="inline-flex items-center gap-1 text-slate-500 font-semibold">
-                    <Compass className="w-3.5 h-3.5 text-rose-500" />
-                    Lat / Long:
-                  </span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">
-                    {activePopupLot.latitude.toFixed(5)}° N,{' '}
-                    {activePopupLot.longitude.toFixed(5)}° E
-                  </span>
-                </div>
+                <PopupCoordinates latitude={activePopupLot.latitude} longitude={activePopupLot.longitude} />
 
-                {canExportMapReport && (
-                  <button
-                    type="button"
-                    onClick={() => openMapReport([activePopupLot])}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-300"
-                  >
-                    <Camera className="h-4 w-4" aria-hidden="true" />
-                    Create map report
-                  </button>
-                )}
-
+                {/* Actions: primary first, report as a quiet link */}
                 {isReadOnly ? (
                   <button
                     type="button"
@@ -5396,10 +5508,10 @@ export default function ParcelMapView({
                       setActivePopupLotId(null);
                       onSelectLot(target);
                     }}
-                    className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                    className={POPUP_BTN_PRIMARY}
                   >
                     <span>View Lot Details</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
@@ -5412,9 +5524,9 @@ export default function ParcelMapView({
                           : undefined
                       }
                       onClick={() => handleStartEditLot(activePopupLot)}
-                      className="py-2 px-3 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer"
+                      className={POPUP_BTN_OUTLINE}
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Reshape Area</span>
                     </button>
                     <button
@@ -5424,12 +5536,23 @@ export default function ParcelMapView({
                         setActivePopupLotId(null);
                         onSelectLot(target);
                       }}
-                      className="py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                      className={POPUP_BTN_PRIMARY}
                     >
                       <span>Edit / Schedule</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </div>
+                )}
+
+                {canExportMapReport && (
+                  <button
+                    type="button"
+                    onClick={() => openMapReport([activePopupLot])}
+                    className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-bold text-emerald-800 transition-colors cursor-pointer hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                  >
+                    <Camera className="h-4 w-4" aria-hidden="true" />
+                    Create map report
+                  </button>
                 )}
               </div>
             </div>
