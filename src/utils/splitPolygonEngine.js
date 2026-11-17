@@ -1,11 +1,12 @@
 import {
   along, area, booleanPointInPolygon, booleanValid, featureCollection, kinks, length,
-  lineIntersect, lineOverlap, lineSplit, lineString, multiPoint, polygon, polygonize, polygonToLine, truncate,
+  lineIntersect, lineOverlap, lineSplit, lineString, multiPoint, point, polygon, polygonize, polygonToLine, truncate,
 } from '@turf/turf';
 
 const fail = (error) => ({ ok: false, polygons: [], error });
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1];
 const round = (feature) => truncate(feature, { precision: 7, coordinates: 2 });
+const boundaryPrecision = (1e-7) ** 2;
 
 export function parcelRingsToGeoJSON(rings) {
   return polygon(rings.map((ring) => {
@@ -21,7 +22,25 @@ function segmentPosition(point, start, end) {
   return { t, distance: (point[0] - start[0] - t * dx) ** 2 + (point[1] - start[1] - t * dy) ** 2 };
 }
 
+function boundaryContact(point, ring) {
+  let closest = null;
+  let distance = Infinity;
+  for (let index = 1; index < ring.length; index++) {
+    const start = ring[index - 1];
+    const end = ring[index];
+    const candidate = segmentPosition(point, start, end);
+    if (candidate.distance >= distance) continue;
+    distance = candidate.distance;
+    closest = start.map((value, axis) => Number((value + candidate.t * (end[axis] - value)).toFixed(7)));
+  }
+  return distance <= boundaryPrecision ? closest : null;
+}
+
 function nodeLine(line, crossings) {
+  const coordinates = line.geometry.coordinates;
+  crossings = crossings.filter(({ geometry: { coordinates: point } }) =>
+    !samePoint(point, coordinates[0]) && !samePoint(point, coordinates.at(-1)));
+  if (!crossings.length) return [line];
   const segments = lineSplit(line, multiPoint(crossings.map(({ geometry }) => geometry.coordinates))).features.map(round);
   if (crossings.every(({ geometry }) =>
     segments.filter(({ geometry: { coordinates } }) =>
@@ -30,7 +49,6 @@ function nodeLine(line, crossings) {
   }
 
   // Rounded intersections can land just off a segment. Insert the shared nodes explicitly.
-  const coordinates = line.geometry.coordinates;
   const stops = crossings.map(({ geometry: { coordinates: point } }) => {
     let best = { distance: Infinity };
     for (let index = 0; index < coordinates.length - 1; index++) {
@@ -57,7 +75,7 @@ function nodeLine(line, crossings) {
 export function splitPolygon(plot, cutLine, { minAreaHa = 0.05 } = {}) {
   try {
     const source = round(plot);
-    const cut = round(cutLine);
+    let cut = round(cutLine);
     if (source.geometry.type !== 'Polygon' || !booleanValid(source) || kinks(source).features.length) {
       return fail('Select a single lot with a valid boundary.');
     }
@@ -65,16 +83,28 @@ export function splitPolygon(plot, cutLine, { minAreaHa = 0.05 } = {}) {
       return fail('Draw one line without loops or crossings.');
     }
     const [outerRing, ...holes] = source.geometry.coordinates;
-    const outer = polygonToLine(polygon([outerRing]));
+    const outsideBoundary = polygon([outerRing]);
+    const outer = polygonToLine(outsideBoundary);
     const cutCoordinates = cut.geometry.coordinates;
-    if ([cutCoordinates[0], cutCoordinates.at(-1)].some((point) => booleanPointInPolygon(point, polygon([outerRing])))) {
-      return fail('Start and finish the line outside the lot boundary.');
+    const start = cutCoordinates[0];
+    const end = cutCoordinates.at(-1);
+    const startContact = boundaryContact(start, outerRing);
+    const endContact = boundaryContact(end, outerRing);
+    if (!startContact && booleanPointInPolygon(start, outsideBoundary, { ignoreBoundary: true })) {
+      return fail('Start the line on or just outside a plot edge.');
     }
+    if (!endContact && booleanPointInPolygon(end, outsideBoundary, { ignoreBoundary: true })) {
+      return { ...fail('Keep drawing until the line reaches the opposite edge.'), needsEnd: true };
+    }
+    cut = lineString([startContact ?? start, ...cutCoordinates.slice(1, -1), endContact ?? end]);
     if (lineOverlap(outer, cut).features.length) return fail('Cross the boundary without tracing along it.');
     if (holes.some((hole) => lineIntersect(lineString(hole), cut).features.length || lineOverlap(lineString(hole), cut).features.length)) {
       return fail('Draw the split around existing holes so each hole stays in one piece.');
     }
-    const crossings = [...new Map(lineIntersect(outer, cut).features.map((feature) => {
+    const contacts = [startContact, endContact].filter(Boolean);
+    const intersections = lineIntersect(outer, cut).features.filter(({ geometry: { coordinates } }) =>
+      !contacts.some(([lng, lat]) => (coordinates[0] - lng) ** 2 + (coordinates[1] - lat) ** 2 <= boundaryPrecision));
+    const crossings = [...new Map([...contacts.map((coordinate) => point(coordinate)), ...intersections].map((feature) => {
       const point = round(feature);
       return [point.geometry.coordinates.join(','), point];
     })).values()];
@@ -84,7 +114,7 @@ export function splitPolygon(plot, cutLine, { minAreaHa = 0.05 } = {}) {
       booleanPointInPolygon(along(segment, length(segment) / 2), source, { ignoreBoundary: true }));
     if (innerSegments.length !== 1) return fail('Draw one continuous line through the lot.');
     const faces = polygonize(featureCollection([...nodeLine(outer, crossings), ...innerSegments])).features;
-    if (faces.length !== 2) return fail('The line did not form two closed plots. Try extending it beyond both edges.');
+    if (faces.length !== 2) return fail('The line did not form two closed plots. Draw across the interior without following an edge.');
 
     const assigned = new Set();
     const polygons = faces.map((face) => {

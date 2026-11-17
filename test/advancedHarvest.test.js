@@ -33,6 +33,32 @@ test('split rejects zero crossings, boundary traces, and tiny pieces', () => {
   assert.match(splitPolygon(plot, verticalCut(123.000001)).error, /at least 0.05 ha/);
 });
 
+test('split accepts endpoints on edges, including a vertex and rounded sloped edges', () => {
+  const rectangle = polygon([outer]);
+  const skewed = polygon([[[123, 10], [123.004, 10.001], [123.003, 10.005], [123, 10.004], [123, 10]]]);
+  const cases = [
+    [rectangle, [[123.002, 10], [123.002, 10.004]]],
+    [rectangle, [[123, 10], [123.004, 10.002]]],
+    [rectangle, [[123.002, 9.999], [123.002, 10.004]]],
+    [skewed, [[123.0013333333, 10.0003333333], [123.0015, 10.0045]]],
+  ];
+  for (const [plot, coordinates] of cases) {
+    const result = splitPolygon(plot, lineString(coordinates));
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.polygons.length, 2);
+    assert.ok(Math.abs(result.areasHa[0] + result.areasHa[1] - area(plot) / 10_000) < 0.001);
+  }
+});
+
+test('split distinguishes a line still being drawn from tracing an edge', () => {
+  const plot = polygon([outer]);
+  const pending = splitPolygon(plot, lineString([[123.002, 10], [123.002, 10.002]]));
+  assert.equal(pending.needsEnd, true);
+  const trace = splitPolygon(plot, lineString([[123, 10], [123.002, 10], [123.002, 10.004]]));
+  assert.equal(trace.ok, false);
+  assert.match(trace.error, /tracing/);
+});
+
 const ticketCases = [
   ['NET CANE WT (MT): 24,110\nLKG/TC: 1.60', 24.11, 1.6],
   ['Net Tons\n2l.3O\nSugar yield\nl.5O', 21.3, 1.5],
