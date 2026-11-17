@@ -48,6 +48,8 @@ import { downloadKml } from '../utils/kmlExporter.js';
 import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
+import YieldHeatmapControls, { YieldDetails } from './YieldHeatmapControls.jsx';
+import { YIELD_CLASSES, aggregateYield, classifyYield } from '../utils/harvestYield.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -496,6 +498,8 @@ function ringCentroid(ring) {
 
 function getLotStyle(lot, sel) {
   const base = getStatusStyles(lot.status);
+  const yieldClass = sel.yieldResults ? classifyYield(sel.yieldResults.get(lot.id)?.tcPerHa) : null;
+  const yieldColor = yieldClass ? YIELD_CLASSES[yieldClass].color : null;
   const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet.has(lot.id));
   const isMultiSel = Boolean(sel.multiLotSet && sel.multiLotSet.has(lot.id));
   const isPopupSel = Boolean(sel.mapMode === 'view' && sel.popupId === lot.id);
@@ -509,23 +513,25 @@ function getLotStyle(lot, sel) {
         ? '#f43f5e'
         : selected
         ? '#ffffff'
-        : base.polygonStroke,
+        : yieldColor ?? base.polygonStroke,
       weight: isMergeSel || isMultiSel ? 3.5 : selected ? 3 : 1.8,
       fillColor: isMergeSel
         ? '#8b5cf6'
         : isMultiSel
         ? '#fb7185'
-        : base.polygonFill,
+        : yieldColor ?? base.polygonFill,
       fillOpacity:
         sel.mapMode !== 'view'
           ? 0.25
           : isMultiSel
           ? 0.62
+          : yieldClass === 'noData'
+          ? (selected ? 0.32 : 0.18)
           : selected
           ? 0.68
           : 0.44,
       smoothFactor: 1.2,
-      stripedProgress: (Array.isArray(lot.harvestEntries) && lot.harvestEntries.some((e) => Array.isArray(e.coordinates) && e.coordinates.length >= 3)) ? 0 : (Number(lot.harvestProgress) > 0 && Number(lot.harvestProgress) < 100 ? Number(lot.harvestProgress) : 0),
+      stripedProgress: (yieldClass || (Array.isArray(lot.harvestEntries) && lot.harvestEntries.some((e) => Array.isArray(e.coordinates) && e.coordinates.length >= 3))) ? 0 : (Number(lot.harvestProgress) > 0 && Number(lot.harvestProgress) < 100 ? Number(lot.harvestProgress) : 0),
     },
   };
 }
@@ -1292,6 +1298,8 @@ export default function ParcelMapView({
   onSelectLot,
   onPopupLotChange,
   isMergeMode = false,
+  isSplittingPlot = false,
+  onRefreshYield,
   mergeSelectedIds = [],
   onToggleMergeMode,
   onUpdateLotBoundary,
@@ -1452,7 +1460,11 @@ export default function ParcelMapView({
   const [basemapKey, setBasemapKey] = useState('googleSat');
 
   const [mapMode, setMapMode] = useState('view');
-  const canUseReportTool = isActive && canExportMapReport && !isMergeMode && mapMode === 'view';
+  const [isYieldEnabled, setIsYieldEnabled] = useState(false);
+  const [yieldStatus, setYieldStatus] = useState('');
+  const [yieldHover, setYieldHover] = useState(null);
+  const yieldRequest = useRef(0);
+  const canUseReportTool = isActive && canExportMapReport && !isMergeMode && !isSplittingPlot && mapMode === 'view';
   const isPickingReportPlots = isReportSelectionMode && canUseReportTool;
   reportSelectionModeRef.current = isPickingReportPlots;
   const [editingLotId, setEditingLotId] = useState(null);
@@ -1819,13 +1831,27 @@ export default function ParcelMapView({
   hiddenKmlSetRef.current = hiddenKmlSet;
 
   const selectionRef = useRef(null);
+  const yieldResults = useMemo(() => isYieldEnabled
+    ? new Map(lots.map((lot) => [lot.id, aggregateYield(lot)])) : null, [isYieldEnabled, lots]);
   selectionRef.current = {
     popupId: activePopupLotId,
     mergeSet,
     multiLotSet,
     isMergeMode,
     mapMode,
+    yieldResults,
   };
+
+  async function toggleYield() {
+    const request = ++yieldRequest.current;
+    setIsYieldEnabled(!isYieldEnabled);
+    setYieldHover(null);
+    setYieldStatus('');
+    if (isYieldEnabled || !onRefreshYield) return;
+    setYieldStatus('Refreshing harvest logs…');
+    const result = await onRefreshYield();
+    if (request === yieldRequest.current) setYieldStatus(result?.online ? '' : 'Showing available offline data.');
+  }
   const activeKmlIdRef = useRef(null);
   activeKmlIdRef.current = activeKmlFeature ? activeKmlFeature.id : null;
   const multiKmlSetRef = useRef(multiKmlSet);
@@ -3420,8 +3446,15 @@ export default function ParcelMapView({
       const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), style);
 
       if (mapMode === 'view') {
+        polygon.on('mouseover', (event) => {
+          if (!selectionRef.current.yieldResults) return;
+          const point = containerPtToViewportPt(event.containerPoint);
+          setYieldHover({ id: lot.id, ...point });
+        });
+        polygon.on('mouseout', () => setYieldHover((current) => current?.id === lot.id ? null : current));
         polygon.on('click', (e) => {
           L.DomEvent.stopPropagation(e);
+          setYieldHover(null);
           if (isMergeModeRef.current) {
             if (onSelectLotRef.current) onSelectLotRef.current(lot);
             return;
@@ -3471,12 +3504,13 @@ export default function ParcelMapView({
     focusPolygonWithPopupOffset,
     toggleLotInMultiSelection,
     scheduleLabelRefresh,
+    containerPtToViewportPt,
     holesTick,
   ]);
 
   useEffect(() => {
     restyleLots();
-  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, restyleLots]);
+  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, yieldResults, restyleLots]);
 
   useEffect(() => {
     const group = polygonsGroupRef.current;
@@ -3918,6 +3952,7 @@ export default function ParcelMapView({
   };
 
   const handleStartDrawNew = () => {
+    if (isSplittingPlot) return;
     if (isMergeMode && onToggleMergeMode) onToggleMergeMode();
     setActivePopupLotId(null);
     setActiveKmlFeature(null);
@@ -4005,6 +4040,7 @@ export default function ParcelMapView({
   };
 
   const handleMergeButtonClick = () => {
+    if (isSplittingPlot) return;
     if (mapMode !== 'view') handleCancelDigitize();
     if (onToggleMergeMode) onToggleMergeMode();
   };
@@ -4290,6 +4326,7 @@ export default function ParcelMapView({
     <button
       type="button"
       onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
+      disabled={isSplittingPlot}
       title={mapMode === 'draw' ? 'Cancel Drawing' : 'Draw New Polygon'}
       aria-label={mapMode === 'draw' ? 'Cancel drawing' : 'Draw new polygon'}
       className={
@@ -4449,6 +4486,7 @@ export default function ParcelMapView({
               <button
                 type="button"
                 onClick={handleMergeButtonClick}
+                disabled={isSplittingPlot}
                 title={
                   isMergeMode
                     ? 'Exit Merge Mode'
@@ -4836,6 +4874,7 @@ export default function ParcelMapView({
             }
             className="cane-map-nav absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[460] flex items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
           >
+            <YieldHeatmapControls enabled={isYieldEnabled} onToggle={toggleYield} status={yieldStatus} />
             {/* Rotate Left (-15°) */}
             <button
               type="button"
@@ -5418,7 +5457,15 @@ export default function ParcelMapView({
           )}
 
           {/* FLOATING LOT POPUP CONTAINER ABOVE PLOTTED AREA */}
-          {activePopupLot && !multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
+          {yieldResults && yieldHover && !activePopupLot && !isSplittingPlot && (
+            <div className="pointer-events-none absolute z-[440] w-max max-w-[min(13rem,90%)] -translate-y-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              style={{ left: `clamp(8px, ${yieldHover.x + 12}px, calc(100% - min(13rem, 90%) - 8px))`, top: Math.max(64, yieldHover.y - 10) }}>
+              <p className="truncate font-semibold">{lots.find((lot) => lot.id === yieldHover.id)?.planter}</p>
+              <YieldDetails result={yieldResults.get(yieldHover.id)} />
+            </div>
+          )}
+
+          {activePopupLot && !isSplittingPlot && !multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
             <div
               ref={popupCardRef}
               key={activePopupLot.id}
@@ -5584,6 +5631,9 @@ export default function ParcelMapView({
                 })()}
 
                 <PopupCoordinates latitude={activePopupLot.latitude} longitude={activePopupLot.longitude} />
+                {yieldResults && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                  <YieldDetails result={yieldResults.get(activePopupLot.id)} />
+                </div>}
 
                 {!isReadOnly && activePopupLot.rowVersion && !activePopupLot.pendingSync && onUseSavedLot && (
                   <button type="button" onClick={() => onUseSavedLot(activePopupLot)} className={POPUP_BTN_OUTLINE}>

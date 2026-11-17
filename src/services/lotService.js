@@ -1274,6 +1274,29 @@ export async function mergeFarmLotsWithCuts(lots, primaryLot) {
   }
 }
 
+export async function splitFarmLot(lot, polygons) {
+  if (!supabase) return { ok: false, error: 'Connect to Supabase before saving a split.' };
+  if (!lot.rowVersion || lot.pendingSync) {
+    return { ok: false, error: 'Refresh and sync the lot before saving a split.' };
+  }
+  const scope = getLotStorageScope();
+  if (!scope?.editable) return { ok: false, error: 'Your account cannot edit lots.' };
+
+  const { data, error } = await supabase.rpc('split_farm_lot', {
+    lot_id: String(lot.id),
+    expected_row_version: String(lot.rowVersion),
+    piece_a: polygons[0].geometry,
+    piece_b: polygons[1].geometry,
+  });
+  if (error || !data?.new_id) {
+    return { ok: false, error: error?.code === 'PGRST202'
+      ? 'Split saving needs the split_farm_lot database migration.'
+      : error ? formatSupabaseError(error) : 'The database did not confirm the split.' };
+  }
+  if (scope === getLotStorageScope()) updateGeometryCaches({ id: lot.id, multiCoordinates: null });
+  return { ok: true, newId: data.new_id };
+}
+
 async function saveLotCutGeometry(lot, geometry) {
   if (lot.pendingSync) {
     return { ok: false, error: 'Sync the pending parcel edits before changing its cuts.' };

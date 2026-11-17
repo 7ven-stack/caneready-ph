@@ -36,6 +36,7 @@ import { hasLotCuts } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
+import MillTicketScanner from './MillTicketScanner.jsx';
 
 const AREA_PRESET_CLASS =
   'min-h-8 rounded-md border border-slate-200 px-2 text-[11px] font-semibold tabular-nums text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
@@ -479,6 +480,19 @@ export default function LotInspectorDrawer({
     });
     setCutFormError('');
     setIsCutFormOpen(true);
+  };
+
+  const applyScannedTicket = ({ netTons, lkgTc }) => {
+    setCutForm((current) => {
+      const applyTons = netTons !== null && current.tonsNetCane === cutForm.tonsNetCane;
+      const applyRate = lkgTc !== null && current.millRates === cutForm.millRates;
+      return {
+        ...current,
+        ...(applyTons ? { tonsNetCane: String(netTons), scannedTons: true } : {}),
+        ...(applyRate ? { millRates: [String(lkgTc)], scannedRate: true } : {}),
+      };
+    });
+    setCutFormError('');
   };
 
   const handleAddHarvestCut = (event) => {
@@ -987,6 +1001,7 @@ export default function LotInspectorDrawer({
                       If the report has no hectares for this lot, leave the area blank. Cane figures still count toward production without changing harvest progress.
                     </p>
                   </div>
+                  <MillTicketScanner onRead={applyScannedTicket} />
 
                   <div className="grid gap-2.5 min-[400px]:grid-cols-2">
                     <Field id="cut-date" label="Harvest date">
@@ -1056,9 +1071,10 @@ export default function LotInspectorDrawer({
                         max={1e8}
                         placeholder="e.g. 13.400"
                         value={cutForm.tonsNetCane}
-                        onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value }))}
+                        onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }))}
                         className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
                       />
+                      {cutForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
                     </Field>
                     <div className="min-w-0 space-y-1.5">
                       <Field id="cut-lkg-0" label="LKG/TC" optional>
@@ -1078,7 +1094,7 @@ export default function LotInspectorDrawer({
                                 value={value}
                                 onChange={(event) => {
                                   const nextValue = event.target.value;
-                                  setCutForm((current) => ({ ...current, millRates: current.millRates.map((rate, position) =>
+                                  setCutForm((current) => ({ ...current, scannedRate: false, millRates: current.millRates.map((rate, position) =>
                                     position === index ? nextValue : rate) }));
                                 }}
                                 className={INPUT_CLASS + ' h-10 min-w-0 text-xs tabular-nums aria-invalid:border-rose-500'}
@@ -1095,6 +1111,7 @@ export default function LotInspectorDrawer({
                         </div>
                       </Field>
                       <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
+                      {cutForm.scannedRate && <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
                       {production.invalidRateIndex >= 0 && (
                         <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
                       )}

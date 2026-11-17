@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
+import SplitPlotTool from './SplitPlotTool.jsx';
 import { Scissors, Ungroup, Trash2, RotateCcw, Check, X, Eraser, Magnet } from 'lucide-react';
 import {
   unmergeFarmLot,
@@ -60,6 +61,8 @@ export default function GisAdvancedTools({
   selectedLot = null,
   onLotsUpdated,
   onSelectLot,
+  isMergeMode = false,
+  onSplitModeChange,
 }) {
   const [isCuttingHole, setIsCuttingHole] = useState(false);
   const [holeTargetLot, setHoleTargetLot] = useState(null);
@@ -69,6 +72,12 @@ export default function GisAdvancedTools({
   const [toast, setToast] = useState(null);
   const [holesVersion, setHolesVersion] = useState(0);
   const [slot, setSlot] = useState(findSlot);
+  const [split, setSplit] = useState(null);
+
+  useEffect(() => {
+    onSplitModeChange?.(Boolean(split));
+    return () => onSplitModeChange?.(false);
+  }, [split, onSplitModeChange]);
 
   const lotsRef = useRef(lots);
   lotsRef.current = lots;
@@ -668,8 +677,21 @@ export default function GisAdvancedTools({
     };
   });
 
-  const locked = !!busyText || isCuttingHole;
+  const locked = !!busyText || isCuttingHole || Boolean(split);
   const canResetCut = activeLot && hasLotCuts(activeLot);
+  const canSplit = Boolean(activeLot?.rowVersion && activeLot.storedBoundary && !activeLot.pendingSync &&
+    !isActiveLotMerged && !isMergeMode);
+
+  function startSplit() {
+    if (!canSplit || locked) return;
+    const map = window.__canereadyMap;
+    const outer = getLotOuterRings(activeLot, savedMultiMap);
+    if (!map || outer.length !== 1 || outer[0].length < 3) {
+      showToast('Select a single saved boundary before splitting.', 'error');
+      return;
+    }
+    setSplit({ map, lot: activeLot, rings: [outer[0], ...lotHoleRings(activeLot, savedHolesMap)] });
+  }
 
   const dock = (
     <div
@@ -680,6 +702,13 @@ export default function GisAdvancedTools({
           : 'cane-gis-actions inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]'
       }
     >
+      <button type="button" onClick={startSplit} disabled={locked || !canSplit}
+        title={canSplit ? 'Draw a line to divide this lot' : 'Select a saved, unmerged lot to split'}
+        className={btnBase + ' ' + (canSplit ? btnIdle : btnOff)}>
+        <Scissors className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Split Plot
+      </button>
+      <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-300 dark:bg-slate-700" />
       <button
         type="button"
         onClick={handleUnmerge}
@@ -787,12 +816,21 @@ export default function GisAdvancedTools({
   return (
     <>
       {slot ? createPortal(dock, slot) : null}
+      {split && (
+        <SplitPlotTool {...split} onCancel={() => setSplit(null)} onError={(message) => showToast(message, 'error')}
+          onSaved={async (newId) => {
+            setSplit(null);
+            showToast(`Plot split. New lot: ${newId}.`);
+            const refreshed = await onLotsUpdated?.();
+            if (refreshed?.online && !refreshed.lots?.some((lot) => lot.id === newId)) await onLotsUpdated?.();
+          }} />
+      )}
 
       <div
         data-gis-toolbar="true"
         className="cane-gis-overlay fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] flex flex-col items-center gap-2 pointer-events-none"
       >
-        {canFixSliverOnActiveLot && !isCuttingHole && (
+        {canFixSliverOnActiveLot && !isCuttingHole && !split && (
           <button
             type="button"
             onClick={handleFixExistingSliver}

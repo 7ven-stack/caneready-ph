@@ -84,6 +84,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [density, setDensity] = useState('compact');
   const [pageSize, setPageSize] = useState('ALL');
   const [isMergeMode, setIsMergeMode] = useState(false);
+  const [isSplittingPlot, setIsSplittingPlot] = useState(false);
   const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
   const [mergePrimaryId, setMergePrimaryId] = useState('');
   const [isMerging, setIsMerging] = useState(false);
@@ -1505,6 +1506,8 @@ export default function App({ session, user, isReadOnly = false }) {
               isReadOnly={isReadOnly || !hasGeometry}
               canExportMapReport={hasGeometry && !isReadOnly}
               isMergeMode={hasGeometry && !isReadOnly && isMergeMode}
+              isSplittingPlot={isSplittingPlot}
+              onRefreshYield={syncLots}
               boundaryStatus={!hasGeometry && (
                 <div className="max-w-sm rounded-xl bg-white/95 dark:bg-slate-900/95 px-4 py-3 text-center text-sm text-slate-700 dark:text-slate-200 shadow-lg" role="status">
                   <p>{isLoading ? 'Loading parcel boundaries…' : 'Parcel boundaries are unavailable.'}</p>
@@ -1641,6 +1644,8 @@ export default function App({ session, user, isReadOnly = false }) {
           <GisAdvancedTools
             lots={evaluatedLots}
             selectedLot={gisSelectedLot}
+            isMergeMode={isMergeMode}
+            onSplitModeChange={setIsSplittingPlot}
             onLotsUpdated={syncLots}
             onSelectLot={(lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot)}
           />

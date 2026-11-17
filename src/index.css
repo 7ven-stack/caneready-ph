@@ -638,7 +638,7 @@ summary,
     right: calc(var(--cane-map-right) + 64px);
   }
 
-  .cane-map-nav button {
+  .cane-map-nav > button {
     width: 44px;
     height: 44px;
     border: 2px solid transparent;
