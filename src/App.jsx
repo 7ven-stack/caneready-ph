@@ -1,4 +1,4 @@
-import { getLotStorageScope } from './services/lotStorage.js';
+﻿import { getLotStorageScope } from './services/lotStorage.js';
 import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, WifiOff, X } from 'lucide-react';
 import {
@@ -6,6 +6,7 @@ import {
   calculatePolygonAreaHa,
   computeCentroidLatLng,
   describeHarvestPlan,
+  getHarvestDay,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -56,6 +57,7 @@ export default function App({ session, user, isReadOnly = false }) {
   });
 
   const [rawLots, setRawLots] = useState(() => loadCachedLots({ includeGeometry: false }).lots);
+  const [harvestDay, setHarvestDay] = useState(() => getHarvestDay());
   const enqueuePendingOperation = (op) => appendPendingOperation({
     ...op,
     expectedVersion: rawLots.find((lot) => String(lot.id) === String(op.lotId))?.rowVersion,
@@ -97,6 +99,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
   const [scheduleModalLotId, setScheduleModalLotId] = useState(null);
   const [isNewLotModalOpen, setIsNewLotModalOpen] = useState(false);
+  const [savedRegistrationLot, setSavedRegistrationLot] = useState(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const exportAllowed = useRef(!isReadOnly);
@@ -227,6 +230,16 @@ export default function App({ session, user, isReadOnly = false }) {
   }, [syncLots]);
 
   useEffect(() => {
+    const refreshDay = () => setHarvestDay(getHarvestDay());
+    const timer = window.setInterval(refreshDay, 30_000);
+    document.addEventListener('visibilitychange', refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshDay);
+    };
+  }, []);
+
+  useEffect(() => {
     const handleBrowserOnline = () => {
       showToast('info', 'Network Restored', 'Refreshing lot data...');
       syncLots();
@@ -254,6 +267,7 @@ export default function App({ session, user, isReadOnly = false }) {
   );
 
   const evaluateLots = useCallback((lots) => {
+    const referenceDate = new Date(`${harvestDay}T12:00:00+08:00`);
     // Read localStorage once per recompute, not once per lot.
     const absorbedIds = getAbsorbedLotIds();
     const multiMap = getSavedMultiPolygonsMap();
@@ -283,14 +297,14 @@ export default function App({ session, user, isReadOnly = false }) {
             : null);
 
         return {
-          ...evaluateLotMetrics({ ...lot, association: normalizedAssoc }),
+          ...evaluateLotMetrics({ ...lot, association: normalizedAssoc }, referenceDate),
           association: normalizedAssoc,
           multiCoordinates: savedMulti,
           parcelCount: savedMulti ? savedMulti.length : 1,
           pendingSync: Boolean(lot.pendingSync || pendingLotIds.has(lot.id)),
         };
       });
-  }, [pendingLotIds]);
+  }, [pendingLotIds, harvestDay]);
 
   const evaluatedLots = useMemo(() => evaluateLots(rawLots), [evaluateLots, rawLots]);
 
@@ -405,8 +419,8 @@ export default function App({ session, user, isReadOnly = false }) {
 
     if (!res.ok) {
       if (res.code === '23505') {
-        setRawLots((prev) => prev.filter((l) => l.id !== tempId));
-        showToast('error', 'Duplicate Lot ID', res.error);
+        setRawLots((prev) => prev.filter((l) => l.id !== tempId || !l.pendingSync));
+        showToast('error', 'Registration could not be saved', res.error);
         return res;
       }
 
@@ -434,7 +448,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((l) =>
-        l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, pendingSync: false } : l
+        l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, storedBoundary: res.data?.svg_points ?? null, pendingSync: false } : l
       )
     );
     setPendingPolygonCoords(null);
@@ -525,11 +539,17 @@ export default function App({ session, user, isReadOnly = false }) {
     }
   };
 
-  const handleUpdateLotDetails = async (lotId, updatedFields) => {
+  const handleUpdateLotDetails = async (lotId, incomingFields) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
+
+    const currentLot = rawLots.find((lot) => lot.id === lotId);
+    const updatedFields = {
+      ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
+      ...incomingFields,
+    };
 
     setRawLots((prev) =>
       prev.map((lot) =>
@@ -539,12 +559,14 @@ export default function App({ session, user, isReadOnly = false }) {
       )
     );
 
-    const res = await updateLotDetails(lotId, updatedFields);
+    const detailsWrite = currentLot?.dispatch?.harvestActivity?.length
+      ? { ...updatedFields, harvestActivity: currentLot.dispatch.harvestActivity } : updatedFields;
+    const res = await updateLotDetails(lotId, detailsWrite);
     if (!res.ok) {
       const nextQueue = enqueuePendingOperation({
         type: 'UPDATE_DETAILS',
         lotId,
-        payload: updatedFields,
+        payload: detailsWrite,
         lastError: res.error,
       });
       setPendingOps(nextQueue);
@@ -1000,11 +1022,33 @@ export default function App({ session, user, isReadOnly = false }) {
     setIsNewLotModalOpen(true);
   };
 
-  const handleSaveDispatch = async (lotId, dispatchData, harvestLogMessage) => {
+  const handleUseSavedLot = (lot) => {
+    if (isReadOnly || !lot?.rowVersion || lot.pendingSync) return;
+    openLotRequest.current += 1;
+    setSelectedLotId(null);
+    setSavedRegistrationLot(lot);
+    setIsNewLotModalOpen(true);
+  };
+
+  const handleSaveSavedLot = async (lotId, updates) => {
+    const existing = rawLots.find((lot) => lot.id === lotId);
+    if (!existing) return { ok: false, error: 'The saved lot is no longer available.' };
+    return handleUpdateLotDetails(lotId, { ...existing, ...updates, coordinates: existing.coordinates });
+  };
+
+  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
+
+    // Dispatch writes replace the JSON, so keep tracker records across schedule and log edits.
+    const currentLot = rawLots.find((lot) => lot.id === lotId);
+    const dispatchData = {
+      ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
+      ...(currentLot?.dispatch?.harvestActivity?.length ? { harvestActivity: currentLot.dispatch.harvestActivity } : {}),
+      ...incomingDispatch,
+    };
 
     setRawLots((prev) =>
       prev.map((lot) =>
@@ -1016,6 +1060,10 @@ export default function App({ session, user, isReadOnly = false }) {
               harvestWeek: dispatchData?.precision === 'week' ? dispatchData?.week ?? null : null,
               harvestNotes: dispatchData?.notes || '',
               harvestEntries: dispatchData?.harvestEntries !== undefined ? dispatchData.harvestEntries : lot.harvestEntries,
+              harvestOngoing:
+                dispatchData && Object.hasOwn(dispatchData, 'harvestOngoing')
+                  ? dispatchData.harvestOngoing
+                  : lot.harvestOngoing ?? null,
               dispatch: { ...lot.dispatch, ...dispatchData },
               pendingSync: true,
             }
@@ -1134,6 +1182,7 @@ export default function App({ session, user, isReadOnly = false }) {
           setPendingPolygonLat(null);
           setPendingPolygonLng(null);
           setIsNewLotModalOpen(true);
+          void ensureLotGeometry();
         }}
         dataSource={dataSource}
         isOnline={isOnline && (isReadOnly || pendingOps.length === 0)}
@@ -1472,6 +1521,7 @@ export default function App({ session, user, isReadOnly = false }) {
               onPopupLotChange={setMapFocusedLotId}
               onUpdateLotBoundary={handleUpdateLotBoundary}
               onCreateLotFromPolygon={handleCreateLotFromPolygon}
+              onUseSavedLot={handleUseSavedLot}
               onSaveDispatch={handleSaveDispatch}
               onQuickAddLot={handleAddLot}
               onBatchAddLots={handleBatchAddLots}
@@ -1575,6 +1625,7 @@ export default function App({ session, user, isReadOnly = false }) {
         onUpdateLotDetails={handleUpdateLotDetails}
         onDeleteLot={handleDeleteLot}
         onSaveDispatch={handleSaveDispatch}
+        onUseSavedLot={handleUseSavedLot}
       />
 
       <SetHarvestDateModal
@@ -1595,22 +1646,26 @@ export default function App({ session, user, isReadOnly = false }) {
           />
         </Suspense>
       )}
-      <RegisterLotModal
-        isOpen={!isReadOnly && isNewLotModalOpen}
+      {!isReadOnly && isNewLotModalOpen && <RegisterLotModal
+        isOpen
         onClose={() => {
           setIsNewLotModalOpen(false);
+          setSavedRegistrationLot(null);
           setPendingPolygonCoords(null);
           setPendingPolygonAreaHa(null);
           setPendingPolygonLat(null);
           setPendingPolygonLng(null);
         }}
         onAddLot={handleAddLot}
+        onSaveSavedLot={handleSaveSavedLot}
+        initialSavedLot={savedRegistrationLot}
         existingLots={evaluatedLots}
         initialCoordinates={pendingPolygonCoords}
         initialAreaHa={pendingPolygonAreaHa}
+        hasLotGeometry={hasGeometry}
         initialLatitude={pendingPolygonLat}
         initialLongitude={pendingPolygonLng}
-      />
+      />}
 
       {!isReadOnly && isExportModalOpen && (
         <div

@@ -6,7 +6,11 @@ const HEIGHT = 1132;
 const TILE_SIZE = 256;
 const CENTER_Y = 610;
 const TITLE_WIDTH = 658;
+const HEADER_WIDTH = WIDTH - 48;
 const IMAGERY_CREDIT = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
+const MAX_VIEW_ZOOM = 19;
+export const REPORT_SIZE = { width: WIDTH, height: HEIGHT };
+export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.55 };
 
 export const MAP_REPORT_RESOLUTIONS = [1, 1.5, 2, 2.5].map((scale) => ({
   width: WIDTH * scale,
@@ -23,6 +27,32 @@ export function getMapReportTitle(parcels) {
     planters.join(', ') || 'Unnamed planters',
     [`${parcels.length} plots`, locations.length === 1 ? locations[0] : `${locations.length} locations`].join(' · '),
   ];
+}
+
+export function getReportTextDefaults(parcels, appearance = DEFAULT_PLOT_APPEARANCE) {
+  const [title] = getMapReportTitle(parcels);
+  const locations = [...new Set(parcels.map(({ lot }) => lot.hacienda?.trim()).filter(Boolean))];
+  const mapped = sumParcelAreaHa(parcels.map(({ lot }) => lot));
+  const harvested = parcels.reduce((total, { lot }) =>
+    total + normalizeHarvestEntries(lot.harvestEntries).reduce((sum, entry) => sum + (entry.areaHa ?? 0), 0), 0);
+
+  return {
+    kicker: 'PLOTTED AREA REPORT',
+    title,
+    subtitle: locations.join(' · '),
+    stats: [
+      { label: 'Total mapped area', value: `${mapped.toFixed(2)} ha`, visible: true },
+      { label: 'Total harvested area', value: `${harvested.toFixed(2)} ha`, visible: true },
+      { label: '% of area harvested', value: mapped > 0 ? `${(100 * harvested / mapped).toFixed(1)}%` : '—', visible: true },
+    ],
+    legendTitle: 'Map legend',
+    legendUnscheduled: 'Unscheduled',
+    legendSubtitle: appearance.fillColor && appearance.outlineColor ? 'Custom plot colors'
+      : appearance.fillColor ? 'Outline shows harvest status'
+      : appearance.outlineColor ? 'Fill shows harvest status'
+      : 'Plot color shows harvest status',
+    showLegend: true,
+  };
 }
 
 function loadImage(src, signal, errorMessage, remote = false) {
@@ -52,15 +82,15 @@ function loadImage(src, signal, errorMessage, remote = false) {
   });
 }
 
-function fitParcel(polygons, maxZoom, outputScale, headerOffset) {
+function fitParcel(polygons, maxTileZoom, outputScale, headerOffset) {
   const crs = L.CRS.EPSG3857;
   const bounds = L.bounds(polygons.flatMap(([outer]) => outer.map((point) => crs.latLngToPoint(L.latLng(point), 0))));
   const size = bounds.getSize();
   if (!Number.isFinite(size.x) || !Number.isFinite(size.y) || size.x <= 0 || size.y <= 0) {
     throw new Error('This lot needs a valid plotted boundary before it can be exported.');
   }
-  const zoom = Math.min(maxZoom, Math.log2(Math.min(600 / size.x, (470 - headerOffset) / size.y)));
-  const tileZoom = Math.min(maxZoom, Math.max(0, Math.floor(zoom + Math.log2(outputScale))));
+  const zoom = Math.min(MAX_VIEW_ZOOM, Math.log2(Math.min(600 / size.x, (470 - headerOffset) / size.y)));
+  const tileZoom = Math.min(maxTileZoom, Math.max(0, Math.floor(zoom + Math.log2(outputScale))));
   const scale = 2 ** (zoom - tileZoom);
   const center = bounds.getCenter().multiplyBy(2 ** tileZoom);
   const centerY = CENTER_Y + headerOffset / 2;
@@ -98,6 +128,7 @@ async function drawImagery(ctx, view, urlTemplate, signal, outputScale) {
 
 // Same buckets and colors as the live map (getStatusStyles), listed in a fixed order.
 const STATUS_LEGEND = [
+  ['Harvest Ongoing', 'Harvest ongoing'],
   ['Harvest Due', 'Due for harvest'],
   ['Partially Harvested', 'Partially harvested'],
   ['Upcoming', 'Upcoming harvest'],
@@ -114,6 +145,7 @@ function buildStatusLegend(parcels) {
     counts.set(bucket, (counts.get(bucket) || 0) + 1);
   }
   return STATUS_LEGEND.filter(([bucket]) => counts.has(bucket)).map(([bucket, label]) => ({
+    bucket,
     label,
     count: counts.get(bucket),
     style: getStatusStyles(bucket),
@@ -150,6 +182,41 @@ function drawHatch(ctx, path, parcelPath) {
   ctx.restore();
 }
 
+function drawTransformed(ctx, box, transform, draw) {
+  if (!transform) {
+    draw();
+    return;
+  }
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(transform.angle);
+  ctx.scale(transform.scale, transform.scale);
+  ctx.translate(-x, -y);
+  draw();
+  ctx.restore();
+}
+
+function drawPlots(ctx, plots) {
+  for (const { path, style, cutPaths, appearance, box, transform } of plots) drawTransformed(ctx, box, transform, () => {
+    const { outlineColor, outlineWidth, fillColor, fillOpacity } = appearance;
+    ctx.globalAlpha = fillOpacity;
+    ctx.fillStyle = fillColor ?? style.polygonFill;
+    ctx.fill(path, 'evenodd');
+    ctx.globalAlpha = 1;
+    for (const cut of cutPaths) drawHatch(ctx, cut, path);
+    if (!outlineColor) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = outlineWidth + 3;
+      ctx.stroke(path);
+    }
+    ctx.strokeStyle = outlineColor ?? style.polygonStroke;
+    ctx.lineWidth = outlineWidth;
+    ctx.stroke(path);
+  });
+}
+
 function panel(ctx, x, y, width, height, color) {
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, 12);
@@ -163,7 +230,7 @@ function write(ctx, value, x, y, { size = 24, bold = false, color = '#fff', widt
   ctx.fillText(value, x, y, width);
 }
 
-function layoutReportTitle(ctx, [title, subtitle]) {
+function layoutReportTitle(ctx, [title, subtitle], titleWidth = TITLE_WIDTH) {
   const words = title.split(/\s+/);
   for (let size = 37; size > 0; size -= 1) {
     const lines = [];
@@ -171,7 +238,7 @@ function layoutReportTitle(ctx, [title, subtitle]) {
     ctx.font = `700 ${size}px Arial, sans-serif`;
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      if (line && ctx.measureText(candidate).width > TITLE_WIDTH) {
+      if (line && ctx.measureText(candidate).width > titleWidth) {
         lines.push(line);
         line = word;
       } else {
@@ -187,23 +254,56 @@ function layoutReportTitle(ctx, [title, subtitle]) {
   }
 }
 
-function layoutPhoto(photo, index, headerOffset) {
+function layoutPhoto(photo, { slot, center }, headerOffset) {
   const frameWidth = 380;
   const frameHeight = 360;
   const right = WIDTH - frameWidth - 26;
   const bottom = HEIGHT - frameHeight - 76;
   const top = 172 + headerOffset;
   const positions = [[26, top], [right, top], [26, bottom], [right, bottom]];
-  const [frameX, frameY] = positions[index];
+  const [frameX, frameY] = positions[slot];
   const ratio = Math.min(frameWidth / photo.naturalWidth, frameHeight / photo.naturalHeight);
   const width = photo.naturalWidth * ratio;
   const height = photo.naturalHeight * ratio;
-  return {
+  const box = {
     x: frameX + (frameWidth - width) / 2,
-    y: frameY + (index >= 2 ? frameHeight - height : 0),
+    y: frameY + (slot >= 2 ? frameHeight - height : 0),
     width,
     height,
   };
+  return center ? moveBox(box, center, 152 + headerOffset) : box;
+}
+
+function moveBox(box, center, minY) {
+  return {
+    ...box,
+    x: Math.max(4, Math.min(WIDTH - box.width - 4, center.x - box.width / 2)),
+    y: Math.max(minY, Math.min(HEIGHT - box.height - 4, center.y - box.height / 2)),
+  };
+}
+
+function transformPoint(point, box, transform, inverse = false) {
+  if (!transform) return point;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const angle = inverse ? -transform.angle : transform.angle;
+  const scale = inverse ? 1 / transform.scale : transform.scale;
+  const dx = (point.x - x) * scale;
+  const dy = (point.y - y) * scale;
+  return { x: x + dx * Math.cos(angle) - dy * Math.sin(angle), y: y + dx * Math.sin(angle) + dy * Math.cos(angle) };
+}
+
+function anchorArrow(arrow, photo, transform) {
+  const { x, y } = transformPoint({ x: arrow.end.x * WIDTH, y: arrow.end.y * HEIGHT }, photo, transform, true);
+  const right = photo.x + photo.width;
+  const bottom = photo.y + photo.height;
+  const nearestX = Math.max(photo.x, Math.min(right, x));
+  const nearestY = Math.max(photo.y, Math.min(bottom, y));
+  const edges = [[photo.x, nearestY], [right, nearestY], [nearestX, photo.y], [nearestX, bottom]];
+  const [startX, startY] = edges.reduce((best, point) =>
+    Math.hypot(point[0] - x, point[1] - y) < Math.hypot(best[0] - x, best[1] - y) ? point : best);
+  const start = transformPoint({ x: startX, y: startY }, photo, transform);
+  return { ...arrow, start: { x: start.x / WIDTH, y: start.y / HEIGHT } };
 }
 
 // Where an arrow sits until the user moves it: from the photo's inner edge toward
@@ -229,12 +329,11 @@ function drawArrow(ctx, { start, end }) {
   const endX = end.x * WIDTH;
   const endY = end.y * HEIGHT;
   const angle = Math.atan2(endY - startY, endX - startX);
+  ctx.save();
   ctx.beginPath();
   ctx.moveTo(startX, startY);
   ctx.lineTo(endX, endY);
-  ctx.lineTo(endX - 20 * Math.cos(angle - 0.55), endY - 20 * Math.sin(angle - 0.55));
-  ctx.moveTo(endX, endY);
-  ctx.lineTo(endX - 20 * Math.cos(angle + 0.55), endY - 20 * Math.sin(angle + 0.55));
+  ctx.setLineDash([16, 10]);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.strokeStyle = 'rgba(15, 23, 42, .6)';
@@ -243,6 +342,13 @@ function drawArrow(ctx, { start, end }) {
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = 5;
   ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(endX - 20 * Math.cos(angle - 0.55), endY - 20 * Math.sin(angle - 0.55));
+  ctx.lineTo(endX, endY);
+  ctx.lineTo(endX - 20 * Math.cos(angle + 0.55), endY - 20 * Math.sin(angle + 0.55));
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawPhoto(ctx, photo, { x, y, width, height }) {
@@ -255,11 +361,9 @@ function drawPhoto(ctx, photo, { x, y, width, height }) {
   ctx.restore();
 }
 
-function drawReportLabels(ctx, title, parcelAreaHa, legend, entries, cuts, parcelCount) {
-  const { lines, size, lineHeight, headerOffset, subtitle } = title;
+function getReportNotes(parcelAreaHa, entries, cuts) {
   const logged = entries.reduce((total, entry) => total + (entry.areaHa ?? 0), 0);
   const exceedsParcelArea = parcelAreaHa > 0 && Math.round(logged * 100) > Math.round(parcelAreaHa * 100);
-  const share = parcelAreaHa > 0 ? `${(100 * logged / parcelAreaHa).toFixed(1)}%` : '—';
   const missingCuts = entries.some((entry) => entry.areaHa !== null && !entry.coordinates);
   const notes = [];
   if (exceedsParcelArea) notes.push({ text: 'Logged harvest exceeds parcel area.', color: '#9a3412' });
@@ -270,69 +374,91 @@ function drawReportLabels(ctx, title, parcelAreaHa, legend, entries, cuts, parce
     });
   }
 
-  panel(ctx, 24, 24, WIDTH - 48, 124 + headerOffset, '#ffffff');
-  panel(ctx, 24, 24, 8, 124 + headerOffset, '#047857');
-  write(ctx, 'PLOTTED AREA REPORT', 50, 56, { size: 17, bold: true, color: '#047857' });
-  lines.forEach((line, index) => write(ctx, line, 50, 97 + index * lineHeight, { size, bold: true, color: '#0f172a', width: TITLE_WIDTH }));
-  if (subtitle) write(ctx, subtitle, 50, 126 + headerOffset, { size: 22, color: '#475569', width: TITLE_WIDTH });
+  return { notes, exceedsParcelArea };
+}
 
-  const metrics = [
-    ['Total mapped area', `${parcelAreaHa.toFixed(2)} ha`],
-    ['Total harvested area', `${logged.toFixed(2)} ha`],
-    ['% of area harvested', share],
-  ];
-  metrics.forEach(([label, value], index) => {
-    const x = 740 + index * 272;
-    const warning = index === 2 && exceedsParcelArea;
-    const metricY = 42 + headerOffset / 2;
-    panel(ctx, x, metricY, 258, 88, warning ? '#fff7ed' : '#f0f7f4');
-    write(ctx, label, x + 18, metricY + 31, { size: 19, color: '#475569' });
-    write(ctx, value, x + 18, metricY + 70, { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: 222 });
-  });
-
+function getLegendContent(legend, cuts, parcelCount, notes) {
   // Legend: one row per harvest status shown on the map (+ mapped cuts), two columns when crowded.
   const items = [
-    ...legend.map(({ label, count, style }) => ({
+    ...legend.map(({ bucket, label, count, style }) => ({
       kind: 'status',
       style,
-      text: parcelCount > 1 ? `${label} · ${count} ${count === 1 ? 'plot' : 'plots'}` : label,
+      field: bucket === 'No Date Set' ? 'legendUnscheduled' : null,
+      text: label,
+      suffix: parcelCount > 1 ? ` · ${count} ${count === 1 ? 'plot' : 'plots'}` : '',
     })),
     ...(cuts.length ? [{ kind: 'cut', text: 'Mapped harvest cut' }] : []),
   ];
   const columns = items.length > 3 ? 2 : 1;
   const perColumn = Math.ceil(items.length / columns);
-  const panelWidth = columns === 2 ? 600 : 500;
-  const panelX = 800 - panelWidth / 2;
-  const left = panelX + 24;
-  const columnWidth = (panelWidth - 48) / columns;
-  const legendHeight = 52 + (perColumn + notes.length) * 31;
-  ctx.save();
-  ctx.translate(0, headerOffset);
-  panel(ctx, panelX, 172, panelWidth, legendHeight, '#ffffff');
-  write(ctx, 'Map legend', left, 203, { size: 21, bold: true, color: '#064e3b' });
-  write(ctx, 'Plot color shows harvest status', left + 125, 203, { size: 16, color: '#64748b', width: panelWidth - 173 });
-  items.forEach((item, index) => {
-    const x = left + Math.floor(index / perColumn) * columnWidth;
-    const baseline = 235 + (index % perColumn) * 31;
-    if (item.kind === 'cut') {
-      const swatch = new Path2D();
-      swatch.rect(x, baseline - 16, 27, 17);
-      drawHatch(ctx, swatch, swatch);
-    } else {
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = item.style.polygonFill;
-      ctx.fillRect(x, baseline - 16, 27, 17);
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = item.style.polygonStroke;
-      ctx.strokeRect(x, baseline - 16, 27, 17);
-    }
-    write(ctx, item.text, x + 40, baseline, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+  return { items, columns, perColumn, width: columns === 2 ? 600 : 500, height: 52 + (perColumn + notes.length) * 31 };
+}
+
+function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, headerSize) {
+  const visibleStats = text.stats.map((stat, index) => ({ ...stat, index }))
+    .filter(({ visible, label, value }) => visible && (label.trim() || value.trim()));
+  const width = Math.min(HEADER_WIDTH, Math.max(620, headerSize?.width ?? HEADER_WIDTH));
+  const titleWidth = visibleStats.length ? Math.round(TITLE_WIDTH * width / HEADER_WIDTH) : width - 52;
+  const { lines, size, lineHeight, headerOffset: titleOffset } = layoutReportTitle(ctx, [text.title, text.subtitle], titleWidth);
+  const height = Math.max(124 + titleOffset, Math.min(320, headerSize?.height ?? 0));
+  const headerOffset = height - 124;
+  const headerBox = { x: 24, y: 24, width, height };
+  const labels = [];
+  const hitAreas = new Map();
+  function add(field, value, x, y, style) {
+    labels.push({ field, value, x, y, style });
+    ctx.font = `${style.bold ? 700 : 400} ${style.size}px Arial, sans-serif`;
+    const width = Math.min(style.width, Math.max(48, ctx.measureText(value).width + 6));
+    const top = y - style.size;
+    const first = hitAreas.get(field);
+    hitAreas.set(field, { field, x, y: first?.y ?? top, width: Math.max(first?.width ?? 0, width), height: y + 4 - (first?.y ?? top) });
+  }
+  const titleY = (headerOffset - titleOffset) / 2;
+  add('kicker', text.kicker, 50, 56 + titleY, { size: 17, bold: true, color: '#047857', width: titleWidth });
+  lines.forEach((line, index) => add('title', line, 50, 97 + titleY + index * lineHeight, { size, bold: true, color: '#0f172a', width: titleWidth }));
+  add('subtitle', text.subtitle, 50, 126 + titleOffset + titleY, { size: 22, color: '#475569', width: titleWidth });
+
+  const metricWidth = (width - titleWidth - 92 - (visibleStats.length - 1) * 14) / Math.max(1, visibleStats.length);
+  const metrics = visibleStats.map(({ label, value, index }, position) => {
+    const x = headerBox.x + titleWidth + 58 + position * (metricWidth + 14);
+    const y = 42 + headerOffset / 2;
+    const warning = index === 2 && exceedsParcelArea;
+    add(`stats.${index}.label`, label, x + 18, y + 31, { size: 19, color: '#475569', width: metricWidth - 36 });
+    add(`stats.${index}.value`, value, x + 18, y + 70, { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: metricWidth - 36 });
+    return { x, y, width: metricWidth, color: warning ? '#fff7ed' : '#f0f7f4' };
   });
-  notes.forEach(({ text, color }, index) => {
-    write(ctx, text, left, 235 + (perColumn + index) * 31, { size: 17, color, width: panelWidth - 48 });
+
+  let legendBox = null;
+  if (text.showLegend) {
+    const box = { x: (WIDTH - legend.width) / 2, y: 172 + headerOffset, width: legend.width, height: legend.height };
+    legendBox = legendCenter ? moveBox(box, legendCenter, 152 + headerOffset) : box;
+    const subtitleOffset = Math.round(legend.width * 0.4);
+    add('legendTitle', text.legendTitle, legendBox.x + 24, legendBox.y + 31, { size: 21, bold: true, color: '#064e3b', width: subtitleOffset - 12 });
+    add('legendSubtitle', text.legendSubtitle, legendBox.x + 24 + subtitleOffset, legendBox.y + 31, { size: 16, color: '#64748b', width: legend.width - subtitleOffset - 48 });
+    const columnWidth = (legendBox.width - 48) / legend.columns;
+    legend.items.forEach((item, index) => {
+      if (!item.field) return;
+      const x = legendBox.x + 64 + Math.floor(index / legend.perColumn) * columnWidth;
+      const y = legendBox.y + 63 + (index % legend.perColumn) * 31;
+      const label = text[item.field]?.trim() || item.text;
+      add(item.field, label + item.suffix, x, y, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+    });
+  }
+  return { headerBox, headerOffset, metrics, labels, textAreas: [...hitAreas.values()], legendBox };
+}
+
+function drawReportLabels(ctx, layout, legend, notes) {
+  const { headerBox, metrics, labels, legendBox } = layout;
+  const { x, y, width, height } = headerBox;
+  panel(ctx, x, y, width, height, '#ffffff');
+  panel(ctx, x, y, 8, height, '#047857');
+  metrics.forEach(({ x, y, width, color }) => panel(ctx, x, y, width, 88, color));
+  if (legendBox) drawReportLegend(ctx, legendBox, legend, notes, layout.appearance);
+  labels.forEach(({ field, value, x, y, style }) => {
+    const transform = layout.transforms[`text:${field}`];
+    drawTransformed(ctx, layout.textAreas.find((area) => area.field === field), transform,
+      () => write(ctx, value, x, y, style));
   });
-  ctx.restore();
 
   const creditLabel = 'Imagery';
   ctx.font = '700 16px Arial, sans-serif';
@@ -342,6 +468,33 @@ function drawReportLabels(ctx, title, parcelAreaHa, legend, entries, cuts, parce
   panel(ctx, 24, HEIGHT - 55, labelWidth + creditWidth + 44, 35, '#ffffff');
   write(ctx, creditLabel, 40, HEIGHT - 32, { size: 16, bold: true, color: '#064e3b' });
   write(ctx, IMAGERY_CREDIT, 52 + labelWidth, HEIGHT - 32, { size: 16, color: '#334155' });
+}
+
+function drawReportLegend(ctx, box, { items, columns, perColumn }, notes, appearance) {
+  const left = box.x + 24;
+  const columnWidth = (box.width - 48) / columns;
+  panel(ctx, box.x, box.y, box.width, box.height, '#ffffff');
+  items.forEach((item, index) => {
+    const x = left + Math.floor(index / perColumn) * columnWidth;
+    const baseline = box.y + 63 + (index % perColumn) * 31;
+    if (item.kind === 'cut') {
+      const swatch = new Path2D();
+      swatch.rect(x, baseline - 16, 27, 17);
+      drawHatch(ctx, swatch, swatch);
+    } else {
+      ctx.globalAlpha = appearance.fillColor || appearance.fillOpacity !== DEFAULT_PLOT_APPEARANCE.fillOpacity ? appearance.fillOpacity : 0.85;
+      ctx.fillStyle = appearance.fillColor ?? item.style.polygonFill;
+      ctx.fillRect(x, baseline - 16, 27, 17);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = appearance.outlineColor ?? item.style.polygonStroke;
+      ctx.strokeRect(x, baseline - 16, 27, 17);
+    }
+    if (!item.field) write(ctx, item.text + (item.suffix ?? ''), x + 40, baseline, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+  });
+  notes.forEach(({ text, color }, index) => {
+    write(ctx, text, left, box.y + 63 + (perColumn + index) * 31, { size: 17, color, width: box.width - 48 });
+  });
 }
 
 async function setPngDpi(png, dpi) {
@@ -377,6 +530,41 @@ async function setPngDpi(png, dpi) {
   throw new Error('Could not set the PNG print DPI.');
 }
 
+// Esri's "no data" tile is neutral gray with a text pattern; real imagery has color.
+function isPlaceholderTile(image) {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0, size, size);
+  const { data } = context.getImageData(0, 0, size, size);
+  let neutral = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const spread = Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+    if (spread < 12) neutral += 1;
+  }
+  return neutral / (size * size) > 0.97;
+}
+
+// Checks the tile under the parcel centre, stepping down a zoom level until it has real imagery.
+async function findImageryZoom(view, urlTemplate, signal) {
+  const centre = view.origin.add(L.point(WIDTH / 2, view.centerY).divideBy(view.scale));
+  const x = Math.floor(centre.x / TILE_SIZE);
+  const y = Math.floor(centre.y / TILE_SIZE);
+  for (let z = view.tileZoom; z > 10; z -= 1) {
+    const shift = view.tileZoom - z;
+    const url = L.Util.template(urlTemplate, { x: x >> shift, y: y >> shift, z });
+    try {
+      const image = await loadImage(url, signal, 'Could not check imagery coverage.', true);
+      if (!isPlaceholderTile(image)) return z;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return view.tileZoom; // couldn't probe, keep the default behavior
+    }
+  }
+  return view.tileZoom;
+}
+
 // Loads the imagery and photos once, then returns a render() that can redraw the
 // report quickly with different arrow positions (no tiles are fetched again).
 // Call dispose() when the report is no longer needed.
@@ -394,14 +582,16 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
     if (!context) throw new Error('This browser cannot create a map image.');
     return { canvas, context };
   };
-  // `base` holds the imagery and parcels; `output` is redrawn from it on every render.
+  // Keep the satellite imagery separate so styling changes never reload tiles.
   const { canvas: base, context: ctx } = makeCanvas();
-  const { canvas, context: out } = makeCanvas();
   ctx.scale(outputScale, outputScale);
   ctx.imageSmoothingQuality = 'high';
 
-  const title = layoutReportTitle(ctx, getMapReportTitle(selected));
-  const view = fitParcel(allPolygons, imagery.maxNativeZoom, outputScale, title.headerOffset);
+  const defaults = getReportTextDefaults(selected);
+  const title = layoutReportTitle(ctx, [defaults.title, defaults.subtitle]);
+  let view = fitParcel(allPolygons, imagery.maxNativeZoom, outputScale, title.headerOffset);
+  const usableZoom = await findImageryZoom(view, imagery.url, signal);
+  if (usableZoom < view.tileZoom) view = fitParcel(allPolygons, usableZoom, outputScale, title.headerOffset);
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   const photoUrls = photos.map((file) => URL.createObjectURL(file));
@@ -411,48 +601,110 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       drawImagery(ctx, view, imagery.url, signal, outputScale),
       Promise.all(photoUrls.map((url, index) => loadImage(url, signal, `Photo ${index + 1} could not be opened. Try a JPG or PNG file.`))),
     ]);
-    const legend = buildStatusLegend(selected);
-    const entries = [];
-    const cuts = [];
-    selected.forEach((parcel) => {
+    const plots = selected.map((parcel) => {
       const style = getStatusStyles(parcel.lot.status);
-      const parcelPath = polygonPath(parcel.polygons.flat(), view.project);
+      const path = polygonPath(parcel.polygons.flat(), view.project);
+      const bounds = parcel.polygons.flat(2).reduce(([left, top, right, bottom], point) => {
+        const { x, y } = view.project(point);
+        return [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+      }, [Infinity, Infinity, -Infinity, -Infinity]);
+      const [x, y, right, bottom] = bounds;
       const harvestEntries = normalizeHarvestEntries(parcel.lot.harvestEntries);
       const parcelCuts = harvestEntries.filter((entry) => entry.coordinates);
-      entries.push(...harvestEntries);
-      cuts.push(...parcelCuts);
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = style.polygonFill;
-      ctx.fill(parcelPath, 'evenodd');
-      ctx.globalAlpha = 1;
-      for (const entry of parcelCuts) drawHatch(ctx, polygonPath([entry.coordinates], view.project), parcelPath);
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 7;
-      ctx.stroke(parcelPath);
-      ctx.strokeStyle = style.polygonStroke;
-      ctx.lineWidth = 4;
-      ctx.stroke(parcelPath);
+      const cutPaths = parcelCuts.map((entry) => polygonPath([entry.coordinates], view.project));
+      return { id: String(parcel.lot.id), parcel, path, style, cutPaths, harvestEntries, parcelCuts,
+        box: { x, y, width: right - x, height: bottom - y } };
     });
 
-    const layouts = images.map((image, index) => layoutPhoto(image, index, title.headerOffset));
+    const layouts = images.map((image, index) => layoutPhoto(image, { slot: index }, title.headerOffset));
     const defaultArrows = layouts.map((layout, index) => defaultArrow(layout, index, view));
+    const getLayout = ({ text = defaults, placements = [], legendCenter, arrows, headerSize,
+      appearance = DEFAULT_PLOT_APPEARANCE, plotIds, plotStyles = {}, plotOrder = [], transforms = {} } = {}) => {
+      const layers = plots.filter(({ id }) => !plotIds || plotIds.includes(id))
+        .sort((a, b) => plotOrder.indexOf(a.id) - plotOrder.indexOf(b.id));
+      const currentParcels = layers.map(({ parcel }) => parcel);
+      const cuts = layers.flatMap(({ parcelCuts }) => parcelCuts);
+      const entries = layers.flatMap(({ harvestEntries }) => harvestEntries);
+      const area = layers.length === plots.length ? parcelAreaHa : sumParcelAreaHa(currentParcels.map(({ lot }) => lot));
+      const { notes, exceedsParcelArea } = getReportNotes(area, entries, cuts);
+      const legendContent = getLegendContent(buildStatusLegend(currentParcels), cuts, layers.length, notes);
+      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize);
+      const photoBoxes = images.map((image, index) =>
+        layoutPhoto(image, placements[index] ?? { slot: index }, labels.headerOffset));
+      const callouts = defaultArrows.map((fallback, index) => {
+        const arrow = arrows?.[index] ?? { ...fallback, attachToPhoto: true };
+        return arrow.attachToPhoto ? anchorArrow(arrow, photoBoxes[index], transforms[`photo:${index}`]) : arrow;
+      });
+      return { ...labels, photoBoxes, arrows: callouts, appearance, transforms, legendContent, notes,
+        plotLayers: layers.map((plot) => ({ ...plot, appearance: { ...appearance, ...plotStyles[plot.id] },
+          override: plotStyles[plot.id], transform: transforms[`plot:${plot.id}`] })) };
+    };
 
-    // `arrows` is an array of { start, end } points (fractions of the report);
-    // any missing entry falls back to its default position.
-    const render = async (arrows) => {
-      out.setTransform(1, 0, 0, 1, 0, 0);
-      out.drawImage(base, 0, 0);
-      out.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+    function hitPlot(layout, point) {
+      ctx.save();
+      ctx.resetTransform();
+      const plot = layout.plotLayers.findLast(({ path, box, transform }) => {
+        const { x, y } = transformPoint(point, box, transform, true);
+        return ctx.isPointInPath(path, x, y, 'evenodd');
+      });
+      ctx.restore();
+      return plot?.id;
+    }
+
+    let previewAssets;
+    function makePreviewAssets() {
+      const scaledCanvas = (source, width, height) => {
+        const target = document.createElement('canvas');
+        target.width = Math.max(1, Math.ceil(width));
+        target.height = Math.max(1, Math.ceil(height));
+        const context = target.getContext('2d');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, 0, 0, target.width, target.height);
+        return target;
+      };
+      return {
+        map: scaledCanvas(base, WIDTH, HEIGHT),
+        appearance: null,
+        photos: images.map((image, index) => scaledCanvas(image, layouts[index].width, layouts[index].height)),
+      };
+    }
+
+    // Both outputs composite the same layout. The live canvas reuses smaller rasters.
+    const draw = (target, layout, interactive = true) => {
+      const out = target.getContext('2d');
+      if (!out) throw new Error('This browser cannot create a map image.');
+      if (interactive) previewAssets ??= makePreviewAssets();
+      out.setTransform(target.width / WIDTH, 0, 0, target.height / HEIGHT, 0, 0);
       out.imageSmoothingQuality = 'high';
-      defaultArrows.forEach((fallback, index) => drawArrow(out, arrows?.[index] ?? fallback));
-      images.forEach((image, index) => drawPhoto(out, image, layouts[index]));
-      drawReportLabels(out, title, parcelAreaHa, legend, entries, cuts, selected.length);
+      if (interactive && (previewAssets.appearance !== layout.appearance ||
+        previewAssets.layers?.length !== layout.plotLayers.length || layout.plotLayers.some((plot, index) => {
+          const cached = previewAssets.layers[index];
+          return plot.id !== cached.id || plot.override !== cached.override || plot.transform !== cached.transform;
+        }))) {
+        const mapContext = previewAssets.map.getContext('2d');
+        if (previewAssets.appearance) mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
+        drawPlots(mapContext, layout.plotLayers);
+        previewAssets.appearance = layout.appearance;
+        previewAssets.layers = layout.plotLayers;
+      }
+      out.drawImage(interactive ? previewAssets.map : base, 0, 0, WIDTH, HEIGHT);
+      if (!interactive) drawPlots(out, layout.plotLayers);
+      layout.arrows.forEach((arrow) => drawArrow(out, arrow));
+      (interactive ? previewAssets.photos : images).forEach((image, index) =>
+        drawTransformed(out, layout.photoBoxes[index], layout.transforms[`photo:${index}`],
+          () => drawPhoto(out, image, layout.photoBoxes[index])));
+      drawReportLabels(out, layout, layout.legendContent, layout.notes);
+    };
+
+    const render = async (arrows, layout = getLayout({ arrows })) => {
+      const { canvas } = makeCanvas();
+      draw(canvas, layout, false);
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
       });
       return setPngDpi(png, dpi);
     };
-    return { arrows: defaultArrows, render, dispose };
+    return { arrows: defaultArrows, getLayout, hitPlot, draw, render, dispose };
   } catch (error) {
     dispose();
     throw error;

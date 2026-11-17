@@ -1,37 +1,203 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, Images, LoaderCircle, Map, RotateCcw, X } from 'lucide-react';
-import { getMapReportTitle, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight, Check, ChevronDown, Download, ImagePlus, LoaderCircle,
+  Map as MapIcon, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen,
+  Plus, RefreshCw, RotateCcw, Sparkles, X, Undo2, Redo2, MessageSquare, Share2,
+  SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2,
+} from 'lucide-react';
+import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
+import { ReportPreviewCanvas, ReportTextSettings } from './ParcelMapReportEditing.jsx';
+import PlotAppearanceSettings from './PlotAppearanceSettings.jsx';
+import { useMapReportDraft } from './useMapReportDraft.js';
 
 // Chrome, Edge and Opera can ask where to save a file; other browsers fall back to a normal download.
 const canPickLocation = typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+const areaFormat = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const resolutionOptions = MAP_REPORT_RESOLUTIONS.map(({ width, height }, index) => ({
+  value: width,
+  label: `${width} × ${height} px`,
+  quality: ['Compact', 'Standard', 'High', 'Ultra HD'][index],
+}));
+const dpiOptions = [96, 150, 300, 600].map((value) => ({ value, label: `${value} DPI` }));
+const photoCorners = ['TL', 'TR', 'BL', 'BR'];
+const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600';
+const editorTabs = [
+  ['settings', 'Settings', SlidersHorizontal], ['photos', 'Photos', Images],
+  ['styling', 'Styling', Palette], ['text', 'Text', Type], ['layers', 'Layers', Layers],
+];
+
+function focusDropdownOption(menu, option) {
+  if (!option) return;
+  option.focus({ preventScroll: true });
+  const top = option.offsetTop;
+  const bottom = top + option.offsetHeight;
+  if (top < menu.scrollTop) menu.scrollTop = top;
+  else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+}
+
+function ExportDropdown({ label, value, options, onChange }) {
+  const id = useId();
+  const trigger = useRef(null);
+  const list = useRef(null);
+  const [position, setPosition] = useState(null);
+  const isOpen = position !== null;
+  const selection = options.find((option) => option.value === value);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const menu = list.current;
+    focusDropdownOption(menu, menu.querySelector('[aria-selected="true"]'));
+
+    const dismissOnMovement = (event) => {
+      if (event.target instanceof Node && menu.contains(event.target)) return;
+      if (menu.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true });
+      setPosition(null);
+    };
+    const dismissOnOutsideClick = (event) => {
+      if (!menu.contains(event.target) && !trigger.current?.contains(event.target)) setPosition(null);
+    };
+    window.addEventListener('scroll', dismissOnMovement, true);
+    window.addEventListener('resize', dismissOnMovement);
+    document.addEventListener('pointerdown', dismissOnOutsideClick);
+    return () => {
+      window.removeEventListener('scroll', dismissOnMovement, true);
+      window.removeEventListener('resize', dismissOnMovement);
+      document.removeEventListener('pointerdown', dismissOnOutsideClick);
+    };
+  }, [isOpen]);
+
+  function open() {
+    const anchor = trigger.current.getBoundingClientRect();
+    const dialog = trigger.current.closest('dialog').getBoundingClientRect();
+    const gap = 4;
+    const inset = 8;
+    const below = Math.min(dialog.bottom, window.innerHeight) - anchor.bottom - gap - inset;
+    const above = anchor.top - Math.max(dialog.top, 0) - gap - inset;
+    const menuHeight = options.length * 40 + 10;
+    const opensAbove = below < menuHeight && above > below;
+    setPosition({
+      left: anchor.left,
+      width: anchor.width,
+      maxHeight: Math.max(0, Math.min(menuHeight, opensAbove ? above : below)),
+      ...(opensAbove ? { bottom: window.innerHeight - anchor.top + gap } : { top: anchor.bottom + gap }),
+    });
+  }
+
+  function close() {
+    setPosition(null);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return (
+    <div onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setPosition(null);
+    }}>
+      <span id={id + '-label'} className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-300">{label}</span>
+      <button
+        ref={trigger}
+        type="button"
+        aria-labelledby={`${id}-label ${id}-value`}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? id : undefined}
+        onClick={isOpen ? close : open}
+        onKeyDown={(event) => {
+          if (!isOpen && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            open();
+          } else if (isOpen && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }
+        }}
+        className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium hover:border-emerald-600 aria-expanded:border-emerald-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 ${focusRing}`}
+      >
+        <span id={id + '-value'}>{selection.label}</span>
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 text-slate-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+      {isOpen && (
+        <div
+          ref={list}
+          id={id}
+          role="listbox"
+          aria-labelledby={id + '-label'}
+          style={position}
+          className="fixed z-30 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              close();
+              return;
+            }
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const items = Array.from(event.currentTarget.children);
+            const index = items.indexOf(document.activeElement);
+            const next = event.key === 'Home' ? 0
+              : event.key === 'End' ? items.length - 1
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+            focusDropdownOption(event.currentTarget, items[next]);
+          }}
+        >
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={option.value === value}
+              onClick={() => {
+                onChange(option.value);
+                close();
+              }}
+              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-sm hover:bg-slate-50 aria-selected:bg-emerald-50 aria-selected:font-medium aria-selected:text-emerald-900 dark:hover:bg-slate-800 dark:aria-selected:bg-emerald-950 dark:aria-selected:text-emerald-200 focus-visible:ring-inset ${focusRing}`}
+            >
+              {option.label}
+              {option.quality ? (
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">{option.quality}</span>
+              ) : option.value === value && <Check aria-hidden="true" className="h-4 w-4" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const dialogRef = useRef(null);
   const photoInputRef = useRef(null);
   const requestRef = useRef(null);
-  const [photos, setPhotos] = useState([]);
+  const { draft, update, ready, status: draftStatus, travel, canUndo, canRedo } = useMapReportDraft(report);
+  const { photos, excludedPlots, dirtyTextFields, photoPlacements, legendCenter, headerSize, width, dpi,
+    arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
+  const plotAppearance = draft.plotAppearance ?? DEFAULT_PLOT_APPEARANCE;
   const [thumbnails, setThumbnails] = useState([]);
   const [preview, setPreview] = useState(null);
-  const [width, setWidth] = useState(3200);
-  const [dpi, setDpi] = useState(300);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(true);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [panel, setPanel] = useState('settings');
+  const [showComment, setShowComment] = useState(false);
+  const [selection, setSelection] = useState([]);
+  const [layoutDraft, setLayoutDraft] = useState(null);
+  const [swapSource, setSwapSource] = useState(null);
+  const thumbnailDrag = useRef(null);
   const [working, setWorking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const reportRef = useRef(null); // { prepared, width, dpi } behind the preview on screen
-  const arrowsRef = useRef(null); // latest arrow positions; source of truth while dragging
-  const versionRef = useRef(0);
-  const renderRef = useRef({ busy: false, queued: false });
+  const reportRef = useRef(null);
   const stageRef = useRef(null);
-  const [arrows, setArrows] = useState(null);
-  const [defaultArrows, setDefaultArrows] = useState(null);
   const [savedAs, setSavedAs] = useState('');
-  const [stale, setStale] = useState(false); // the PNG does not show the latest arrow positions yet
   const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     dialogRef.current?.showModal();
     return () => {
       requestRef.current?.abort();
-      reportRef.current?.prepared.dispose();
+      reportRef.current?.dispose();
     };
   }, []);
 
@@ -43,11 +209,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => () => {
-    if (preview) URL.revokeObjectURL(preview.url);
-  }, [preview]);
-
-  useEffect(() => setSavedAs(''), [preview]);
+  useEffect(() => setSavedAs(''), [preview, dirtyTextFields, excludedPlots, arrows, photoPlacements,
+    legendCenter, headerSize, plotAppearance, plotStyles, plotOrder, transforms]);
 
   useEffect(() => {
     const urls = photos.map((file) => ({ name: file.name, url: URL.createObjectURL(file) }));
@@ -55,60 +218,39 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     return () => urls.forEach(({ url }) => URL.revokeObjectURL(url));
   }, [photos]);
 
-  useEffect(() => {
-    const input = photoInputRef.current;
-    const selectPhotos = () => {
-      const files = Array.from(input.files);
-      setPhotos(files.length <= 4 ? files : []);
-      discardReport();
-      setError(files.length > 4 ? 'Choose up to four photos.' : '');
-    };
-    input.addEventListener('change', selectPhotos);
-    return () => input.removeEventListener('change', selectPhotos);
-  }, []);
-
-  function discardReport() {
-    reportRef.current?.prepared.dispose();
-    reportRef.current = null;
-    arrowsRef.current = null;
-    setArrows(null);
-    setDefaultArrows(null);
-    setStale(false);
-    setPreview(null);
+  function selectPhotos(fileList) {
+    if (!ready) return;
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    if (files.length > 4 || files.some((file) => file.type && !file.type.startsWith('image/'))) {
+      setError('Choose up to four image files.');
+      return;
+    }
+    update({ photos: files, photoPlacements: new Map(files.map((file, slot) => [file, { slot }])), arrows: {},
+      transforms: Object.fromEntries(Object.entries(transforms).filter(([id]) => !id.startsWith('photo:'))) });
+    setSwapSource(null);
+    setError('');
   }
 
   async function generatePreview(event) {
-    event.preventDefault();
-    if (requestRef.current) return;
-    const files = Array.from(photoInputRef.current.files);
-    setPreview(null);
-    if (files.length > 4) {
-      setError('Choose up to four photos.');
-      return;
-    }
-    setPhotos(files);
+    event?.preventDefault();
+    if (!ready || requestRef.current || saving || !selectedParcels.length) return;
     const request = new AbortController();
     requestRef.current = request;
+    setLayoutDraft(null);
     setWorking(true);
     setError('');
     let prepared = null;
     try {
-      prepared = await prepareParcelMapReport({ ...report, photos: files, imagery, width, dpi, signal: request.signal });
-      // Arrows the user already moved survive a resolution or DPI change.
-      const initial = arrowsRef.current?.length === prepared.arrows.length ? arrowsRef.current : prepared.arrows;
-      const blob = await prepared.render(initial);
+      const settings = { width, dpi, photos, plotIds: selectedParcels.map(({ lot }) => String(lot.id)) };
+      prepared = await prepareParcelMapReport({ ...report, parcels: selectedParcels, photos, imagery, width, dpi, signal: request.signal });
       if (request.signal.aborted) {
         prepared.dispose();
         return;
       }
-      reportRef.current?.prepared.dispose();
-      reportRef.current = { prepared, width, dpi };
-      arrowsRef.current = initial;
-      versionRef.current = 0;
-      setArrows(initial);
-      setDefaultArrows(prepared.arrows);
-      setStale(false);
-      setPreview({ url: URL.createObjectURL(blob), width, dpi });
+      reportRef.current?.dispose();
+      reportRef.current = prepared;
+      setPreview({ prepared, ...settings });
     } catch (err) {
       prepared?.dispose();
       if (!request.signal.aborted) setError(err.message || 'Could not generate the map report.');
@@ -119,258 +261,590 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     }
   }
 
-  // Re-draws the PNG with the latest arrows. Only one render runs at a time;
-  // changes that arrive meanwhile are folded into one follow-up render.
-  async function applyArrows() {
-    const state = renderRef.current;
-    if (state.busy) {
-      state.queued = true;
-      return;
-    }
-    state.busy = true;
-    try {
-      do {
-        state.queued = false;
-        const current = reportRef.current;
-        if (!current) break;
-        const version = versionRef.current;
-        const blob = await current.prepared.render(arrowsRef.current);
-        if (reportRef.current !== current) break;
-        setPreview({ url: URL.createObjectURL(blob), width: current.width, dpi: current.dpi });
-        if (versionRef.current === version) setStale(false);
-      } while (state.queued);
-    } catch (err) {
-      setError(err.message || 'Could not update the arrows.');
-      setStale(false);
-    } finally {
-      state.busy = false;
-    }
-  }
-
-  function setArrowPositions(next) {
-    versionRef.current += 1;
-    arrowsRef.current = next;
-    setArrows(next);
-    setStale(true);
-  }
+  useEffect(() => {
+    if (!ready || (preview?.photos === photos && !selectedParcels.some(({ lot }) => !preview.plotIds.includes(String(lot.id))))) return;
+    const timer = setTimeout(() => { void generatePreview(); }, 0);
+    return () => clearTimeout(timer);
+  }, [ready, photos, excludedPlots]);
 
   function moveArrow(index, arrow) {
-    setArrowPositions(arrowsRef.current.map((current, position) => (position === index ? arrow : current)));
-  }
-
-  function resetArrows() {
-    setArrowPositions(defaultArrows);
-    applyArrows();
+    setLayoutDraft(null);
+    update((current) => ({ arrows: { ...current.arrows, [index]: { start: arrow.start, end: arrow.end } } }), `arrow:${index}`);
   }
 
   // Opens the system "Save as" dialog so the user picks the folder and file name.
   // The browser remembers the last folder used for this dialog.
   async function saveReport() {
+    if (!canSave) return;
+    setSaving(true);
     setError('');
     try {
-      const handle = await window.showSaveFilePicker({
+      const handle = canPickLocation ? await window.showSaveFilePicker({
         id: 'parcel-report',
         startIn: 'downloads',
         suggestedName: downloadName,
         types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
-      });
-      const blob = await (await fetch(preview.url)).blob();
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      setSavedAs(handle.name);
+      }) : null;
+      const blob = await preview.prepared.render(null, previewLayout);
+      if (handle) {
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = downloadName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setSavedAs(handle?.name ?? downloadName);
     } catch (err) {
       if (err.name === 'AbortError') return; // the user closed the dialog
       setError(err.message || 'Could not save the file.');
+    } finally {
+      setSaving(false);
     }
   }
 
-  function clearPhotos() {
-    photoInputRef.current.value = '';
-    setPhotos([]);
-    discardReport();
+  function removePhoto(index) {
+    const remap = (items, prefix = '') => Object.fromEntries(Object.entries(items).flatMap(([key, value]) => {
+      if (prefix && !key.startsWith(prefix)) return [[key, value]];
+      const position = Number(key.slice(prefix.length));
+      return position === index ? [] : [[prefix + (position > index ? position - 1 : position), value]];
+    }));
+    update((current) => {
+      const placements = new Map(current.photoPlacements);
+      placements.delete(current.photos[index]);
+      return { photos: current.photos.filter((_, position) => position !== index), photoPlacements: placements,
+        arrows: remap(current.arrows), transforms: remap(current.transforms, 'photo:') };
+    });
+    setSwapSource(null);
     setError('');
   }
 
+  function togglePlot(index) {
+    update((current) => {
+      const next = new Set(current.excludedPlots);
+      if (next.has(index)) next.delete(index);
+      else if (parcels.length - next.size > 1) next.add(index);
+      return { excludedPlots: next };
+    });
+  }
+
+  function editReportText(field, value) {
+    update((current) => ({ dirtyTextFields: { ...current.dirtyTextFields, [field]: value } }), `text:${field}`);
+  }
+
+  function swapPhotos(files, from, to) {
+    if (from === to || !files[from] || !files[to]) return;
+    const first = files[from];
+    const second = files[to];
+    update((current) => {
+      const next = new Map(current.photoPlacements);
+      next.set(first, next.get(second) ?? { slot: to });
+      next.set(second, current.photoPlacements.get(first) ?? { slot: from });
+      return { photoPlacements: next, arrows: reattachedArrows(current.arrows, [first, second]) };
+    });
+    setSwapSource(null);
+  }
+
+  function reattachedArrows(current, files) {
+    return Object.fromEntries(Object.entries(current).map(([index, arrow]) =>
+      [index, files.includes(preview?.photos[index]) ? { ...arrow, attachToPhoto: true } : arrow]));
+  }
+
+  function placeReportItem(index, center, swapTarget) {
+    setLayoutDraft(null);
+    if (index === 'legend') {
+      update({ legendCenter: center });
+    } else if (swapTarget >= 0) {
+      swapPhotos(preview.photos, index, swapTarget);
+    } else {
+      const file = preview.photos[index];
+      update((current) => ({
+        photoPlacements: new Map(current.photoPlacements).set(file, { slot: current.photoPlacements.get(file)?.slot ?? index, center }),
+        arrows: reattachedArrows(current.arrows, [file]),
+      }));
+    }
+  }
+
+  function resetLayout() {
+    update({ photoPlacements: new Map(photos.map((file, slot) => [file, { slot }])),
+      legendCenter: null, headerSize: null, arrows: {}, transforms: {}, plotOrder: [] });
+    setLayoutDraft(null);
+    setSwapSource(null);
+  }
+
+  function updatePlotStyle(patch) {
+    update((current) => ({ plotStyles: {
+      ...current.plotStyles,
+      ...Object.fromEntries(plotSelection.map((id) => [id, { ...current.plotStyles[id], ...patch }])),
+    } }));
+  }
+
+  function removeSelectedPlots() {
+    const ids = new Set(plotSelection);
+    update((current) => {
+      const next = new Set(current.excludedPlots);
+      parcels.forEach(({ lot }, index) => {
+        if (ids.has(String(lot.id)) && parcels.length - next.size > 1) next.add(index);
+      });
+      return { excludedPlots: next };
+    });
+    setSelection((current) => current.filter((id) => !id.startsWith('plot:')));
+  }
+
+  function renderPlotTools() {
+    return <div role="group" aria-label="Selected plot styling" className="flex flex-wrap items-center justify-center gap-1 text-xs">
+      {['outlineColor', 'fillColor'].map((field) => {
+        const label = field === 'outlineColor' ? 'Outline' : 'Fill';
+        return <label key={field} title={`${label} color`} className="grid h-8 cursor-pointer grid-flow-col items-center gap-1 rounded bg-slate-800 px-1.5">
+          <input type="color" aria-label={`Selected plot ${label.toLowerCase()} color`} value={selectedPlotStyle[field] ?? (field === 'fillColor' ? '#8793a4' : '#ffffff')}
+            onChange={(event) => updatePlotStyle({ [field]: event.target.value })} className="h-5 w-5 cursor-pointer" />
+          <span>{label}</span>
+        </label>;
+      })}
+      <div className="flex items-center">
+        <button type="button" aria-label="Decrease outline thickness" disabled={selectedPlotStyle.outlineWidth <= 1} onClick={() => updatePlotStyle({ outlineWidth: selectedPlotStyle.outlineWidth - 1 })} className={plotToolButton}><Minus className="h-3.5 w-3.5" /></button>
+        <span className="min-w-7 text-center tabular-nums">{selectedPlotStyle.outlineWidth}px</span>
+        <button type="button" aria-label="Increase outline thickness" disabled={selectedPlotStyle.outlineWidth >= 12} onClick={() => updatePlotStyle({ outlineWidth: selectedPlotStyle.outlineWidth + 1 })} className={plotToolButton}><Plus className="h-3.5 w-3.5" /></button>
+      </div>
+      <button type="button" aria-label="Bring to front" title="Bring to front" onClick={() => update((current) => ({
+        plotOrder: [...current.plotOrder.filter((id) => !plotSelection.includes(id)), ...plotSelection],
+      }))} className={plotToolButton}><BringToFront className="h-4 w-4" /></button>
+      <button type="button" aria-label="Remove selected plots from report" title="Remove from report" disabled={plotIds.length <= plotSelection.length} onClick={removeSelectedPlots} className={plotToolButton + ' text-rose-300'}><Trash2 className="h-4 w-4" /></button>
+    </div>;
+  }
+
+  async function shareReport() {
+    if (!canSave) return;
+    setSaving(true);
+    setError('');
+    try {
+      const blob = await preview.prepared.render(null, previewLayout);
+      const file = new File([blob], downloadName, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: reportTitle[0] });
+      else if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setSavedAs('clipboard');
+      } else setError('Sharing is unavailable here. Save the PNG to share it.');
+    } catch (err) {
+      if (err.name !== 'AbortError') setError('Could not share the PNG. Save it to share it manually.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 sm:px-4';
-  const secondaryButton = ' border border-slate-200 bg-white text-slate-700 enabled:hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800';
-  const primaryButton = ' bg-emerald-700 text-white enabled:hover:bg-emerald-800 dark:bg-emerald-600 dark:enabled:hover:bg-emerald-500';
-  const select = 'mt-1.5 block min-h-11 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900';
-  const previewMatchesSettings = preview?.width === width && preview.dpi === dpi;
+  const secondaryButton = ' border border-slate-300 bg-white text-slate-700 enabled:hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800';
+  const primaryButton = ' bg-[#047857] text-white enabled:hover:bg-[#065f46]';
+  const pill = 'rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200';
+  const iconButton = `grid min-h-10 min-w-10 place-items-center rounded-full text-slate-600 enabled:hover:bg-slate-100 disabled:opacity-40 dark:text-slate-200 dark:enabled:hover:bg-slate-800 ${focusRing}`;
   const dimensions = MAP_REPORT_RESOLUTIONS.find((size) => size.width === (preview?.width ?? width));
-  // Largest box with the report's aspect ratio that fits the preview area (minus 12px padding).
+  // Fit follows the observed stage size, including fullscreen and sidebar changes.
   const aspect = dimensions.width / dimensions.height;
   const stageWidth = Math.max(0, Math.min(stageBox.width - 24, (stageBox.height - 24) * aspect));
   const stageHeight = stageWidth / aspect;
-  const arrowsEdited = Boolean(preview && arrows && defaultArrows && JSON.stringify(arrows) !== JSON.stringify(defaultArrows));
-  const previewMessage = preview && !previewMatchesSettings
-    ? 'Generate a new preview to apply your settings.'
-    : stale
-      ? 'Updating arrows…'
-      : savedAs
-        ? `Saved as ${savedAs}.`
-        : preview && arrows?.length > 0
-        ? 'Drag a dot to move an arrow end, or drag the line to move it whole. Arrow keys nudge a focused dot.'
-        : '';
-  const parcels = report.parcels ?? [report];
-  const reportTitle = getMapReportTitle(parcels);
-  const fileTitle = reportTitle.join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
+  const parcels = useMemo(() => report.parcels ?? [report], [report]);
+  const selectedParcels = useMemo(() => parcels.filter((_, index) => !excludedPlots.has(index)), [parcels, excludedPlots]);
+  const plotIds = useMemo(() => selectedParcels.map(({ lot }) => String(lot.id)), [selectedParcels]);
+  const plotSelection = selection.filter((id) => id.startsWith('plot:') && plotIds.includes(id.slice(5))).map((id) => id.slice(5));
+  const isPreviewDirty = Boolean(preview && (
+    preview.width !== width || preview.dpi !== dpi || preview.photos !== photos ||
+    plotIds.some((id) => !preview.plotIds.includes(id))
+  ));
+  const textDefaults = useMemo(() => getReportTextDefaults(selectedParcels, plotAppearance), [selectedParcels, plotAppearance]);
+  const reportCustomText = useMemo(() => ({
+    ...textDefaults,
+    ...(plotIds.some((id) => plotStyles[id]?.outlineColor || plotStyles[id]?.fillColor) ? { legendSubtitle: 'Includes custom plot colors' } : {}),
+    ...dirtyTextFields,
+    stats: textDefaults.stats.map((stat, index) => ({
+      label: dirtyTextFields[`stats.${index}.label`] ?? stat.label,
+      value: dirtyTextFields[`stats.${index}.value`] ?? stat.value,
+      visible: dirtyTextFields[`stats.${index}.visible`] ?? stat.visible,
+    })),
+  }), [textDefaults, dirtyTextFields, plotIds, plotStyles]);
+  const previewLayout = useMemo(() => preview?.prepared.getLayout({
+    text: reportCustomText,
+    appearance: plotAppearance,
+    plotIds, plotStyles, plotOrder,
+    transforms: layoutDraft?.index === 'transform'
+      ? { ...transforms, [layoutDraft.id]: layoutDraft.transform } : transforms,
+    headerSize: layoutDraft?.index === 'header' ? { ...headerSize, ...layoutDraft.size } : headerSize,
+    placements: preview.photos.map((file, index) => {
+      const placement = photoPlacements.get(file) ?? { slot: index };
+      return layoutDraft?.index === index ? { ...placement, center: layoutDraft.center } : placement;
+    }),
+    legendCenter: layoutDraft?.index === 'legend' ? layoutDraft.center : legendCenter,
+    arrows: preview.photos.map((_, index) => {
+      if (layoutDraft?.index === 'arrow' && layoutDraft.position === index) return layoutDraft.arrow;
+      const arrow = arrows[index];
+      return arrow && (layoutDraft?.index === index ? { ...arrow, attachToPhoto: true } : arrow);
+    }),
+  }), [preview, reportCustomText, photoPlacements, legendCenter, headerSize, layoutDraft, arrows, plotAppearance, plotIds, plotStyles, plotOrder, transforms]);
+  const reportTitle = getMapReportTitle(selectedParcels);
+  const fileTitle = [reportCustomText.title, reportCustomText.subtitle].join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
   const downloadName = fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png';
   const downloadLabel = canPickLocation ? 'Save PNG as…' : 'Download PNG';
-  const downloadClass = button + ' min-w-0 flex-1 bg-emerald-700 text-white hover:bg-emerald-800 sm:min-w-40 sm:flex-none dark:bg-emerald-600 dark:hover:bg-emerald-500';
+  const previewReady = Boolean(preview && !isPreviewDirty);
+  const canSave = previewReady && !working && !saving && !layoutDraft;
+  const saveStatus = saving ? 'Rendering high-res PNG…'
+    : working ? 'Generating preview…'
+    : isPreviewDirty ? 'Settings changed — preview needs refresh'
+    : savedAs === 'clipboard' ? 'PNG copied to clipboard'
+    : savedAs ? `Saved as ${savedAs}`
+    : previewReady ? 'Ready to export high-res PNG' : 'Generate a preview to enable export';
+  const generateLabel = working ? 'Generating…' : isPreviewDirty ? 'Refresh preview' : previewReady ? 'Regenerate preview' : 'Generate preview';
+  const GenerateIcon = preview ? RefreshCw : Sparkles;
+  const downloadClass = button + ' min-w-0 flex-1 bg-[#047857] text-white hover:bg-[#065f46] sm:flex-none';
+  const FullscreenIcon = isFullscreen ? Minimize2 : Maximize2;
+  const fullscreenLabel = isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen';
+  const toggleFullscreen = () => setIsFullscreen((current) => !current);
+  const SidebarIcon = isSidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
+  const sidebarLabel = isSidebarCollapsed ? 'Show report settings' : 'Hide report settings to focus the canvas';
+  const selectedPlotStyle = { ...plotAppearance, ...plotStyles[plotSelection.at(-1)] };
+  const plotToolButton = `grid h-8 w-7 place-items-center rounded enabled:hover:bg-slate-700 disabled:opacity-35 ${focusRing}`;
+  const showPanel = (name) => panel === 'settings' || panel === name;
   return (
     <dialog
       ref={dialogRef}
-      onCancel={onClose}
+      onCancel={(event) => {
+        if (showComment) {
+          event.preventDefault();
+          setShowComment(false);
+        } else if (isFullscreen) {
+          event.preventDefault();
+          setIsFullscreen(false);
+        } else {
+          onClose(event);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || working || saving || layoutDraft ||
+          event.target.closest('dialog') !== dialogRef.current || event.target.closest('input,textarea,[contenteditable]')) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        const key = event.key.toLowerCase();
+        if (key !== 'z' && key !== 'y') return;
+        event.preventDefault();
+        travel(key === 'y' || event.shiftKey);
+      }}
       aria-labelledby="parcel-report-title"
-      className="m-auto h-[min(43rem,calc(100dvh_-_max(1rem,env(safe-area-inset-top)_+_env(safe-area-inset-bottom))))] max-h-none w-[calc(100%_-_1rem)] max-w-[68rem] overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/65 sm:h-[min(43rem,calc(100dvh_-_2rem))] sm:w-[calc(100%_-_2rem)] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+      className={`max-h-none overflow-hidden bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/65 dark:bg-slate-900 dark:text-white ${isFullscreen
+        ? 'fixed inset-0 m-0 h-dvh w-screen max-w-none rounded-none border-0'
+        : 'm-auto h-[min(43rem,calc(100dvh_-_max(1rem,env(safe-area-inset-top)_+_env(safe-area-inset-bottom))))] w-[calc(100%_-_1rem)] max-w-[68rem] rounded-2xl border border-slate-200 sm:h-[min(43rem,calc(100dvh_-_2rem))] sm:w-[calc(100%_-_2rem)] dark:border-slate-700'}`}
     >
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-4 py-2.5 sm:px-6 sm:py-3 dark:border-slate-700">
-          <div className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700 sm:grid dark:bg-emerald-950 dark:text-emerald-300">
-            <Map className="h-5 w-5" aria-hidden="true" />
+        <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-3 py-2 sm:px-4 dark:border-slate-700">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button type="button" aria-label={sidebarLabel} title={sidebarLabel} aria-expanded={!isSidebarCollapsed} onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)} className={iconButton}>
+            <SidebarIcon className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <div className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#047857] text-white sm:grid">
+            <MapIcon className="h-5 w-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 id="parcel-report-title" className="text-lg font-bold tracking-tight sm:text-xl">Plotted area report</h2>
-            <p title={reportTitle.join(' · ')} className="truncate text-xs text-slate-600 sm:text-sm dark:text-slate-300">{reportTitle.join(' · ')}</p>
+            <h2 id="parcel-report-title" className="truncate text-sm font-bold tracking-tight">Plotted area report <span className="font-medium text-slate-500 dark:text-slate-300">/ {reportTitle[0]}</span></h2>
+            <p role="status" className="truncate text-xs text-emerald-800 dark:text-emerald-300">{draftStatus}</p>
           </div>
-          <button type="button" autoFocus onClick={onClose} aria-label="Close report" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:hover:bg-slate-800">
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+          <button type="button" title="Undo" aria-label="Undo" disabled={!canUndo || working || saving || !!layoutDraft} onClick={() => travel(false)} className={iconButton}><Undo2 className="h-4 w-4" /></button>
+          <button type="button" title="Redo" aria-label="Redo" disabled={!canRedo || working || saving || !!layoutDraft} onClick={() => travel(true)} className={iconButton}><Redo2 className="h-4 w-4" /></button>
+          </div>
+          <div className="order-3 flex w-full flex-wrap items-center justify-center gap-1 border-t border-slate-100 pt-1 lg:order-none lg:w-auto lg:border-0 lg:pt-0 dark:border-slate-800">
+            <button type="button" role="switch" aria-checked={snapping} disabled={!ready} onClick={() => update({ snapping: !snapping })} className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs font-semibold ${focusRing}`}>
+              <span aria-hidden="true" className={`relative h-4 w-7 rounded-full ${snapping ? 'bg-[#047857]' : 'bg-slate-400'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${snapping ? 'right-0.5' : 'left-0.5'}`} /></span>
+              Grid snapping
+            </button>
+            <div role="group" aria-label="Preview zoom" className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
+              <button type="button" aria-label="Zoom out" disabled={!preview || previewZoom <= 0.5} onClick={() => setPreviewZoom((zoom) => Math.max(0.5, zoom - 0.15))} className={iconButton}><Minus className="h-4 w-4" /></button>
+              <button type="button" title="Fit screen" aria-label={`Fit screen, current zoom ${Math.round(previewZoom * 100)}%`} disabled={!preview} onClick={() => setPreviewZoom(1)} className={`min-h-10 min-w-16 text-xs font-semibold tabular-nums ${focusRing}`}>{previewZoom === 1 ? 'Fit screen' : `${Math.round(previewZoom * 100)}%`}</button>
+              <button type="button" aria-label="Zoom in" disabled={!preview || previewZoom >= 2.5} onClick={() => setPreviewZoom((zoom) => Math.min(2.5, zoom + 0.15))} className={iconButton}><Plus className="h-4 w-4" /></button>
+            </div>
+            <button type="button" onClick={resetLayout} disabled={!preview || working || saving || !!layoutDraft} className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-800 disabled:opacity-40 dark:text-emerald-300 ${focusRing}`}><RotateCcw className="h-4 w-4" /> Reset layout</button>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button type="button" aria-label="Comment" title="Comment" aria-expanded={showComment} disabled={!ready} onClick={() => setShowComment(!showComment)} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><MessageSquare className="h-4 w-4" /><span className="hidden xl:inline">Comment</span></button>
+            <button type="button" aria-label="Share" title="Share PNG" disabled={!canSave} onClick={shareReport} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><Share2 className="h-4 w-4" /><span className="hidden xl:inline">Share</span></button>
+            <button type="button" onClick={toggleFullscreen} title={fullscreenLabel} aria-label={fullscreenLabel} className={`${iconButton} h-11 w-11`}>
+              <FullscreenIcon className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button type="button" autoFocus onClick={onClose} aria-label="Close report" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:hover:bg-slate-800">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          {showComment && <div className="absolute right-3 top-full z-40 w-72 max-w-[calc(100%_-_1.5rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <label className="block space-y-2 text-xs font-semibold">Draft comment
+              <textarea autoFocus rows={3} value={comment} onChange={(event) => update({ comment: event.target.value }, 'comment')} className="block w-full rounded-md border border-slate-300 bg-transparent p-2 text-sm dark:border-slate-700" />
+            </label>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Saved on this device.</p>
+          </div>}
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1">
-          <form id="parcel-report-form" onSubmit={generatePreview} aria-label="Report settings" className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain border-b border-slate-200 px-4 py-3 sm:p-5 md:border-b-0 md:border-r dark:border-slate-700">
-            <fieldset className="grid min-w-0 grid-cols-2 gap-2" disabled={working}>
-              <legend className="mb-2 text-sm font-semibold">Export settings</legend>
-              <label className="min-w-0 text-xs font-medium text-slate-600 dark:text-slate-300">
-                Resolution
-                <select value={width} onChange={(event) => setWidth(Number(event.target.value))} className={select}>
-                  {MAP_REPORT_RESOLUTIONS.map((size) => (
-                    <option key={size.width} value={size.width}>{size.width} × {size.height}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="min-w-0 text-xs font-medium text-slate-600 dark:text-slate-300">
-                Print DPI
-                <select value={dpi} onChange={(event) => setDpi(Number(event.target.value))} className={select}>
-                  {[96, 150, 300, 600].map((value) => <option key={value} value={value}>{value} DPI</option>)}
-                </select>
-              </label>
-            </fieldset>
+        <div className={`grid min-h-0 flex-1 ${isSidebarCollapsed ? 'grid-cols-1 grid-rows-1' : 'grid-rows-[minmax(0,2fr)_minmax(0,3fr)] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1'}`}>
+          <aside hidden={isSidebarCollapsed} className="min-h-0 min-w-0 border-b border-slate-200 md:border-b-0 md:border-r dark:border-slate-700">
+           <div className="flex h-full min-h-0">
+            <nav aria-label="Report editor panels" className="flex w-14 shrink-0 flex-col gap-1 overflow-auto border-r border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-950">
+              {editorTabs.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={panel === id} onClick={() => setPanel(id)} className={`grid min-h-12 shrink-0 place-items-center content-center gap-1 rounded-lg text-[10px] font-semibold text-slate-600 hover:bg-slate-100 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-200 ${focusRing}`}><Icon className="h-4 w-4" aria-hidden="true" />{label}</button>)}
+            </nav>
+          <form id="parcel-report-form" onSubmit={generatePreview} aria-label="Report settings" className={isSidebarCollapsed
+            ? 'hidden w-0 overflow-hidden border-0'
+            : 'flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3'}>
+            {panel === 'settings' && <fieldset className="grid min-w-0 shrink-0 gap-3" disabled={working || !ready}>
+              <legend className="mb-3 text-sm font-semibold">Settings &amp; appearance</legend>
+              <ExportDropdown label="Resolution" value={width} options={resolutionOptions} onChange={(value) => update({ width: value })} />
+              <ExportDropdown label="Print DPI" value={dpi} options={dpiOptions} onChange={(value) => update({ dpi: value })} />
+            </fieldset>}
 
-            <section aria-labelledby="parcel-report-photos-title" className="border-t border-slate-200 pt-3 dark:border-slate-700">
+            {showPanel('photos') && <section aria-labelledby="parcel-report-photos-title" className="shrink-0 border-t border-slate-200 pt-3 dark:border-slate-700">
               <div className="flex items-baseline justify-between gap-2">
                 <h3 id="parcel-report-photos-title" className="text-sm font-semibold">Field photos</h3>
-                <p id="parcel-report-photo-count" aria-live="polite" className="text-xs tabular-nums text-slate-600 dark:text-slate-300">{photos.length} of 4 selected</p>
+                <p id="parcel-report-photo-count" aria-live="polite" className={pill + ' tabular-nums'}>{photos.length} of 4 selected</p>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-2">
-                <input
-                  id="parcel-report-photos"
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={working}
+                onChange={(event) => {
+                  selectPhotos(event.currentTarget.files);
+                  event.currentTarget.value = '';
+                }}
+                hidden
+              />
+              {photos.length === 0 ? (
+                <button
+                  type="button"
                   disabled={working}
-                  aria-describedby="parcel-report-photo-count"
-                  className="peer sr-only"
-                />
-                <label htmlFor="parcel-report-photos" className={button + secondaryButton + ' cursor-pointer hover:bg-slate-100 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-emerald-600 peer-disabled:cursor-default peer-disabled:opacity-50 dark:hover:bg-slate-800'}>
-                  <Images className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Choose photos
-                </label>
-                <button type="button" disabled={working || photos.length === 0} onClick={clearPhotos} className={button + ' px-2 text-xs text-slate-600 enabled:hover:bg-slate-100 dark:text-slate-300 dark:enabled:hover:bg-slate-800'}>
-                  Clear
+                  onClick={() => photoInputRef.current?.click()}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    if (!working) selectPhotos(event.dataTransfer.files);
+                  }}
+                  className={`mt-2 flex w-full flex-col items-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-4 text-center text-sm font-semibold text-slate-700 transition-colors enabled:hover:border-emerald-600 enabled:hover:bg-emerald-50/30 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:enabled:hover:bg-emerald-950/40 ${focusRing}`}
+                >
+                  <ImagePlus className="mb-1 h-5 w-5 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                  Click to choose field photos
+                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">Up to 4 photos</span>
                 </button>
-              </div>
-              <div className="mt-2 h-[4.25rem]">
-                {thumbnails.length > 0 ? (
-                  <ul aria-label="Selected field photos" className="grid h-full grid-cols-4 gap-1.5">
-                    {thumbnails.map(({ url, name }) => (
-                      <li key={url} className="min-w-0 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
-                        <img src={url} alt={name} title={name} className="h-full w-full bg-slate-100 object-contain dark:bg-slate-800" />
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="grid h-full place-items-center rounded-lg border border-dashed border-slate-200 px-2 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">No photos added</p>
-                )}
-              </div>
-            </section>
-
-            {parcels.length > 1 && (
-              <details className="group rounded-lg border border-slate-200 text-sm dark:border-slate-700">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 font-semibold hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:hover:bg-slate-800">
-                  Selected plots ({parcels.length})
-                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180 dark:text-slate-400" aria-hidden="true" />
-                </summary>
-                <ol className="list-outside list-decimal space-y-2 border-t border-slate-200 py-3 pl-8 pr-3 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                  {parcels.map(({ lot }) => <li key={lot.id} className="break-words">{[lot.planter, lot.hacienda].filter(Boolean).join(' · ')}</li>)}
-                </ol>
-              </details>
-            )}
-          </form>
-
-          <section aria-labelledby="parcel-report-preview-title" className="flex min-h-0 min-w-0 flex-col gap-2 bg-slate-100 px-4 py-2.5 sm:gap-3 sm:p-5 dark:bg-slate-950">
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              <h3 id="parcel-report-preview-title" className="text-sm font-semibold">Preview</h3>
-              <div className="flex items-center gap-2">
-                {arrowsEdited && (
-                  <button type="button" onClick={resetArrows} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-800 hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-slate-800">
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Reset arrows
-                  </button>
-                )}
-                <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">{dimensions.width} × {dimensions.height} px</p>
-              </div>
-            </div>
-            <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
-              {preview ? (
-                <div className="relative shrink-0" style={{ width: stageWidth, height: stageHeight }}>
-                  <img src={preview.url} alt="Plotted area report preview" draggable={false} className="block h-full w-full select-none" />
-                  {arrows?.length > 0 && (
-                    <ArrowEditor arrows={arrows} showGuides={stale} onMove={moveArrow} onCommit={applyArrows} />
-                  )}
-                </div>
               ) : (
-                <div role="status" className="flex flex-col items-center gap-2 px-4 text-center text-xs text-slate-600 sm:text-sm dark:text-slate-300">
-                  {working ? (
-                    <LoaderCircle className="h-6 w-6 animate-spin text-emerald-700 motion-reduce:animate-none dark:text-emerald-400" aria-hidden="true" />
-                  ) : (
-                    <Map className="h-6 w-6 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                  )}
-                  {working ? 'Loading satellite imagery…' : 'Generate a preview to see the report.'}
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <button type="button" disabled={working} onClick={() => photoInputRef.current?.click()} className={`min-h-10 rounded-md px-1 text-xs font-semibold text-emerald-800 enabled:hover:underline disabled:opacity-50 dark:text-emerald-300 ${focusRing}`}>
+                      Choose / Replace
+                    </button>
+                    <button type="button" disabled={working} onClick={() => {
+                      update({ photos: [], photoPlacements: new Map(), arrows: {},
+                        transforms: Object.fromEntries(Object.entries(transforms).filter(([id]) => !id.startsWith('photo:'))) });
+                      setSwapSource(null);
+                      setError('');
+                    }} className={`min-h-10 rounded-md px-1 text-xs font-medium text-slate-600 enabled:hover:underline disabled:opacity-50 dark:text-slate-300 ${focusRing}`}>
+                      Clear all
+                    </button>
+                  </div>
+                  {swapSource !== null && <p role="status" className="mb-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">Choose another photo to swap positions.</p>}
+                  <ul aria-label="Selected field photos" className="grid grid-cols-2 gap-2">
+                    {thumbnails.map(({ url, name }, index) => {
+                      const slot = photoPlacements.get(photos[index])?.slot ?? index;
+                      return (
+                      <li
+                        key={url}
+                        style={{ gridColumnStart: slot % 2 + 1, gridRowStart: Math.floor(slot / 2) + 1 }}
+                        draggable={!working && ready}
+                        onDragStart={(event) => {
+                          thumbnailDrag.current = index;
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('application/x-caneready-photo', String(index));
+                        }}
+                        onDragEnd={() => { thumbnailDrag.current = null; }}
+                        onDragOver={(event) => {
+                          if (thumbnailDrag.current === null || working) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = 'move';
+                        }}
+                        onDrop={(event) => {
+                          if (thumbnailDrag.current === null || working) return;
+                          event.preventDefault();
+                          swapPhotos(photos, thumbnailDrag.current, index);
+                          thumbnailDrag.current = null;
+                        }}
+                        className={`group relative h-20 min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${swapSource === index ? 'ring-2 ring-emerald-600' : ''}`}
+                      >
+                        <img src={url} alt={name} title={name} draggable={false} className="h-full w-full object-cover" />
+                        <span className="pointer-events-none absolute left-1 top-1 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-bold text-white">{photoCorners[slot]}</span>
+                        {photos.length > 1 && (
+                          <button
+                            type="button"
+                            disabled={working}
+                            title={`Swap photo in ${photoCorners[slot]}`}
+                            aria-label={`Swap ${name} in ${photoCorners[slot]}`}
+                            aria-pressed={swapSource === index}
+                            onClick={() => {
+                              if (swapSource === null || swapSource === index) setSwapSource(swapSource === index ? null : index);
+                              else swapPhotos(photos, swapSource, index);
+                            }}
+                            className={`absolute bottom-1 left-1 grid h-8 w-8 place-items-center rounded-full bg-slate-950/80 text-white hover:bg-slate-950 disabled:opacity-50 ${focusRing}`}
+                          >
+                            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        <span title="Drag onto the canvas" className="pointer-events-none absolute right-1 top-1 rounded bg-slate-950/80 p-0.5 text-white group-hover:opacity-100 md:opacity-0"><Grip className="h-3.5 w-3.5" aria-hidden="true" /></span>
+                        <button
+                          type="button"
+                          disabled={working}
+                          aria-label={`Remove ${name}`}
+                          title={`Remove ${name}`}
+                          onClick={() => removePhoto(index)}
+                          className={`absolute right-1 top-1 grid h-8 w-8 place-items-center rounded-full bg-slate-950/80 text-white transition-opacity enabled:hover:bg-slate-950 disabled:opacity-50 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 ${focusRing}`}
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </section>}
+
+            {showPanel('layers') && <details open={panel === 'layers' || undefined} className="group rounded-lg border border-slate-200 text-sm dark:border-slate-700">
+              <summary className={`flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 [&::-webkit-details-marker]:hidden ${focusRing}`}>
+                Selected plots ({selectedParcels.length})
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180 motion-reduce:transition-none dark:text-slate-400" aria-hidden="true" />
+              </summary>
+              <ul className="max-h-40 divide-y divide-slate-100 overflow-y-auto overscroll-contain border-t border-slate-200 dark:divide-slate-800 dark:border-slate-700">
+                {parcels.map(({ lot }, index) => {
+                  const checked = !excludedPlots.has(index);
+                  return (
+                    <li key={lot.id} className="flex items-center pr-1">
+                      <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 py-2 text-xs">
+                        <input type="checkbox" checked={checked} disabled={working || (checked && selectedParcels.length === 1)} onChange={() => togglePlot(index)} className={`h-4 w-4 shrink-0 accent-[#047857] ${focusRing}`} />
+                        <span className="min-w-0 flex-1 break-words text-slate-700 dark:text-slate-200">{[lot.planter, lot.hacienda].filter(Boolean).join(' · ') || lot.id}</span>
+                        <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">{areaFormat.format(Number(lot.areaHa) || 0)} ha</span>
+                      </label>
+                      {checked && preview && <button type="button" aria-label={`Select plot ${lot.id} on canvas`} title="Select on canvas"
+                        aria-pressed={selection.includes(`plot:${lot.id}`)}
+                        onClick={(event) => {
+                          const id = `plot:${lot.id}`;
+                          setSelection((current) => event.shiftKey
+                            ? current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+                            : [id]);
+                        }} className={`grid h-8 w-7 shrink-0 place-items-center rounded text-slate-600 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-800 ${focusRing}`}><Layers className="h-3.5 w-3.5" /></button>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>}
+            {showPanel('styling') && <PlotAppearanceSettings appearance={plotAppearance} onChange={(value) => update({ plotAppearance: value })} disabled={saving || !ready} expanded={panel === 'styling'} />}
+            {showPanel('text') && <ReportTextSettings text={reportCustomText} onChange={editReportText} onReset={() => update({ dirtyTextFields: {} })} expanded={panel === 'text'} />}
+          </form>
+           </div>
+          </aside>
+
+          <section aria-label="Report canvas workspace" className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-100 bg-[radial-gradient(#c1cddd_1px,transparent_1px)] [background-size:18px_18px] dark:bg-slate-950 dark:bg-[radial-gradient(#334155_1px,transparent_1px)]">
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              {isPreviewDirty && (
+                <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex justify-center">
+                  <button type="submit" form="parcel-report-form" disabled={working || saving} className={`pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/95 px-3 text-xs font-semibold text-amber-900 shadow-sm enabled:hover:bg-amber-100 disabled:opacity-75 ${focusRing}`}>
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {working ? 'Refreshing preview…' : 'Settings modified — Refresh preview'}
+                  </button>
                 </div>
               )}
-            </div>
-            <div className="h-8 shrink-0 overflow-y-auto text-xs sm:h-5">
-              {error ? (
-                <p role="alert" className="text-rose-700 dark:text-rose-300">{error}</p>
-              ) : (
-                <p role="status" className="text-slate-600 dark:text-slate-300">{previewMessage}</p>
+              <div ref={stageRef} className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
+                {preview ? (
+                  <div className="grid min-h-full min-w-full place-items-center" style={{ width: stageWidth * previewZoom + 24, height: stageHeight * previewZoom + 24 }}>
+                    <div className="relative" style={{ width: stageWidth * previewZoom, height: stageHeight * previewZoom }}>
+                      <div className="absolute left-0 top-0 origin-top-left shadow-[0_18px_55px_-12px_#0f172a55] ring-1 ring-slate-300 dark:ring-slate-700" style={{ width: stageWidth, height: stageHeight, transform: `scale(${previewZoom})` }}>
+                        <ReportPreviewCanvas
+                          prepared={preview.prepared}
+                          layout={previewLayout}
+                          text={reportCustomText}
+                          onChangeText={editReportText}
+                          onDraft={setLayoutDraft}
+                          onDrop={placeReportItem}
+                          onThumbnailDrop={(index, point) => {
+                            const target = preview.photos.indexOf(photos[index]);
+                            if (target < 0) {
+                              setError('Refresh the preview to place this photo.');
+                              return;
+                            }
+                            setSelection([`photo:${target}`]);
+                            placeReportItem(target, point, -1);
+                          }}
+                          selection={selection}
+                          onSelection={setSelection}
+                          snapping={snapping}
+                          onTransform={(id, transform) => {
+                            update((current) => ({ transforms: { ...current.transforms, [id]: transform } }));
+                            setLayoutDraft(null);
+                          }}
+                          renderPlotTools={renderPlotTools}
+                          onResizeHeader={(size) => {
+                            update((current) => ({ headerSize: { ...current.headerSize, ...size } }));
+                            setLayoutDraft(null);
+                          }}
+                          interactive={!working && !saving && !isPreviewDirty}
+                        >
+                          {previewLayout.arrows.length > 0 && <ArrowEditor arrows={previewLayout.arrows} onMove={moveArrow}
+                            onDraft={(position, arrow) => setLayoutDraft(arrow ? { index: 'arrow', position, arrow } : null)} />}
+                        </ReportPreviewCanvas>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid min-h-full place-items-center p-2 sm:p-4">
+                    <div className="flex w-full max-w-sm flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-center shadow-sm sm:p-5 dark:border-slate-700 dark:bg-slate-900">
+                      {working ? (
+                        <p role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                          <LoaderCircle className="h-5 w-5 animate-spin text-[#047857] motion-reduce:animate-none dark:text-emerald-400" aria-hidden="true" />
+                          Loading satellite imagery…
+                        </p>
+                      ) : (
+                        <>
+                          <span className="grid h-9 w-9 place-items-center rounded-full bg-emerald-50 text-[#047857] sm:h-11 sm:w-11 dark:bg-emerald-950 dark:text-emerald-300">
+                            <MapIcon className="h-5 w-5" aria-hidden="true" />
+                          </span>
+                          <p className="text-sm font-bold sm:text-base">No preview generated yet</p>
+                          <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-300">Configure your export settings and generate a preview to position photo callouts.</p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {preview && (
+                <div className="pointer-events-none flex shrink-0 justify-center px-2 pb-2">
+                  <p className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-900/80 px-3.5 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm">
+                    <Mouse className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Drag photo callouts to position. Double-click text to edit. Hold Shift to select multiple.</span>
+                  </p>
+                </div>
               )}
             </div>
           </section>
         </div>
 
-        <footer className="flex shrink-0 gap-2 border-t border-slate-200 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:justify-end sm:px-6 sm:py-3 dark:border-slate-700">
-          <button type="submit" form="parcel-report-form" disabled={working} className={button + ' min-w-0 flex-1 sm:min-w-40 sm:flex-none' + (previewMatchesSettings ? secondaryButton : primaryButton)}>
-            {working ? 'Generating…' : 'Generate preview'}
-          </button>
-          {previewMatchesSettings && !stale ? (
-            canPickLocation ? (
-              <button type="button" onClick={saveReport} className={downloadClass}>
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
-              </button>
+        <footer className="flex shrink-0 flex-col gap-2 border-t border-slate-200 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3 dark:border-slate-700">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${error ? 'bg-rose-600' : isPreviewDirty ? 'bg-amber-500' : canSave ? 'bg-[#0d9488]' : 'bg-slate-400'}`} aria-hidden="true" />
+            {error ? (
+              <p role="alert" className="min-w-0 break-words text-rose-700 dark:text-rose-300">{error}</p>
             ) : (
-              <a href={preview.url} download={downloadName} className={downloadClass}>
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
-              </a>
-            )
-          ) : (
-            <button type="button" disabled className={button + secondaryButton + ' min-w-0 flex-1 sm:min-w-40 sm:flex-none'}>
+              <p role="status" className="min-w-0 break-words text-slate-600 dark:text-slate-300">{saveStatus}</p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-stretch gap-2 sm:gap-3">
+            <button type="submit" form="parcel-report-form" disabled={!ready || working || saving} className={button + ' min-w-0 flex-1 sm:flex-none' + (previewReady ? secondaryButton : primaryButton)}>
+              <GenerateIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> {generateLabel}
+            </button>
+            <button type="button" disabled={!canSave} onClick={saveReport} className={canSave ? downloadClass : button + ' min-w-0 flex-1 bg-slate-100 text-slate-400 disabled:opacity-100 sm:flex-none dark:bg-slate-800 dark:text-slate-500'}>
               <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
             </button>
-          )}
+          </div>
         </footer>
       </div>
     </dialog>
@@ -382,7 +856,7 @@ const NUDGE = 0.002; // fraction of the report per key press (x5 with Shift)
 
 // Draggable arrow ends drawn over the preview. Points are fractions (0-1) of the
 // report, so they map 1:1 onto the exported PNG at any resolution.
-function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
+function ArrowEditor({ arrows, onMove, onDraft }) {
   const svgRef = useRef(null);
   const dragRef = useRef(null);
 
@@ -392,6 +866,7 @@ function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
   }
 
   function beginDrag(event, index, part) {
+    if (event.button !== 0 || dragRef.current) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { pointerId: event.pointerId, index, part, origin: pointerPosition(event), arrow: arrows[index] };
@@ -405,16 +880,19 @@ function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
     if (state.part === 'body') {
       const dx = clamp(point.x - state.origin.x, -Math.min(start.x, end.x), 1 - Math.max(start.x, end.x));
       const dy = clamp(point.y - state.origin.y, -Math.min(start.y, end.y), 1 - Math.max(start.y, end.y));
-      onMove(state.index, { start: { x: start.x + dx, y: start.y + dy }, end: { x: end.x + dx, y: end.y + dy } });
+      state.next = { start: { x: start.x + dx, y: start.y + dy }, end: { x: end.x + dx, y: end.y + dy } };
     } else {
-      onMove(state.index, { ...state.arrow, [state.part]: { x: clamp(point.x), y: clamp(point.y) } });
+      state.next = { start, end, [state.part]: { x: clamp(point.x), y: clamp(point.y) } };
     }
+    onDraft(state.index, state.next);
   }
 
   function endDrag(event) {
-    if (dragRef.current?.pointerId !== event.pointerId) return;
+    const state = dragRef.current;
+    if (state?.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    onCommit();
+    if (event.type === 'pointerup' && state.next) onMove(state.index, state.next);
+    else onDraft(state.index, null);
   }
 
   function nudge(event, index, part) {
@@ -425,19 +903,15 @@ function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
     const arrow = arrows[index];
     const point = arrow[part];
     onMove(index, { ...arrow, [part]: { x: clamp(point.x + step[0] * size), y: clamp(point.y + step[1] * size) } });
-    onCommit();
   }
 
   const percent = (value) => `${value * 100}%`;
-  const dragEvents = { onPointerMove: drag, onPointerUp: endDrag, onPointerCancel: endDrag };
+  const dragEvents = { onPointerMove: drag, onPointerUp: endDrag, onLostPointerCapture: endDrag };
 
   return (
-    <svg ref={svgRef} role="group" aria-label="Photo arrows" className="absolute inset-0 h-full w-full touch-none overflow-visible">
+    <svg ref={svgRef} role="group" aria-label="Photo arrows" className="pointer-events-none absolute inset-0 h-full w-full touch-none overflow-visible">
       {arrows.map(({ start, end }, index) => (
         <g key={index}>
-          {showGuides && (
-            <line x1={percent(start.x)} y1={percent(start.y)} x2={percent(end.x)} y2={percent(end.y)} stroke="#f59e0b" strokeWidth="2" strokeDasharray="6 6" pointerEvents="none" />
-          )}
           <line
             x1={percent(start.x)}
             y1={percent(start.y)}
@@ -446,6 +920,7 @@ function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
             stroke="transparent"
             strokeWidth="24"
             strokeLinecap="round"
+            pointerEvents="stroke"
             className="cursor-move"
             onPointerDown={(event) => beginDrag(event, index, 'body')}
             {...dragEvents}
@@ -461,9 +936,9 @@ function ArrowEditor({ arrows, showGuides, onMove, onCommit }) {
               onKeyDown={(event) => nudge(event, index, part)}
               {...dragEvents}
             >
-              <circle cx={percent(point.x)} cy={percent(point.y)} r="18" fill="transparent" />
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="18" fill="transparent" pointerEvents="all" />
               <circle cx={percent(point.x)} cy={percent(point.y)} r="10" fill="rgba(15, 23, 42, .45)" pointerEvents="none" />
-              <circle cx={percent(point.x)} cy={percent(point.y)} r="7" fill={part === 'end' ? '#f59e0b' : '#fff'} stroke={part === 'end' ? '#fff' : '#f59e0b'} strokeWidth="3" pointerEvents="none" />
+              <circle cx={percent(point.x)} cy={percent(point.y)} r="7" fill="#f59e0b" stroke="#fff" strokeWidth="3" pointerEvents="none" />
               <circle cx={percent(point.x)} cy={percent(point.y)} r="14" fill="none" stroke="#0ea5e9" strokeWidth="2.5" pointerEvents="none" className="opacity-0 group-focus-visible:opacity-100" />
             </g>
           ))}

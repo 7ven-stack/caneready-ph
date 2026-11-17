@@ -668,21 +668,13 @@ summary,
     transition: bottom var(--cane-sheet-duration) var(--cane-map-sheet-ease);
   }
 
-  .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions, .cane-map-search-status),
-  .cane-app-map:has(.cane-map-tool-banner) :is(.cane-map-toolbar, .cane-map-search-status),
+  .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions),
+  .cane-app-map:has(.cane-map-tool-banner) .cane-map-toolbar,
   .cane-app-map:has(.cane-map-cut-banner) :is(.cane-map-merge-banner, .cane-map-digitizer),
   .cane-app-map:has(.cane-map-merge-banner) .cane-map-digitizer {
     display: none;
   }
 
-  .cane-map-search-status {
-    position: absolute;
-    top: 124px;
-    left: var(--cane-map-left);
-    right: var(--cane-map-right);
-    z-index: 11;
-    transform: none;
-  }
 
   .cane-app-map .cane-gis-overlay {
     right: var(--cane-map-right);

@@ -5,7 +5,7 @@ const DEG_TO_RAD = Math.PI / 180;
 const EDGE_SLIVER_SNAP_METERS = 4.2;
 const MIN_VERTEX_STEP_METERS = 0.35;
 
-function getLocalProjection(refLat = 10.8185, refLng = 123.0145) {
+export function getLocalProjection(refLat = 10.8185, refLng = 123.0145) {
   const latRad = refLat * DEG_TO_RAD;
   const mPerDegLat = 111132.92 - 559.82 * Math.cos(2 * latRad);
   const mPerDegLng = 111412.84 * Math.cos(latRad);

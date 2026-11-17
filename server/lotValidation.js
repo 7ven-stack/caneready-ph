@@ -19,6 +19,9 @@ const measure = nullable(number(0, 1e8));
 const brix = nullable(number(0, 100));
 const precision = (value) => value === 'week' || value === 'exact';
 const week = nullable((value) => [1, 2, 3, 4].includes(value));
+const timestamp = (value) => typeof value === 'string' && value.length <= 40 &&
+  /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+const harvestSource = (value) => value === 'weighbridge' || value === 'gps';
 
 function validShape(value, fields, required = []) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -35,13 +38,18 @@ function parseShape(value, fields, required) {
 export const validLotId = string(32, true);
 const contactFields = { contactNumber: string(80), association: string(160), barangay: string(160), city: string(160) };
 const entries = list((value) => validShape(value, {
-  id: string(120, true), date, areaHa: area, tonsNetCane: measure, lkgTc: measure,
-  notes: string(4000), coordinates: nullable(ring),
-}, ['id', 'date', 'areaHa']), 1000);
+  id: string(120, true), date, areaHa: nullable(area), tonsNetCane: measure, lkgTc: measure,
+  notes: string(4000), coordinates: nullable(ring), recordedAt: timestamp, source: harvestSource,
+}, ['id', 'date', 'areaHa']) && (value.areaHa != null || value.tonsNetCane != null || value.lkgTc != null), 1000);
 const multiCoordinates = nullable(list(ring, 100));
+const harvestOngoing = nullable((value) => validShape(value, {
+  startedDate: date, notes: string(4000), override: (mode) => mode === 'completed' || mode === 'scheduled',
+  recordedAt: timestamp, scheduleDate: nullable(date),
+}, ['startedDate']) && (!value.override || timestamp(value.recordedAt)));
+const harvestActivity = list((value) => validShape(value, { source: harvestSource, recordedAt: timestamp }, ['source', 'recordedAt']), 1000);
 const dispatchFields = {
   scheduledDate: nullable(date), precision, week, notes: string(4000),
-  ...contactFields, harvestEntries: entries, multiCoordinates,
+  ...contactFields, harvestEntries: entries, multiCoordinates, harvestOngoing, harvestActivity,
 };
 const dispatch = (value) => validShape(value, dispatchFields, ['scheduledDate']) &&
   (value.precision === 'week' ? Boolean(value.scheduledDate) && [1, 2, 3, 4].includes(value.week) : value.week == null);
@@ -56,7 +64,7 @@ export function parseNewLot(body) {
     areaHa: area, expectedTcHa: measure, tonsNetCane: measure, lkgTc: measure,
     latitude: lat, longitude: lng, coordinates: ring, multiCoordinates, parcelCount: number(1, 100),
     plantingDate: nullable(date), cropAgeMonths: measure, plannedHarvestDate: nullable(date),
-    harvestPrecision: precision, harvestWeek: week, harvestNotes: string(4000), harvestEntries: entries,
+    harvestPrecision: precision, harvestWeek: week, harvestNotes: string(4000), harvestEntries: entries, harvestOngoing, harvestActivity,
     topBrix: brix, bottomBrix: brix, lastSampled: nullable(date), soilMoisture: nullable(string(60)),
     svgPoints: nullable(string(500000)), labelPos, dispatch: nullable(dispatch),
   }, ['id', 'planter', 'hacienda', 'sector', 'areaHa']);

@@ -86,6 +86,30 @@ export function summarizeTableLotProduction(lots) {
   };
 }
 
+export function calculateHarvestEntryProduction(tons, hectares, rateFields) {
+  const rates = [];
+  const invalidRateIndex = rateFields.findIndex((field) => {
+    if (!field.trim()) return false;
+    const parts = field.split(',').map((value) => value.trim());
+    if (parts.length > 1 && parts.at(-1) === '') parts.pop();
+    const readings = parts.map(Number);
+    if (parts.some((value, index) => !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || readings[index] > 1e8)) return true;
+    rates.push(...readings);
+    return false;
+  });
+  const averageRate = invalidRateIndex < 0 && rates.length
+    ? rates.reduce((total, rate) => total + rate, 0) / rates.length : null;
+  const hasTons = Number.isFinite(tons) && tons >= 0;
+  const hasArea = Number.isFinite(hectares) && hectares > 0;
+  const totalLkg = hasTons && averageRate !== null ? tons * averageRate : null;
+  return {
+    invalidRateIndex, averageRate, rateCount: rates.length,
+    totalLkg,
+    tcPerHa: hasTons && hasArea ? tons / hectares : null,
+    lkgPerHa: totalLkg !== null && hasArea ? totalLkg / hectares : null,
+  };
+}
+
 export function normalizeHarvestEntries(raw) {
   let list = raw;
   if (typeof raw === 'string' && raw.trim()) {
@@ -107,12 +131,14 @@ export function normalizeHarvestEntries(raw) {
           : null;
       return {
         id: String(item.id || ('cut-' + idx + '-' + (item.date || 'log'))),
-        date: String(item.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+        date: String(item.date || getHarvestDay()).slice(0, 10),
         areaHa,
         tonsNetCane,
         lkgTc,
         notes: String(item.notes || '').trim(),
         coordinates,
+        ...(isHarvestTimestamp(item.recordedAt) ? { recordedAt: item.recordedAt } : {}),
+        ...(['weighbridge', 'gps'].includes(item.source) ? { source: item.source } : {}),
       };
     })
     .filter(Boolean);
@@ -204,6 +230,91 @@ export function describeHarvestPlan({ scheduledDate, precision, week } = {}) {
 }
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
+const harvestDayFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
+
+export function getHarvestDay(date = new Date()) {
+  return harvestDayFormatter.format(date);
+}
+
+function isHarvestTimestamp(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function isHarvestDay(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+export function normalizeHarvestActivity(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item) => ['weighbridge', 'gps'].includes(item?.source) && isHarvestTimestamp(item?.recordedAt))
+    .map(({ source, recordedAt }) => ({ source, recordedAt }));
+}
+
+/**
+ * Read the saved start marker from older lots or a tracker override from dispatch JSON.
+ */
+export function normalizeHarvestOngoing(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const startedDate = String(value.startedDate || '').trim();
+  if (!isHarvestDay(startedDate)) return null;
+  if (['completed', 'scheduled'].includes(value.override)) {
+    if (!isHarvestTimestamp(value.recordedAt)) return null;
+    return { startedDate, override: value.override, recordedAt: value.recordedAt,
+      scheduleDate: isHarvestDay(value.scheduleDate) ? value.scheduleDate : null };
+  }
+  const notes = typeof value.notes === 'string' ? value.notes.trim() : '';
+  return notes ? { startedDate, notes } : { startedDate };
+}
+
+export function isHarvestOngoing(lot) {
+  return (lot?.harvestTracker ?? getHarvestTracker(lot)).state === 'ongoing';
+}
+
+export function getHarvestTracker(lot, referenceDate = new Date(), entries = normalizeHarvestEntries(
+  lot?.harvestEntries ?? lot?.harvest_entries ?? lot?.dispatch?.harvestEntries
+)) {
+  const today = getHarvestDay(referenceDate);
+  const marker = normalizeHarvestOngoing(lot?.harvestOngoing !== undefined ? lot.harvestOngoing : lot?.dispatch?.harvestOngoing);
+  const signals = entries.map(({ date, recordedAt, source }) => ({ date, recordedAt, source: source ?? 'entry' }));
+  const activity = normalizeHarvestActivity(lot?.dispatch?.harvestActivity);
+  for (const { source, recordedAt } of activity) {
+    signals.push({ source, recordedAt, date: getHarvestDay(new Date(recordedAt)) });
+  }
+  const plannedDate = lot?.plannedHarvestDate !== undefined ? lot.plannedHarvestDate : lot?.dispatch?.scheduledDate;
+  const plan = String(plannedDate ?? '').slice(0, 10);
+  if (isHarvestDay(plan) && (marker?.override !== 'scheduled' || marker.scheduleDate !== plan)) {
+    signals.push({ date: plan, source: 'schedule' });
+  }
+  if (marker && !marker.override) signals.push({ date: marker.startedDate, source: 'legacy' });
+
+  const datedSignals = signals.filter(({ date }) => isHarvestDay(date) && date <= today);
+  const activityDates = [...new Set(datedSignals.map(({ date }) => date))];
+  if (Number(lot?.harvestProgress) >= 100) return { state: 'completed', source: 'progress', activityDates };
+  if (marker?.override === 'completed') return { state: 'completed', source: 'override', startedDate: marker.startedDate, activityDates };
+
+  const observed = datedSignals.filter(({ date, recordedAt, source }) =>
+    (marker?.override !== 'scheduled' || source === 'schedule' ||
+      (recordedAt ? Date.parse(recordedAt) > Date.parse(marker.recordedAt) : date > marker.startedDate)));
+  observed.sort((a, b) => a.date.localeCompare(b.date) ||
+    Number(a.source === 'schedule' || a.source === 'legacy') - Number(b.source === 'schedule' || b.source === 'legacy') ||
+    (a.recordedAt ? Date.parse(a.recordedAt) : 0) - (b.recordedAt ? Date.parse(b.recordedAt) : 0));
+  const start = observed[0];
+  if (!start) return { state: 'scheduled', source: marker?.override === 'scheduled' ? 'override' : null, activityDates };
+  return {
+    state: 'ongoing', source: start.source, startedDate: start.date, recordedAt: start.recordedAt,
+    day: daysBetween(parseIsoDay(today), parseIsoDay(start.date)) + 1,
+    activityDates,
+  };
+}
 
 function parseIsoDay(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
@@ -232,6 +343,7 @@ function formatDayCount(n) {
  */
 export function getHarvestPlanSummary(lot) {
   const progress = Number(lot?.harvestProgress) || 0;
+  const tracker = lot?.harvestTracker ?? getHarvestTracker(lot);
   const plannedRaw = lot?.plannedHarvestDate ? String(lot.plannedHarvestDate).trim() : '';
   const hasPlan = Boolean(plannedRaw);
   const planLabel = hasPlan
@@ -243,13 +355,14 @@ export function getHarvestPlanSummary(lot) {
     .filter(Boolean)
     .sort();
   const startedDate = entryDates[0] || null;
-  const completedDate = entryDates[entryDates.length - 1] || null;
+  const completedDate = tracker.source === 'override' && tracker.state === 'completed'
+    ? tracker.startedDate : entryDates[entryDates.length - 1] || null;
 
-  if (progress >= 100) {
-    let note = 'No schedule was set';
+  if (tracker.state === 'completed') {
+    let note = tracker.source === 'override' ? 'Marked complete manually' : 'No schedule was set';
     let varianceDays = null;
 
-    if (hasPlan) {
+    if (hasPlan && tracker.source !== 'override') {
       const done = parseIsoDay(completedDate);
       const isWeek = lot?.harvestPrecision === 'week';
       const windowStart = parseIsoDay(
@@ -280,6 +393,26 @@ export function getHarvestPlanSummary(lot) {
       note,
       unplanned: !hasPlan,
       varianceDays,
+      canSchedule: false,
+    };
+  }
+
+  if (tracker.state === 'ongoing') {
+    const day = tracker.day;
+    const parts = [];
+    if (day) parts.push(`Day ${day}`);
+    if (progress > 0) parts.push(`${progress}% harvested`);
+    parts.push(hasPlan ? `Planned ${planLabel}` : 'No schedule was set');
+    return {
+      phase: 'ongoing',
+      day,
+      startedDate: tracker.startedDate,
+      heading: 'Harvest ongoing',
+      label: 'Harvest Ongoing',
+      value: `Started ${formatHarvestDateReadable(tracker.startedDate)}`,
+      note: parts.join(' · '),
+      unplanned: !hasPlan,
+      varianceDays: null,
       canSchedule: false,
     };
   }
@@ -350,6 +483,7 @@ export function getCanonicalStatusBucket(
   if (lotOrStatus && typeof lotOrStatus === 'object') {
     const lot = lotOrStatus;
     if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') return 'Fully Harvested';
+    if (lot.status === 'Harvest Ongoing' || isHarvestOngoing(lot)) return 'Harvest Ongoing';
     if (Number(lot.harvestProgress) > 0 || lot.status === 'Partially Harvested') return 'Partially Harvested';
     if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') {
       return 'Fully Harvested';
@@ -378,6 +512,7 @@ export function getCanonicalStatusBucket(
 
   const rawStatus = String(lotOrStatus || '').trim();
   if (/fully harvested|100% harvested/i.test(rawStatus)) return 'Fully Harvested';
+  if (/ongoing/i.test(rawStatus)) return 'Harvest Ongoing';
   if (/partially harvested|\d+%\s*harvested/i.test(rawStatus)) return 'Partially Harvested';
   if (/fully harvested|completed|100% harvested/i.test(rawStatus)) {
     return 'Fully Harvested';
@@ -416,47 +551,66 @@ export function computeCentroidLatLng(lotOrCoords) {
     ? lotOrCoords.coordinates
     : [];
 
-  if (coords.length >= 3) {
-    let latSum = 0;
-    let lngSum = 0;
-    let validCount = 0;
-    for (const pt of coords) {
-      const lat = Array.isArray(pt)
-        ? Number(pt[0])
-        : Number(pt?.lat ?? pt?.latitude);
-      const lng = Array.isArray(pt)
-        ? Number(pt[1])
-        : Number(pt?.lng ?? pt?.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        latSum += lat;
-        lngSum += lng;
-        validCount++;
-      }
-    }
-    if (validCount > 0) {
-      const centerLat = Number((latSum / validCount).toFixed(6));
-      const centerLng = Number((lngSum / validCount).toFixed(6));
-      if (pointInRing([centerLat, centerLng], coords)) {
-        return { latitude: centerLat, longitude: centerLng };
-      }
-      const midPt = coords[Math.floor(coords.length / 2)];
-      const midLat = Array.isArray(midPt) ? Number(midPt[0]) : Number(midPt?.lat);
-      const midLng = Array.isArray(midPt) ? Number(midPt[1]) : Number(midPt?.lng);
-      if (Number.isFinite(midLat) && Number.isFinite(midLng)) {
-        const blendedLat = Number(((centerLat + midLat) / 2).toFixed(6));
-        const blendedLng = Number(((centerLng + midLng) / 2).toFixed(6));
-        if (pointInRing([blendedLat, blendedLng], coords)) {
-          return { latitude: blendedLat, longitude: blendedLng };
-        }
-      }
-      return { latitude: centerLat, longitude: centerLng };
-    }
-  }
+  const ring = coords.map((point) => Array.isArray(point)
+    ? [Number(point[0]), Number(point[1])]
+    : [Number(point?.lat ?? point?.latitude), Number(point?.lng ?? point?.longitude)]
+  ).filter((point) => point.every(Number.isFinite));
+  const interior = getParcelInteriorPoint(ring);
+  if (interior) return { latitude: interior[0], longitude: interior[1] };
 
   return {
     latitude: Number(lotOrCoords?.latitude) || 10.8185,
     longitude: Number(lotOrCoords?.longitude) || 123.0145,
   };
+}
+
+export function getParcelInteriorPoint(ring) {
+  if (ring.length < 3) return null;
+  const [originLat, originLng] = ring[0];
+  let twiceArea = 0;
+  let latMoment = 0;
+  let lngMoment = 0;
+  ring.forEach(([lat, lng], index) => {
+    const [nextLat, nextLng] = ring[(index + 1) % ring.length];
+    const cross = (lat - originLat) * (nextLng - originLng) - (nextLat - originLat) * (lng - originLng);
+    twiceArea += cross;
+    latMoment += (lat + nextLat - 2 * originLat) * cross;
+    lngMoment += (lng + nextLng - 2 * originLng) * cross;
+  });
+  if (!twiceArea) return null;
+  const centroid = [originLat + latMoment / (3 * twiceArea), originLng + lngMoment / (3 * twiceArea)];
+  if (pointInRing(centroid, ring) && !ring.some(([lat, lng], index) => {
+    const [nextLat, nextLng] = ring[(index + 1) % ring.length];
+    const cross = (centroid[0] - lat) * (nextLng - lng) - (centroid[1] - lng) * (nextLat - lat);
+    return Math.abs(cross) <= 1e-16 &&
+      centroid[0] >= Math.min(lat, nextLat) && centroid[0] <= Math.max(lat, nextLat) &&
+      centroid[1] >= Math.min(lng, nextLng) && centroid[1] <= Math.max(lng, nextLng);
+  })) return centroid;
+
+  // A scanline between vertex latitudes avoids vertices and horizontal edges.
+  const latitudes = [...new Set(ring.map(([lat]) => lat))].sort((a, b) => a - b);
+  const mid = Math.floor(latitudes.length / 2);
+  const latitude = (latitudes[mid - 1] + latitudes[mid]) / 2;
+  const crossings = [];
+  ring.forEach(([lat, lng], index) => {
+    const [nextLat, nextLng] = ring[(index + 1) % ring.length];
+    if ((lat > latitude) !== (nextLat > latitude)) {
+      crossings.push(lng + (nextLng - lng) * (latitude - lat) / (nextLat - lat));
+    }
+  });
+  crossings.sort((a, b) => a - b);
+  let widest = 0;
+  let interior = null;
+  for (let index = 0; index + 1 < crossings.length; index += 2) {
+    const width = crossings[index + 1] - crossings[index];
+    if (width <= widest) continue;
+    const point = [latitude, crossings[index] + width / 2];
+    if (pointInRing(point, ring)) {
+      widest = width;
+      interior = point;
+    }
+  }
+  return interior;
 }
 
 export function computePolygonAreaHa(coords = []) {
@@ -559,6 +713,9 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
       );
     }
   }
+
+  const harvestOngoing = normalizeHarvestOngoing(lot?.harvestOngoing !== undefined ? lot.harvestOngoing : lot?.dispatch?.harvestOngoing);
+  const harvestTracker = getHarvestTracker({ ...lot, harvestOngoing, harvestProgress }, referenceDate, harvestEntries);
 
   // Production figures can come from either measured cuts or entries without area.
   const entriesWithTons = harvestEntries.filter((e) => toOptionalNum(e.tonsNetCane) !== null);
@@ -720,11 +877,19 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
   }
 
   // Override status when partial or full harvest cuts have been logged
-  if (harvestProgress >= 100) {
+  if (harvestTracker.state === 'completed') {
     status = 'Fully Harvested';
-    statusBadgeLabel = 'Fully harvested';
+    statusBadgeLabel = harvestTracker.source === 'override' ? 'Completed' : 'Fully harvested';
     statusPriority = 5;
-    harvestTimelineLabel = `100% harvested (${harvestedAreaHa.toFixed(2)} ha cut)`;
+    harvestTimelineLabel = harvestTracker.source === 'override'
+      ? 'Marked complete manually' : `100% harvested (${harvestedAreaHa.toFixed(2)} ha cut)`;
+  } else if (harvestTracker.state === 'ongoing') {
+    status = 'Harvest Ongoing';
+    statusBadgeLabel = 'Ongoing (Auto)';
+    statusPriority = 0;
+    harvestTimelineLabel =
+      `Started ${formatHarvestDateReadable(harvestTracker.startedDate)} • day ${harvestTracker.day}` +
+      (harvestProgress > 0 ? ` • ${remainingAreaHa.toFixed(2)} ha left` : '');
   } else if (harvestProgress > 0) {
     status = 'Partially Harvested';
     statusBadgeLabel = `${harvestProgress}% harvested`;
@@ -744,6 +909,9 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     tonsNetCane: effectiveTonsNetCane,
     lkgTc: effectiveLkgTc,
     harvestEntries,
+    harvestOngoing,
+    harvestTracker,
+    harvestOngoingDay: harvestTracker.day ?? null,
     harvestedAreaHa,
     remainingAreaHa,
     harvestProgress,
@@ -767,6 +935,21 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
 
 export function getStatusStyles(status) {
   const canonical = getCanonicalStatusBucket(status);
+
+  if (canonical === 'Harvest Ongoing') {
+    return {
+      bar: 'bg-violet-500',
+      text: 'text-violet-700 dark:text-violet-300',
+      icon: 'text-violet-600 dark:text-violet-300',
+      badge:
+        'bg-violet-50 dark:bg-violet-950/70 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700',
+      dot: 'bg-violet-500',
+      stroke: '#6d28d9',
+      fill: '#8b5cf6',
+      polygonStroke: '#6d28d9',
+      polygonFill: '#8b5cf6',
+    };
+  }
 
   if (canonical === 'Partially Harvested') {
     return {

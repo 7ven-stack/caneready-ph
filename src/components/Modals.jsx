@@ -1,12 +1,16 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
-import { X, Compass, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ChevronDown, X, MapPin, Lock, LoaderCircle } from 'lucide-react';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
+import HaciendaCombobox from './HaciendaCombobox.jsx';
 import {
+  getParcelInteriorPoint,
   harvestPickerFromLot,
   harvestPayloadFromPicker,
   PLANTER_ASSOCIATIONS as ASSOCIATION_NAMES,
 } from '../utils/caneCalculations';
-import { getAllKnownLotIds } from '../services/lotService';
+import { fetchSavedLotRegistration, getAllKnownLotIds } from '../services/lotService';
+import { findSavedLotMatches } from '../utils/savedLotMatches.js';
+import { buildHaciendaDirectory, haciendaKey, matchParcelLocation } from '../utils/parcelLocation.js';
 
 // Built from the single list in caneCalculations.js so both stay in sync.
 export const PLANTER_ASSOCIATIONS = ASSOCIATION_NAMES.map((name) => ({
@@ -14,92 +18,36 @@ export const PLANTER_ASSOCIATIONS = ASSOCIATION_NAMES.map((name) => ({
   label: name === 'Private' ? 'Private (Independent Planter)' : name,
 }));
 
-// Built-in Negros Occidental Mill District Hacienda & Barangay GIS Reference
-const DISTRICT_HACIENDA_REFERENCE = [
-  { hacienda: 'Hda. Colisap', barangay: 'Brgy. Hawaiian', city: 'Silay City', lat: 10.82082, lng: 123.01053 },
-  { hacienda: 'Hda. Guinsang-an', barangay: 'Brgy. Hawaiian', city: 'Silay City', lat: 10.81835, lng: 122.99850 },
-  { hacienda: 'Hda. Santa Maria', barangay: 'Brgy. Guimbala-on', city: 'Silay City', lat: 10.79650, lng: 123.03520 },
-  { hacienda: 'Hda.Lonoy', barangay: 'Brgy. E. Lopez', city: 'Silay City', lat: 10.81240, lng: 123.04810 },
-  { hacienda: 'Hda. Bagtic', barangay: 'Brgy. Bagtic', city: 'Silay City', lat: 10.77820, lng: 123.01140 },
-  { hacienda: 'Hda. Newton', barangay: 'Brgy. 13', city: 'Victorias City', lat: 10.88128, lng: 123.05078 },
-  { hacienda: 'Hda. Florencia', barangay: 'Brgy. Dos Hermanas', city: 'Talisay City', lat: 10.73510, lng: 122.99820 },
-  { hacienda: 'Hda. Emma', barangay: 'Brgy. Alicante', city: 'E.B. Magalona', lat: 10.85840, lng: 123.02110 },
-  { hacienda: 'Hda. San Jose', barangay: 'Brgy. Matab-ang', city: 'Talisay City', lat: 10.75120, lng: 122.97640 },
-  { hacienda: 'Hda. Tinihaban', barangay: 'Brgy. Mambulac', city: 'Silay City', lat: 10.80110, lng: 122.96850 },
-];
-
-const CROP_CLASS_OPTIONS = [
-  'Plant Cane',
-  'Ratoon 1',
-  'Ratoon 2',
-  'Ratoon 3',
-  'Ratoon',
-];
-
 const INPUT_CLASS =
   'h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600';
 
 const LABEL_CLASS =
   'block font-bold text-slate-700 dark:text-slate-200 mb-1 truncate';
+const REGISTRATION_STEP = 'space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-700';
+const STEP_TITLE = 'border-b border-slate-100 pb-2 text-sm font-semibold text-slate-800 dark:border-slate-800 dark:text-slate-100';
+const LOCKED_INPUT = ' read-only:cursor-not-allowed read-only:bg-slate-50 read-only:text-slate-500 dark:read-only:bg-slate-950';
 
-function inferLocationFromCoords(lat, lng, existingLots = []) {
-  const numLat = Number(lat);
-  const numLng = Number(lng);
-  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return null;
-
-  // Combine user's existing lots with district reference points
-  const candidates = [
-    ...existingLots
-      .filter((l) => Number.isFinite(Number(l.latitude)) && Number.isFinite(Number(l.longitude)))
-      .map((l) => ({
-        hacienda: l.hacienda,
-        barangay: l.barangay,
-        city: l.city,
-        lat: Number(l.latitude),
-        lng: Number(l.longitude),
-      })),
-    ...DISTRICT_HACIENDA_REFERENCE,
-  ];
-
-  let closest = null;
-  let minDistanceSq = Infinity;
-
-  for (const item of candidates) {
-    const dLat = numLat - item.lat;
-    const dLng = numLng - item.lng;
-    const distSq = dLat * dLat + dLng * dLng;
-    if (distSq < minDistanceSq) {
-      minDistanceSq = distSq;
-      closest = item;
-    }
+function locationBadge(match) {
+  const distance = Math.round(match?.candidates?.[0]?.distance);
+  switch (match?.tier) {
+    case 'exact': return ['✓ Exact GIS boundary match', 'green'];
+    case 'consensus': return [`Nearby lots agree (closest ${distance} m)`, match.farthestNeighbor < 100 ? 'green' : 'teal'];
+    case 'nearest': return [`Auto-filled from nearest lot (${distance} m)`, 'teal'];
+    case 'border': return ['⚠ Near hacienda border — please verify', 'amber'];
+    case 'external': return ['Looking up barangay and city…', 'neutral'];
+    case 'geocoded': return ['Map address estimate — enter Hacienda', 'neutral'];
+    case 'directory': return ['Location filled from the hacienda directory', 'teal'];
+    case 'unverified': return ['Location unverified — confirm manually', 'amber'];
+    default: return null;
   }
-
-  // If within ~3.8km (approx 0.035 deg), use the nearest known hacienda/brgy/city
-  if (closest && minDistanceSq <= 0.0015) {
-    return {
-      hacienda: closest.hacienda,
-      barangay: closest.barangay,
-      city: closest.city,
-    };
-  }
-
-  // Otherwise infer City / Municipality by latitude bands in Northern Negros
-  if (numLat >= 10.87) {
-    return { hacienda: 'Hda. Newton', barangay: 'Brgy. 13', city: 'Victorias City' };
-  }
-  if (numLat >= 10.845) {
-    return { hacienda: 'Hda. Emma', barangay: 'Brgy. Alicante', city: 'E.B. Magalona' };
-  }
-  if (numLat < 10.76) {
-    return { hacienda: 'Hda. Florencia', barangay: 'Brgy. Dos Hermanas', city: 'Talisay City' };
-  }
-
-  return {
-    hacienda: closest?.hacienda || 'Hda. Colisap',
-    barangay: closest?.barangay || 'Brgy. Hawaiian',
-    city: closest?.city || 'Silay City',
-  };
 }
+
+const LOCATION_BADGE_STYLES = {
+  green: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+  teal: 'bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300',
+  amber: 'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+  neutral: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
+};
 
 function generateNextLotId(city = 'Silay City', existingLots = []) {
   const prefix = String(city || 'S').trim().toUpperCase().startsWith('V')
@@ -256,9 +204,12 @@ export function RegisterLotModal({
   isOpen,
   onClose,
   onAddLot,
+  onSaveSavedLot,
+  initialSavedLot = null,
   existingLots = [],
   initialCoordinates = null,
   initialAreaHa = null,
+  hasLotGeometry = false,
   initialLatitude = null,
   initialLongitude = null,
 }) {
@@ -267,173 +218,269 @@ export function RegisterLotModal({
   const [association, setAssociation] = useState('APSSI');
   const [hacienda, setHacienda] = useState('');
   const [barangay, setBarangay] = useState('');
-  const [city, setCity] = useState('Silay City');
+  const [city, setCity] = useState('');
   const [areaHa, setAreaHa] = useState('');
-  const [harvestPlan, setHarvestPlan] = useState(() => harvestPickerFromLot(null));
   const [lotId, setLotId] = useState('');
-  const [latitude, setLatitude] = useState('10.8185');
-  const [longitude, setLongitude] = useState('123.0145');
-  const [variety, setVariety] = useState('Phil 2006-2289');
-  const [cropClass, setCropClass] = useState('Plant Cane');
-  const [tonsNetCane, setTonsNetCane] = useState('');
-  const [lkgTc, setLkgTc] = useState('');
-  const [harvestNotes, setHarvestNotes] = useState('');
-  const [autoFillTag, setAutoFillTag] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
+  const [isManualLocation, setIsManualLocation] = useState(false);
+  const [hasAutoLocation, setHasAutoLocation] = useState(false);
+  const [locationMatch, setLocationMatch] = useState(null);
+  const badge = locationBadge(locationMatch);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savedLot, setSavedLot] = useState(initialSavedLot);
+  const [lookup, setLookup] = useState(null);
+  const [lookupError, setLookupError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [showCoordinates, setShowCoordinates] = useState(false);
+  const [candidateId, setCandidateId] = useState('');
 
-  // Deduplicated directory of known Haciendas -> Barangay & City for instant auto-fill
-  const haciendaDirectory = useMemo(() => {
-    const map = new Map();
-    for (const ref of DISTRICT_HACIENDA_REFERENCE) {
-      map.set(ref.hacienda.toLowerCase(), ref);
-    }
-    for (const lot of existingLots) {
-      if (lot.hacienda) {
-        map.set(String(lot.hacienda).toLowerCase(), {
-          hacienda: lot.hacienda,
-          barangay: lot.barangay || 'Brgy. Hawaiian',
-          city: lot.city || 'Silay City',
-          lat: Number(lot.latitude) || 10.8185,
-          lng: Number(lot.longitude) || 123.0145,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [existingLots]);
+  const dirty = useRef(new Set());
+  const lookupRequest = useRef(null);
+  const geoRequest = useRef(null);
+  const savedId = savedLot?.id;
+  const locationLocked = Boolean(savedId) || !isManualLocation;
+  const linkedPlanter = lookup?.lot;
+  const matches = useMemo(() => {
+    if (savedId) return [];
+    const point = initialLatitude != null && initialLongitude != null ? [Number(initialLatitude), Number(initialLongitude)] : null;
+    const detected = findSavedLotMatches(existingLots, initialCoordinates, point);
+    return detected.length === 1 && initialCoordinates?.length >= 3 && !detected[0].exact ? [] : detected;
+  }, [existingLots, initialCoordinates, initialLatitude, initialLongitude, savedId]);
 
-  // Auto-populate fields whenever modal opens
+  const haciendaDirectory = useMemo(() => buildHaciendaDirectory(existingLots), [existingLots]);
+  const haciendaOptions = useMemo(() => [...haciendaDirectory.values()]
+    .sort((first, second) => first.hacienda.localeCompare(second.hacienda, 'en')), [haciendaDirectory]);
+  const boundary = initialCoordinates?.length >= 3 ? initialCoordinates : null;
+  const interior = useMemo(() => boundary && getParcelInteriorPoint(boundary), [boundary]);
+
+  function initializeNewLotLocation() {
+    for (const field of ['hacienda', 'barangay', 'city']) dirty.current.delete(field);
+    setLatitude(String(interior?.[0] ?? initialLatitude ?? ''));
+    setLongitude(String(interior?.[1] ?? initialLongitude ?? ''));
+    setAreaHa(initialAreaHa == null ? '' : String(initialAreaHa));
+    setHacienda('');
+    setBarangay('');
+    setCity('');
+    setIsManualLocation(false);
+    setHasAutoLocation(false);
+    setLotId(generateNextLotId('', existingLots));
+    setLocationMatch(null);
+    setShowCoordinates(initialLatitude == null && !interior);
+  }
+
+  function fillPlanter(source) {
+    if (!dirty.current.has('planter')) setPlanter(source?.planter ?? '');
+    if (!dirty.current.has('contact')) setContactNumber(source?.contactNumber === 'Not provided' ? '' : source?.contactNumber ?? '');
+    if (!dirty.current.has('association')) setAssociation(source?.association || 'APSSI');
+  }
+
+  function selectSavedLot(lot) {
+    geoRequest.current?.abort();
+    lookupRequest.current?.abort();
+    setLookup(null);
+    setLookupError('');
+    setSubmitError('');
+    setSavedLot(lot);
+    setLotId(lot.id);
+    setLatitude(String(lot.latitude ?? ''));
+    setLongitude(String(lot.longitude ?? ''));
+    setAreaHa(String(lot.areaHa ?? ''));
+    setHacienda(lot.hacienda ?? '');
+    setBarangay(lot.barangay ?? '');
+    setCity(lot.city ?? '');
+    setIsManualLocation(false);
+    setHasAutoLocation(false);
+    setShowCoordinates(false);
+    setLocationMatch(null);
+    fillPlanter(lot);
+  }
+
+  function switchToNewLot() {
+    lookupRequest.current?.abort();
+    setSavedLot(null);
+    setLookup(null);
+    setLookupError('');
+    setSubmitError('');
+    fillPlanter(null);
+    initializeNewLotLocation();
+  }
+
   useEffect(() => {
     if (!isOpen) return;
+    if (initialSavedLot) selectSavedLot(initialSavedLot);
+    else initializeNewLotLocation();
+    return () => geoRequest.current?.abort();
+  }, [isOpen, initialSavedLot, initialLatitude, initialLongitude, initialAreaHa, interior]);
 
-    const startLat =
-      initialLatitude !== null && initialLatitude !== undefined
-        ? Number(initialLatitude).toFixed(5)
-        : '10.8185';
-    const startLng =
-      initialLongitude !== null && initialLongitude !== undefined
-        ? Number(initialLongitude).toFixed(5)
-        : '123.0145';
+  useEffect(() => {
+    if (!isOpen || !savedId) return;
+    const request = new AbortController();
+    lookupRequest.current = request;
+    fetchSavedLotRegistration(savedId, request.signal).then((result) => {
+      if (request.signal.aborted) return;
+      setLookup(result);
+    }).catch((error) => {
+      if (!request.signal.aborted) setLookupError(error.message);
+    });
+    return () => request.abort();
+  }, [isOpen, savedId]);
 
-    setLatitude(startLat);
-    setLongitude(startLng);
-    setAreaHa(
-      initialAreaHa !== null && initialAreaHa !== undefined
-        ? String(initialAreaHa)
-        : ''
-    );
+  useEffect(() => {
+    if (linkedPlanter) fillPlanter(linkedPlanter);
+  }, [linkedPlanter]);
 
-    const inferred = inferLocationFromCoords(startLat, startLng, existingLots);
-    const nextHacienda = inferred?.hacienda || 'Hda. Colisap';
-    const nextBarangay = inferred?.barangay || 'Brgy. Hawaiian';
-    const nextCity = inferred?.city || 'Silay City';
+  function applyLocation(location) {
+    setHacienda(location.hacienda);
+    setBarangay(location.barangay);
+    setCity(location.city);
+    setHasAutoLocation(Boolean(location.hacienda && location.barangay && location.city));
+    if (!dirty.current.has('lotId')) setLotId(generateNextLotId(location.city, existingLots));
+  }
 
-    setHacienda(nextHacienda);
-    setBarangay(nextBarangay);
-    setCity(nextCity);
-    setLotId(generateNextLotId(nextCity, existingLots));
-    setAutoFillTag('Auto-filled from GIS coordinates');
-  }, [
-    isOpen,
-    initialLatitude,
-    initialLongitude,
-    initialAreaHa,
-    existingLots,
-  ]);
+  function stopLocationLookup() {
+    geoRequest.current?.abort();
+    setLocationMatch(null);
+  }
 
-  // Auto-update Hacienda, Barangay, and City when user edits Latitude or Longitude
-  const handleCoordChange = (newLatStr, newLngStr) => {
-    setLatitude(newLatStr);
-    setLongitude(newLngStr);
-
-    const numLat = parseFloat(newLatStr);
-    const numLng = parseFloat(newLngStr);
-    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
-
-    const inferred = inferLocationFromCoords(numLat, numLng, existingLots);
-    if (inferred) {
-      setHacienda(inferred.hacienda);
-      setBarangay(inferred.barangay);
-      setCity(inferred.city);
-      setLotId(generateNextLotId(inferred.city, existingLots));
-      setAutoFillTag('Synced with coordinates');
+  useEffect(() => {
+    if (!isOpen || savedId || isManualLocation || ['hacienda', 'barangay', 'city'].some((field) => dirty.current.has(field))) return;
+    const point = [Number(latitude), Number(longitude)];
+    if (!latitude || !longitude || !point.every(Number.isFinite) ||
+      Math.abs(point[0]) > 90 || Math.abs(point[1]) > 180) return;
+    if (!hasLotGeometry || (boundary && !interior)) {
+      setLocationMatch({ tier: 'unverified' });
+      return;
     }
 
-    // Optional live OpenStreetMap Nominatim reverse-geocode refinement for Barangay & City
-    fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${numLat}&lon=${numLng}&zoom=16`,
-      { headers: { 'Accept-Language': 'en' } }
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!data || !data.address) return;
-        const addr = data.address;
-        const osmCity =
-          addr.city || addr.town || addr.municipality || null;
-        const osmBrgy =
-          addr.suburb || addr.village || addr.neighbourhood || addr.hamlet || null;
-
-        if (osmCity) {
-          const formattedCity =
-            osmCity.toLowerCase().includes('silay')
-              ? 'Silay City'
-              : osmCity.toLowerCase().includes('victorias')
-              ? 'Victorias City'
-              : osmCity.toLowerCase().includes('talisay')
-              ? 'Talisay City'
-              : osmCity;
-          setCity(formattedCity);
-        }
-        if (osmBrgy && !String(osmBrgy).toLowerCase().startsWith('brgy')) {
-          setBarangay(`Brgy. ${osmBrgy}`);
-        } else if (osmBrgy) {
-          setBarangay(osmBrgy);
-        }
-      })
-      .catch(() => {});
-  };
-
-  // Auto-fill Barangay & City when user types or selects a known Hacienda
-  const handleHaciendaChange = (val) => {
-    setHacienda(val);
-    const matched = haciendaDirectory.find(
-      (item) => item.hacienda.toLowerCase() === val.trim().toLowerCase()
-    );
-    if (matched) {
-      setBarangay(matched.barangay);
-      setCity(matched.city);
-      setLotId(generateNextLotId(matched.city, existingLots));
-      setAutoFillTag(`Auto-filled from ${matched.hacienda}`);
+    const sample = interior ?? point;
+    const match = matchParcelLocation(existingLots, boundary, sample);
+    setLocationMatch(match);
+    if (match.candidates.length) {
+      applyLocation(match.candidates[0]);
+      return;
     }
+    applyLocation({ hacienda: '', barangay: '', city: '' });
+    if (match.tier !== 'external') return;
+
+    const request = new AbortController();
+    geoRequest.current = request;
+    // Allow coordinate typing to settle before sharing the sample point only.
+    const timer = setTimeout(async () => {
+      try {
+        const [lat, lng] = sample;
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16`,
+          { headers: { 'Accept-Language': 'en' }, signal: request.signal }
+        );
+        const address = response.ok ? (await response.json()).address : null;
+        if (request.signal.aborted) return;
+        const city = address?.city || address?.town || address?.municipality || '';
+        const barangay = address?.suburb || address?.village || address?.neighbourhood || address?.hamlet || '';
+        applyLocation({ hacienda: '', city, barangay: barangay && !/^brgy\b/i.test(barangay) ? `Brgy. ${barangay}` : barangay });
+        setLocationMatch({ tier: city || barangay ? 'geocoded' : 'unverified' });
+      } catch {
+        if (!request.signal.aborted) setLocationMatch({ tier: 'unverified' });
+      }
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [isOpen, savedId, isManualLocation, latitude, longitude, boundary, interior, existingLots, hasLotGeometry]);
+
+  const handleCoordChange = (newLat, newLng) => {
+    stopLocationLookup();
+    setLatitude(newLat);
+    setLongitude(newLng);
   };
 
-  // Update Lot ID prefix automatically when City changes (e.g., Silay -> LOT-S, Victorias -> LOT-V)
-  const handleCityChange = (val) => {
-    setCity(val);
-    if (lotId.startsWith('LOT-')) {
-      setLotId(generateNextLotId(val, existingLots));
+  const handleHaciendaChange = (value) => {
+    stopLocationLookup();
+    setSubmitError('');
+    dirty.current.add('hacienda');
+    const location = !isManualLocation && haciendaDirectory.get(haciendaKey(value));
+    if (location) {
+      applyLocation({ ...location, hacienda: value });
+      setLocationMatch({ tier: 'directory' });
+    } else {
+      if (!isManualLocation && hasAutoLocation) {
+        setBarangay('');
+        setCity('');
+        if (!dirty.current.has('lotId')) setLotId(generateNextLotId('', existingLots));
+      }
+      setHasAutoLocation(false);
+      setHacienda(value);
     }
   };
 
+  const toggleManualLocation = () => {
+    stopLocationLookup();
+    setSubmitError('');
+    dirty.current.add('hacienda');
+    setIsManualLocation(!isManualLocation);
+    setHasAutoLocation(false);
+    if (!isManualLocation) return;
+    const location = haciendaDirectory.get(haciendaKey(hacienda));
+    if (location) {
+      applyLocation(location);
+      setLocationMatch({ tier: 'directory' });
+    } else {
+      setBarangay('');
+      setCity('');
+      if (!dirty.current.has('lotId')) setLotId(generateNextLotId('', existingLots));
+    }
+  };
+
+  const handleCityChange = (value) => {
+    stopLocationLookup();
+    dirty.current.add('city');
+    setCity(value);
+    if (!dirty.current.has('lotId')) setLotId(generateNextLotId(value, existingLots));
+  };
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!planter.trim() || !hacienda.trim() || !city.trim()) return;
+    if (isSubmitting || !planter.trim()) return;
 
     setIsSubmitting(true);
+    setSubmitError('');
     try {
-      const numLat = Number(latitude) || 10.8185;
-      const numLng = Number(longitude) || 123.0145;
-      const numArea = Number(areaHa) || 5.0;
-
-      const parsedTons =
-        tonsNetCane !== '' && Number.isFinite(Number(tonsNetCane))
-          ? Number(tonsNetCane)
-          : null;
-      const parsedLkg =
-        lkgTc !== '' && Number.isFinite(Number(lkgTc))
-          ? Number(lkgTc)
-          : null;
+      const planterDetails = {
+        planter: planter.trim(),
+        contactNumber: contactNumber.trim() || 'Not provided',
+        association,
+      };
+      if (savedId) {
+        const result = await onSaveSavedLot(savedId, planterDetails);
+        if (!result?.ok) {
+          setSubmitError(result?.error || 'The registration could not be saved. Please try again.');
+          return;
+        }
+        onClose();
+        return;
+      }
+      if (!isManualLocation && !hasAutoLocation) {
+        setSubmitError('Choose a listed hacienda or select Enter manually to complete its location.');
+        return;
+      }
+      if (![hacienda, barangay, city].every((value) => value.trim())) {
+        setSubmitError('Enter the hacienda, barangay, and city or municipality.');
+        return;
+      }
+      const numLat = Number(latitude);
+      const numLng = Number(longitude);
+      if (!latitude || !longitude || !Number.isFinite(numLat) || !Number.isFinite(numLng) || Math.abs(numLat) > 90 || Math.abs(numLng) > 180) {
+        setSubmitError('Enter a valid latitude and longitude in Field & Location.');
+        setShowCoordinates(true);
+        return;
+      }
+      const numArea = Number(areaHa);
+      if (!Number.isFinite(numArea) || numArea < 0.1) {
+        setSubmitError('Enter a field area of at least 0.1 hectares.');
+        return;
+      }
 
       const coords =
         Array.isArray(initialCoordinates) && initialCoordinates.length >= 3
@@ -445,112 +492,138 @@ export function RegisterLotModal({
               [Number((numLat - 0.0011).toFixed(6)), Number((numLng - 0.0011).toFixed(6))],
             ];
 
-      const harvest = harvestPayloadFromPicker(harvestPlan);
       const newLot = {
-        id: lotId.trim() || generateNextLotId(city, existingLots),
-        planter: planter.trim(),
-        contactNumber: contactNumber.trim() || 'Not provided',
-        association,
+        ...planterDetails,
+        id: lotId.trim().toUpperCase() || generateNextLotId(city, existingLots),
         hacienda: hacienda.trim(),
-        barangay: barangay.trim() || 'Brgy. Hawaiian',
+        barangay: barangay.trim(),
         city: city.trim(),
         sector: city.trim(),
-        variety: variety.trim() || 'Phil 2006-2289',
-        cropClass: cropClass || 'Plant Cane',
-        cropType: cropClass || 'Plant Cane',
         areaHa: numArea,
         expectedTcHa: 75,
-        tonsNetCane: parsedTons,
-        lkgTc: parsedLkg,
         latitude: numLat,
         longitude: numLng,
         coordinates: coords,
-        plannedHarvestDate: harvest.scheduledDate,
-        harvestPrecision: harvest.precision,
-        harvestWeek: harvest.week,
-        harvestNotes: harvestNotes.trim(),
       };
 
-      const res = await onAddLot(newLot);
-      if (res?.code !== '23505') {
-        setPlanter('');
-        setContactNumber('');
-        setVariety('Phil 2006-2289');
-        setCropClass('Plant Cane');
-        setTonsNetCane('');
-        setLkgTc('');
-        setHarvestPlan(harvestPickerFromLot(null));
-        setHarvestNotes('');
-        onClose();
+      if (existingLots.some((lot) => lot.id.toUpperCase() === newLot.id.toUpperCase())) {
+        setSubmitError('This Lot ID already exists. Select Use saved lot to update it.');
+        return;
       }
+      const res = await onAddLot(newLot);
+      if (res?.code === '23505') {
+        setSubmitError(res?.error || 'The registration could not be saved. Please try again.');
+        return;
+      }
+      onClose();
+    } catch {
+      setSubmitError('The registration could not be saved. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[1250] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-drawer-item my-auto">
+    <div className="fixed inset-0 z-[1250] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-xs sm:p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="register-lot-title" className="relative flex max-h-[calc(100dvh_-_1rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh_-_2rem)] dark:border-slate-800 dark:bg-slate-900">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6 dark:border-slate-800">
           <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="register-lot-title" className="text-lg font-extrabold text-slate-900 dark:text-white">
                 Register Planter Sugarcane Lot
               </h3>
-              {autoFillTag && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <Sparkles className="w-3 h-3" />
-                  {autoFillTag}
-                </span>
-              )}
+              {badge && <span role="status" className={`rounded-full px-2 py-0.5 text-xs font-semibold ${LOCATION_BADGE_STYLES[badge[1]]}`}>{badge[0]}</span>}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Hacienda, Barangay & City auto-fill from coordinates or existing haciendas
-            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
+            aria-label="Close registration"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-3.5 text-xs">
-          {/* Row 1: Planter Name, Contact Number, Planter's Association */}
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col text-xs">
+          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+          {savedId ? (
+            <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+              <p className="font-bold">Reusing saved lot {savedId}</p>
+              <p>Location and area are locked. Saving updates this existing lot.</p>
+              <button type="button" disabled={isSubmitting} onClick={switchToNewLot} className="min-h-9 font-semibold underline underline-offset-2">Register a new lot instead</button>
+            </div>
+          ) : matches.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-800 dark:bg-emerald-950">
+              <p className="font-bold text-emerald-950 dark:text-emerald-100">
+                {matches.length === 1 ? `Saved lot detected (${matches[0].lot.id}) — use saved details?` : 'Several saved lots overlap this area. Choose the lot to reuse.'}
+              </p>
+              {matches.length > 1 && (
+                <fieldset className="max-h-48 space-y-1 overflow-auto">
+                  <legend className="sr-only">Saved lots in this area</legend>
+                  {matches.map(({ lot }) => (
+                    <label key={lot.id} className="flex items-center gap-2 rounded-md border border-emerald-200 bg-white p-2 dark:border-emerald-800 dark:bg-slate-900">
+                      <input type="radio" name="saved-lot-match" checked={candidateId === lot.id} onChange={() => setCandidateId(lot.id)} className="accent-emerald-700" />
+                      <span><strong>{lot.id}</strong> · {lot.hacienda} · {Number(lot.areaHa).toFixed(2)} ha · {lot.planter}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              <button type="button" disabled={isSubmitting || (matches.length > 1 && !matches.some(({ lot }) => lot.id === candidateId))} onClick={() => {
+                const choice = matches.length === 1 ? matches[0] : matches.find(({ lot }) => lot.id === candidateId);
+                if (choice) selectSavedLot(choice.lot);
+              }} className="min-h-9 rounded-lg bg-emerald-700 px-3 font-bold text-white hover:bg-emerald-800 disabled:opacity-50">Use saved details</button>
+            </div>
+          )}
+
+          <section className={REGISTRATION_STEP}>
+          <h4 className={STEP_TITLE}>1. Planter Information</h4>
+          {savedId && (lookupError ? (
+            <p role="status" className="rounded-lg bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">{lookupError} Review the details shown or enter the planter manually.</p>
+          ) : !lookup ? (
+            <p role="status" className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300"><LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Checking the saved planter…</p>
+          ) : (
+            <div className="space-y-1 rounded-lg bg-emerald-50 p-2.5 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+              <p>Saved planter loaded. Please confirm or update the planter details.</p>
+            </div>
+          ))}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className={LABEL_CLASS}>Planter Full Name *</label>
+              <label htmlFor="register-planter" className={LABEL_CLASS}>Planter Full Name *</label>
               <input
+                id="register-planter"
                 type="text"
                 required
                 value={planter}
-                onChange={(e) => setPlanter(e.target.value)}
+                onChange={(e) => { dirty.current.add('planter'); setPlanter(e.target.value); }}
                 placeholder="e.g. Roberto Villanueva"
                 className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className={LABEL_CLASS}>Contact Number</label>
+              <label htmlFor="register-contact" className={LABEL_CLASS}>Contact Number</label>
               <input
-                type="text"
+                id="register-contact"
+                type="tel"
                 value={contactNumber}
-                onChange={(e) => setContactNumber(e.target.value)}
+                onChange={(e) => { dirty.current.add('contact'); setContactNumber(e.target.value); }}
                 placeholder="e.g. 0917-552-8410"
                 className={INPUT_CLASS}
               />
             </div>
 
             <div>
-              <label className={LABEL_CLASS}>Planter&apos;s Association *</label>
+              <label htmlFor="register-association" className={LABEL_CLASS}>Planter&apos;s Association *</label>
               <select
+                id="register-association"
                 value={association}
-                onChange={(e) => setAssociation(e.target.value)}
+                onChange={(e) => { dirty.current.add('association'); setAssociation(e.target.value); }}
                 className={`${INPUT_CLASS} font-semibold`}
               >
+                {!PLANTER_ASSOCIATIONS.some((assoc) => assoc.value === association) && <option value={association}>{association}</option>}
                 {PLANTER_ASSOCIATIONS.map((assoc) => (
                   <option key={assoc.value} value={assoc.value}>
                     {assoc.label}
@@ -559,40 +632,48 @@ export function RegisterLotModal({
               </select>
             </div>
           </div>
+          </section>
 
-          {/* Row 2: Auto-Filled Hacienda, Barangay, and City / Municipality */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <section className={REGISTRATION_STEP}>
+          <div className={`${STEP_TITLE} flex flex-wrap items-center justify-between gap-x-2 gap-y-1`}>
+            <h4>2. Field Location &amp; Lot ID</h4>
+            {!savedId && <button type="button" onClick={toggleManualLocation} aria-controls="register-location-fields"
+              className="rounded-md px-1.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
+              {isManualLocation ? 'Use hacienda list' : 'Enter manually'}
+            </button>}
+          </div>
+          <div id="register-location-fields" className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             <div>
-              <label className={LABEL_CLASS}>Hacienda *</label>
-              <input
-                type="text"
-                required
-                list="caneready-hacienda-list"
-                value={hacienda}
-                onChange={(e) => handleHaciendaChange(e.target.value)}
-                placeholder="e.g. Hda. Colisap"
-                className={`${INPUT_CLASS} font-medium`}
-              />
-              <datalist id="caneready-hacienda-list">
-                {haciendaDirectory.map((item) => (
-                  <option
-                    key={item.hacienda}
-                    value={item.hacienda}
-                  >{`${item.barangay}, ${item.city}`}</option>
-                ))}
-              </datalist>
+              <label htmlFor="register-hacienda" className={LABEL_CLASS}>Hacienda *</label>
+              {savedId || isManualLocation ? (
+                <input
+                  id="register-hacienda"
+                  required={!savedId}
+                  readOnly={Boolean(savedId)}
+                  autoComplete="off"
+                  value={hacienda}
+                  onChange={(event) => handleHaciendaChange(event.target.value)}
+                  placeholder="Enter hacienda name"
+                  className={INPUT_CLASS + LOCKED_INPUT}
+                />
+              ) : (
+                <HaciendaCombobox id="register-hacienda" value={hacienda} options={haciendaOptions}
+                  onChange={handleHaciendaChange} className={INPUT_CLASS} />
+              )}
             </div>
 
             <div>
-              <label className={LABEL_CLASS}>Barangay (Brgy.) *</label>
+              <label htmlFor="register-barangay" className={LABEL_CLASS}>Barangay (Brgy.) *</label>
               <input
+                id="register-barangay"
                 type="text"
-                required
-                list="caneready-brgy-list"
+                required={!locationLocked}
+                readOnly={locationLocked}
+                list={locationLocked ? undefined : 'caneready-brgy-list'}
                 value={barangay}
-                onChange={(e) => setBarangay(e.target.value)}
-                placeholder="e.g. Brgy. Hawaiian"
-                className={`${INPUT_CLASS} font-medium`}
+                onChange={(e) => { stopLocationLookup(); dirty.current.add('barangay'); setBarangay(e.target.value); }}
+                placeholder={locationLocked ? 'From hacienda' : 'e.g. Brgy. Hawaiian'}
+                className={INPUT_CLASS + LOCKED_INPUT}
               />
               <datalist id="caneready-brgy-list">
                 <option value="Brgy. Hawaiian" />
@@ -607,15 +688,17 @@ export function RegisterLotModal({
             </div>
 
             <div>
-              <label className={LABEL_CLASS}>City / Municipality *</label>
+              <label htmlFor="register-city" className={LABEL_CLASS}>City / Municipality *</label>
               <input
+                id="register-city"
                 type="text"
-                required
-                list="caneready-city-list"
+                required={!locationLocked}
+                readOnly={locationLocked}
+                list={locationLocked ? undefined : 'caneready-city-list'}
                 value={city}
                 onChange={(e) => handleCityChange(e.target.value)}
-                placeholder="e.g. Silay City"
-                className={`${INPUT_CLASS} font-medium`}
+                placeholder={locationLocked ? 'From hacienda' : 'e.g. Silay City'}
+                className={INPUT_CLASS + LOCKED_INPUT}
               />
               <datalist id="caneready-city-list">
                 <option value="Silay City" />
@@ -628,184 +711,114 @@ export function RegisterLotModal({
             </div>
           </div>
 
+          {!savedId && !isManualLocation && <p className="text-xs text-slate-600 dark:text-slate-300">
+            Select a hacienda to fill in its barangay and city automatically.
+          </p>}
+
+          {!savedId && !isManualLocation && locationMatch?.tier === 'border' && (
+            <div className="space-y-1.5">
+              <p className="font-semibold text-amber-800 dark:text-amber-200">Confirm the location using a nearby lot</p>
+              <div className="flex flex-wrap gap-2">
+                {locationMatch.candidates.map((candidate) => (
+                  <button
+                    key={candidate.key}
+                    type="button"
+                    aria-pressed={candidate.hacienda === hacienda && candidate.barangay === barangay && candidate.city === city}
+                    onClick={() => {
+                      for (const field of ['hacienda', 'barangay', 'city']) dirty.current.add(field);
+                      setSubmitError('');
+                      applyLocation(candidate);
+                    }}
+                    className="min-h-9 rounded-full border border-amber-200 px-3 py-1 text-left text-amber-900 hover:bg-amber-50 aria-pressed:bg-amber-100 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950 dark:aria-pressed:bg-amber-900"
+                  >
+                    {candidate.hacienda} · {candidate.barangay} · {candidate.city} ({Math.round(candidate.distance)} m)
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Row 3: Field Hectarage & Lot ID */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className={LABEL_CLASS}>Field Hectarage (ha) *</label>
+              <label htmlFor="register-area" className={LABEL_CLASS}>Field Hectarage (ha) {savedId ? '· Locked' : '*'}</label>
               <input
+                id="register-area"
                 type="number"
                 step="0.01"
                 min="0.1"
-                required
+                required={!savedId}
+                readOnly={Boolean(savedId)}
                 value={areaHa}
                 onChange={(e) => setAreaHa(e.target.value)}
                 placeholder="e.g. 14.5"
-                className={`${INPUT_CLASS} font-bold`}
+                className={INPUT_CLASS + LOCKED_INPUT}
               />
             </div>
 
             <div>
-              <label className={LABEL_CLASS}>Lot ID *</label>
+              <label htmlFor="register-id" className={LABEL_CLASS}>Lot ID {savedId ? '· Locked' : '*'}</label>
               <input
+                id="register-id"
                 type="text"
                 required
+                readOnly={Boolean(savedId)}
                 value={lotId}
-                onChange={(e) => setLotId(e.target.value)}
-                className={`${INPUT_CLASS} font-mono font-bold`}
+                onChange={(e) => { dirty.current.add('lotId'); setLotId(e.target.value); }}
+                className={INPUT_CLASS + LOCKED_INPUT + ' font-mono font-bold'}
               />
             </div>
           </div>
 
-          {/* Row 4: Crop & Production (Aligned 4-column grid with non-wrapping labels) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            <div>
-              <label className={LABEL_CLASS}>Variety</label>
-              <input
-                type="text"
-                list="caneready-variety-list"
-                value={variety}
-                onChange={(e) => setVariety(e.target.value)}
-                placeholder="e.g. Phil 2006-2289"
-                className={`${INPUT_CLASS} font-medium`}
-              />
-              <datalist id="caneready-variety-list">
-                <option value="Phil 2006-2289" />
-                <option value="VMC 84-524" />
-                <option value="Phil 2000-0791" />
-                <option value="Phil 99-1793" />
-                <option value="VMC 86-550" />
-                <option value="PSR 07-195" />
-              </datalist>
-            </div>
-
-            <div>
-              <label className={LABEL_CLASS}>Crop Class</label>
-              <select
-                value={cropClass}
-                onChange={(e) => setCropClass(e.target.value)}
-                className={`${INPUT_CLASS} font-semibold`}
+          <div className="flex min-h-10 flex-wrap items-center gap-x-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            {savedId ? <Lock className="h-4 w-4 shrink-0" aria-hidden="true" /> : <MapPin className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />}
+            <span className="font-semibold">Coordinates</span>
+            <span className="min-w-0 flex-1 tabular-nums text-slate-600 dark:text-slate-300">
+              {latitude && longitude ? `${Math.abs(Number(latitude)).toFixed(5)}° ${Number(latitude) < 0 ? 'S' : 'N'}, ${Math.abs(Number(longitude)).toFixed(5)}° ${Number(longitude) < 0 ? 'W' : 'E'}` : 'Coordinates incomplete'}
+            </span>
+            {!savedId && (
+              <button
+                type="button"
+                aria-controls={showCoordinates ? 'register-coordinate-fields' : undefined}
+                aria-expanded={showCoordinates}
+                onClick={() => setShowCoordinates((open) => !open)}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md px-1 font-semibold text-emerald-800 hover:underline focus-visible:outline-emerald-600 dark:text-emerald-300"
               >
-                {CROP_CLASS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+                {showCoordinates ? 'Hide coordinates' : 'Edit coordinates'}
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform motion-reduce:transition-none ${showCoordinates ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {!savedId && showCoordinates && (
+            <div id="register-coordinate-fields" className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 dark:border-slate-700 dark:bg-slate-800/50">
+              <label><span className={LABEL_CLASS}>Latitude</span><input type="number" step="any" min="-90" max="90" required value={latitude} onChange={(event) => handleCoordChange(event.target.value, longitude)} className={INPUT_CLASS} /></label>
+              <label><span className={LABEL_CLASS}>Longitude</span><input type="number" step="any" min="-180" max="180" required value={longitude} onChange={(event) => handleCoordChange(latitude, event.target.value)} className={INPUT_CLASS} /></label>
             </div>
+          )}
+          </section>
 
-            <div>
-              <label className={LABEL_CLASS}>Tons Net Cane (MT)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={tonsNetCane}
-                onChange={(e) => setTonsNetCane(e.target.value)}
-                placeholder="e.g. 60 (Optional)"
-                className={`${INPUT_CLASS} font-medium`}
-              />
-            </div>
-
-            <div>
-              <label className={LABEL_CLASS}>LKG/TC</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={lkgTc}
-                onChange={(e) => setLkgTc(e.target.value)}
-                placeholder="e.g. 1.5 (Optional)"
-                className={`${INPUT_CLASS} font-medium`}
-              />
-            </div>
           </div>
 
-          {/* Planned harvest: exact date or week of month (optional) */}
-          <div>
-            <div className="flex items-baseline justify-between mb-1.5 font-bold text-slate-700 dark:text-slate-200">
-              <span>Planned harvest</span>
-              <span className="font-normal text-slate-400">Optional</span>
+          <footer className="shrink-0 space-y-2 border-t border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
+            {submitError && <p role="alert" className="rounded-lg bg-rose-50 p-3 font-medium text-rose-800 dark:bg-rose-950 dark:text-rose-200">{submitError}</p>}
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting || Boolean(savedId && !lookup && !lookupError)}
+                className="min-h-10 rounded-lg bg-emerald-700 px-5 py-2 font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {isSubmitting ? 'Saving…' : savedId ? 'Save lot details' : 'Register Planter Lot'}
+              </button>
             </div>
-            <HarvestDatePicker
-              idPrefix="new-lot-harvest"
-              value={harvestPlan}
-              onChange={setHarvestPlan}
-              required={false}
-            />
-          </div>
-
-          {/* Row 5: Area Coordinates */}
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                <Compass className="w-4 h-4 text-rose-500" />
-                <span>Area Coordinates (Latitude & Longitude)</span>
-              </div>
-              <span className="text-[11px] text-slate-500">
-                Auto-detects Hacienda & City
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Latitude (°N) *
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  value={latitude}
-                  onChange={(e) => handleCoordChange(e.target.value, longitude)}
-                  className="h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Longitude (°E) *
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  value={longitude}
-                  onChange={(e) => handleCoordChange(latitude, e.target.value)}
-                  className="h-[38px] w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Row 6: Optional Notes */}
-          <div>
-            <label className={LABEL_CLASS}>Planter Notes (Optional)</label>
-            <input
-              type="text"
-              value={harvestNotes}
-              onChange={(e) => setHarvestNotes(e.target.value)}
-              placeholder="e.g. Planter target schedule remarks..."
-              className={INPUT_CLASS}
-            />
-          </div>
-
-          {/* Footer Buttons */}
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-xs disabled:opacity-50"
-            >
-              {isSubmitting ? 'Registering...' : 'Register Planter Lot'}
-            </button>
-          </div>
+          </footer>
         </form>
       </div>
     </div>

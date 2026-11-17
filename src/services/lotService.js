@@ -1,4 +1,4 @@
-import { getLotStorageItem, setLotStorageItem, removeLotStorageItem, getLotStorageScope } from './lotStorage.js';
+﻿import { getLotStorageItem, setLotStorageItem, removeLotStorageItem, getLotStorageScope } from './lotStorage.js';
 import { supabase as sharedSupabase, createSessionClient } from '../supabaseClient.js';
 import { INITIAL_LOTS } from '../data/initialLots';
 import {
@@ -6,6 +6,8 @@ import {
   computeCentroidLatLng,
   buildPolygonFromLatLng,
   normalizeHarvestEntries,
+  normalizeHarvestOngoing,
+  normalizeHarvestActivity,
 } from '../utils/caneCalculations';
 import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
@@ -385,19 +387,10 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     fallbackSeed.association ??
     'APSSI';
 
-  const barangay =
-    row.barangay ??
-    labelPos?.barangay ??
-    dispatchObj?.barangay ??
-    fallbackSeed.barangay ??
-    'Brgy. Hawaiian';
-
-  const city =
-    row.city ??
-    labelPos?.city ??
-    dispatchObj?.city ??
-    fallbackSeed.city ??
-    'Silay City';
+  const savedBarangay = row.barangay ?? labelPos?.barangay ?? dispatchObj?.barangay;
+  const savedCity = row.city ?? labelPos?.city ?? dispatchObj?.city;
+  const barangay = savedBarangay ?? fallbackSeed.barangay ?? 'Brgy. Hawaiian';
+  const city = savedCity ?? fallbackSeed.city ?? 'Silay City';
 
   const tonsNetCane = toOptionalNumber(
     row.tonsNetCane ?? row.tons_net_cane ?? labelPos?.tonsNetCane ?? dispatchObj?.tonsNetCane
@@ -422,6 +415,9 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     return labelPos?.harvestEntries ?? [];
   };
   const harvestEntries = normalizeHarvestEntries(pickHarvestEntries());
+  const harvestOngoing = normalizeHarvestOngoing(
+    row.harvestOngoing !== undefined ? row.harvestOngoing : dispatchObj?.harvestOngoing
+  );
 
   const plannedHarvestDate =
     row.plannedHarvestDate ?? dispatchObj?.scheduledDate ?? null;
@@ -450,6 +446,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     tonsNetCane,
     lkgTc,
     harvestEntries,
+    harvestOngoing,
     plantingDate,
     cropAgeMonths,
     plannedHarvestDate,
@@ -467,6 +464,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     rowVersion: row.row_version ?? row.rowVersion ?? null,
     storedBoundary: row.svg_points ?? row.svgPoints ?? row.storedBoundary ?? null,
     storedMultiCoordinates: row.storedMultiCoordinates ?? row.multi_coordinates ?? null,
+    gisLocationIncomplete: row.gisLocationIncomplete ?? (!String(savedBarangay ?? '').trim() || !String(savedCity ?? '').trim()),
     dispatch: {
       scheduledDate: plannedHarvestDate,
       precision: harvestPrecision,
@@ -477,6 +475,8 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
       barangay,
       city,
       harvestEntries,
+      harvestOngoing,
+      harvestActivity: normalizeHarvestActivity(dispatchObj?.harvestActivity ?? row.harvestActivity),
     },
   };
 }
@@ -525,6 +525,10 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
               : null,
           harvestNotes: payload.dispatch?.notes ?? current.harvestNotes ?? '',
           harvestEntries: nextEntries,
+          harvestOngoing:
+            payload.dispatch && Object.hasOwn(payload.dispatch, 'harvestOngoing')
+              ? normalizeHarvestOngoing(payload.dispatch.harvestOngoing)
+              : current.harvestOngoing ?? null,
           dispatch: { ...current.dispatch, ...payload.dispatch, harvestEntries: nextEntries },
           pendingSync: true,
         });
@@ -625,6 +629,17 @@ export async function fetchAllLots({ includeGeometry = true } = {}) {
   };
 }
 
+export async function fetchSavedLotRegistration(id, signal) {
+  if (!supabase) throw new Error('Connect to the database to check the saved lot.');
+  const query = supabase.from('farm_lots').select('id,planter,sector,label_pos,dispatch,row_version').eq('id', id);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
+  if (error) throw new Error('Could not check the saved lot. Please try again.');
+  if (!data) throw new Error('This lot could not be found in the database.');
+  return {
+    lot: fromSqlRow(data, { includeGeometry: false }),
+  };
+}
+
 export async function createFarmLot(newLot, client = supabase) {
   const scope = getLotStorageScope();
   let supabaseError = null;
@@ -657,6 +672,9 @@ export async function createFarmLot(newLot, client = supabase) {
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
     harvestEntries: normalizedEntries,
+    ...(normalizeHarvestOngoing(newLot.harvestOngoing)
+      ? { harvestOngoing: normalizeHarvestOngoing(newLot.harvestOngoing) }
+      : {}),
     ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
   };
 
@@ -787,6 +805,10 @@ export async function updateLotDetails(lotId, updates, write = {}) {
     barangay: updates.barangay || '',
     city: updates.city || 'Silay City',
     harvestEntries: normalizedEntries,
+    ...(normalizeHarvestOngoing(updates.harvestOngoing)
+      ? { harvestOngoing: normalizeHarvestOngoing(updates.harvestOngoing) }
+      : {}),
+    ...(updates.harvestActivity?.length ? { harvestActivity: normalizeHarvestActivity(updates.harvestActivity) } : {}),
   };
 
   const row = {

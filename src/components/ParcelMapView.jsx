@@ -46,6 +46,8 @@ import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStor
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
 import { downloadKml } from '../utils/kmlExporter.js';
 import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
+import HarvestOngoingCard from './HarvestOngoingCard.jsx';
+import LotHeaderBadges from './LotHeaderBadges.jsx';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -1294,6 +1296,7 @@ export default function ParcelMapView({
   onToggleMergeMode,
   onUpdateLotBoundary,
   onCreateLotFromPolygon,
+  onUseSavedLot,
   onSaveDispatch,
   onQuickAddLot,
   onBatchAddLots,
@@ -1424,9 +1427,14 @@ export default function ParcelMapView({
   const [coordQuery, setCoordQuery] = useState('');
   const [coordError, setCoordError] = useState('');
   const [searchedPin, setSearchedPin] = useState(null);
+  const [isSearchPopupOpen, setIsSearchPopupOpen] = useState(false);
+  const searchAnchorRef = useRef(null);
+  const searchPopupRef = useRef(null);
 
   const [activePopupLotId, setActivePopupLotId] = useState(null);
   const [mapReport, setMapReport] = useState(null);
+  const reportButtonRef = useRef(null);
+  const reportOpenerRef = useRef(null);
   const [holesTick, setHolesTick] = useState(0);
   useEffect(() => {
     const bump = () => setHolesTick((t) => t + 1);
@@ -1444,7 +1452,9 @@ export default function ParcelMapView({
   const [basemapKey, setBasemapKey] = useState('googleSat');
 
   const [mapMode, setMapMode] = useState('view');
-  reportSelectionModeRef.current = isReportSelectionMode && canExportMapReport && !isMergeMode && mapMode === 'view';
+  const canUseReportTool = isActive && canExportMapReport && !isMergeMode && mapMode === 'view';
+  const isPickingReportPlots = isReportSelectionMode && canUseReportTool;
+  reportSelectionModeRef.current = isPickingReportPlots;
   const [editingLotId, setEditingLotId] = useState(null);
   const [cuttingLotId, setCuttingLotId] = useState(null);
   const [draftCoords, setDraftCoords] = useState([]);
@@ -1632,15 +1642,28 @@ export default function ParcelMapView({
     []
   );
 
-  // Batched Read-Then-Write screen label position sync using Leaflet's native invisible anchors
-  // Guarantees 0 spin, 100% crisp unrotated pill backgrounds, and smooth tracking during zoom/pan/rotate
+  // Track Leaflet anchors in the unrotated viewport during pan, zoom and rotation.
   const syncScreenLabelsPosition = useCallback(() => {
     const vp = mapViewportRef.current;
     const activeMap = activeLabelMarkersRef.current;
-    if (!vp || activeMap.size === 0) return;
+    const popup = searchPopupRef.current;
+    if (!vp || (activeMap.size === 0 && !popup)) return;
 
     const vpRect = vp.getBoundingClientRect();
     const updates = [];
+    const pin = popup ? searchAnchorRef.current?.getElement()?.getBoundingClientRect() : null;
+    let popupPosition = null;
+    if (pin) {
+      const x = (pin.left + pin.right) / 2 - vpRect.left;
+      const y = (pin.top + pin.bottom) / 2 - vpRect.top;
+      if (x >= 0 && x <= vpRect.width && y >= 0 && y <= vpRect.height) {
+        const halfWidth = popup.offsetWidth / 2;
+        const left = Math.max(halfWidth + 8, Math.min(vpRect.width - halfWidth - 8, x));
+        const below = y < popup.offsetHeight + 20;
+        const tip = Math.max(10, Math.min(popup.offsetWidth - 10, x - left + halfWidth));
+        popupPosition = { left, top: y + (below ? 16 : -16), below, tip };
+      }
+    }
 
     // Pass 1: Read all anchor bounding rects in one batch (zero layout thrash)
     activeMap.forEach((entry) => {
@@ -1661,7 +1684,19 @@ export default function ParcelMapView({
       u.screenEl.style.left = `${u.x.toFixed(1)}px`;
       u.screenEl.style.top = `${u.y.toFixed(1)}px`;
     }
+    if (popup) {
+      popup.style.visibility = popupPosition ? 'visible' : 'hidden';
+      if (popupPosition) {
+        const { left, top, below, tip } = popupPosition;
+        popup.style.left = `${left}px`;
+        popup.style.top = `${top}px`;
+        popup.style.setProperty('--search-tip-x', `${tip}px`);
+        popup.dataset.below = String(below);
+      }
+    }
   }, []);
+
+  React.useLayoutEffect(syncScreenLabelsPosition, [isSearchPopupOpen, searchedPin, mapBearing, syncScreenLabelsPosition]);
 
   // Direct 2D DOM rotation updater (updates map container & syncs unrotated screen labels in same frame)
   const applyLiveRotationDom = useCallback(
@@ -2072,6 +2107,27 @@ export default function ParcelMapView({
     if (parcels.length) setMapReport({ parcels });
   };
 
+  const reportLots = multiSelectionSummary?.selectedLots ?? (activePopupLot ? [activePopupLot] : []);
+  const reportImportedPlots = multiSelectionSummary?.selectedKmlPolygons ??
+    (activeKmlFeature?.type === 'polygon' ? [activeKmlFeature] : []);
+  const reportPlotCount = reportLots.length + reportImportedPlots.length;
+  const reportPlotLabel = `${reportPlotCount} ${reportPlotCount === 1 ? 'plot' : 'plots'}`;
+  const reportActionLabel = reportPlotCount
+    ? `Create map report for ${reportPlotLabel}`
+    : isPickingReportPlots ? 'Select at least one plot to create a map report' : 'Select plots for a map report';
+
+  const handleReportAction = (event) => {
+    if (reportPlotCount) {
+      reportOpenerRef.current = event.currentTarget;
+      openMapReport(reportLots, reportImportedPlots);
+      setIsReportSelectionMode(false);
+    } else if (!isPickingReportPlots) {
+      clearMultiSelection();
+      setActiveKmlFeature(null);
+      setIsReportSelectionMode(true);
+    }
+  };
+
   const hasKmlExportSelection = Boolean(multiSelectionSummary || activePopupLot || activeKmlFeature);
   const kmlExportLabel = hasKmlExportSelection ? 'Export KML (selected features)' : 'Export KML (all unhidden features)';
 
@@ -2115,6 +2171,22 @@ export default function ParcelMapView({
     setMultiSelectedLotIds([]);
     setMultiSelectedKmlIds([]);
     setIsMultiBreakdownOpen(false);
+  }, []);
+
+  const cancelReportSelection = useCallback(() => {
+    clearMultiSelection();
+    setIsReportSelectionMode(false);
+  }, [clearMultiSelection]);
+
+  useEffect(() => {
+    if (isReportSelectionMode && !canUseReportTool) cancelReportSelection();
+  }, [isReportSelectionMode, canUseReportTool, cancelReportSelection]);
+
+  const focusReportButton = useCallback((opener) => {
+    requestAnimationFrame(() => {
+      const target = opener?.isConnected ? opener : reportButtonRef.current;
+      target?.focus({ preventScroll: true });
+    });
   }, []);
 
   const handleToggleHideLot = useCallback(
@@ -2336,14 +2408,14 @@ export default function ParcelMapView({
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        clearMultiSelection();
-        setIsReportSelectionMode(false);
+      if (e.key === 'Escape' && isActive && !mapReport && !e.defaultPrevented) {
+        cancelReportSelection();
+        if (isPickingReportPlots) focusReportButton();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clearMultiSelection]);
+  }, [isActive, mapReport, isPickingReportPlots, cancelReportSelection, focusReportButton]);
 
   const startResizingPanel = useCallback((e) => {
     e.preventDefault();
@@ -2670,7 +2742,7 @@ export default function ParcelMapView({
     (feat, event, shownFolderFeats = []) => {
       if (isMergeModeRef.current) return;
       if (reportSelectionModeRef.current) {
-        toggleKmlInMultiSelection(feat);
+        if (feat.type === 'polygon') toggleKmlInMultiSelection(feat);
         return;
       }
 
@@ -3284,6 +3356,7 @@ export default function ParcelMapView({
 
     const handleMapClick = (e) => {
       if (mapMode === 'view') {
+        if (reportSelectionModeRef.current) return;
         setActivePopupLotId(null);
         setActiveKmlFeature(null);
         clearMultiSelection();
@@ -3477,7 +3550,11 @@ export default function ParcelMapView({
           L.DomEvent.stopPropagation(e);
           if (isMergeModeRef.current) return;
           const orig = e.originalEvent;
-          if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
+          if (reportSelectionModeRef.current) {
+            if (feat.type === 'polygon') toggleKmlInMultiSelection(feat);
+            return;
+          }
+          if (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey)) {
             toggleKmlInMultiSelection(feat);
             return;
           }
@@ -3538,39 +3615,34 @@ export default function ParcelMapView({
     scheduleLabelRefresh();
   }, [hiddenKmlSet, scheduleLabelRefresh]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const map = mapInstanceRef.current;
     const pinGroup = searchPinGroupRef.current;
     if (!map || !pinGroup) return;
 
     pinGroup.clearLayers();
+    searchAnchorRef.current = null;
     if (!searchedPin) return;
 
-    const pinIcon = L.divIcon({
-      className: 'cane-search-pin',
-      html:
-        '<div style="position:relative;width:28px;height:28px;">' +
-        '<div style="position:absolute;inset:0;border-radius:9999px;background:rgba(244,63,94,0.45);animation:ping 1.4s cubic-bezier(0,0,0.2,1) infinite;"></div>' +
-        '<div style="position:absolute;top:5px;left:5px;width:18px;height:18px;border-radius:9999px;background:#e11d48;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.75);"></div>' +
-        '</div>',
-      iconSize: [28, 28],
-      iconAnchor: [14, 14],
-    });
-
+    // The invisible anchor follows Leaflet during animated zooms.
     const marker = L.marker([searchedPin.lat, searchedPin.lng], {
-      icon: pinIcon,
+      icon: L.divIcon({ className: 'cane-search-anchor', iconSize: [0, 0], iconAnchor: [0, 0] }),
+      interactive: false,
+      keyboard: false,
+      opacity: 0,
     }).addTo(pinGroup);
 
-    marker
-      .bindPopup(
-        `<div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.4;">` +
-          `<strong style="color:#0f172a;">Searched Coordinate</strong><br/>` +
-          `<span style="font-family:monospace;font-weight:700;color:#059669;">${searchedPin.lat}° N, ${searchedPin.lng}° E</span>` +
-          `</div>`,
-        { offset: [0, -8] }
-      )
-      .openPopup();
-  }, [searchedPin]);
+    searchAnchorRef.current = marker;
+    const closeSearchPopup = () => setIsSearchPopupOpen(false);
+    map.on('preclick', closeSearchPopup);
+    setIsSearchPopupOpen(true);
+    syncScreenLabelsPosition();
+    return () => {
+      map.off('preclick', closeSearchPopup);
+      pinGroup.removeLayer(marker);
+      searchAnchorRef.current = null;
+    };
+  }, [searchedPin, syncScreenLabelsPosition]);
 
   // ---- Draw / reshape editor (with rotation-aware vertex dragging) ---------------
   useEffect(() => {
@@ -4010,9 +4082,11 @@ export default function ParcelMapView({
   const activePopupIsMerged = isMultiRingLot(activePopupLot);
 
   // After tapping a lot/KML row on a phone, drop the sheet back to its handle so the map and popup are visible.
-  // Multi-select (Ctrl/Shift) and merge mode keep it open.
+  // Multi-select (Ctrl/Shift) and merge mode keep it open. Report selection only
+  // collapses the sheet when it covers the toolbar.
   const closePanelAfterPick = (e) => {
-    if (isDesktop || isMergeMode || reportSelectionModeRef.current) return;
+    if (isDesktop || isMergeMode) return;
+    if (isPickingReportPlots && (!isPhone || workH - sheetHeight >= 176)) return;
     if (e && (e.shiftKey || e.ctrlKey || e.metaKey)) return;
     setSheetSnap('peek');
     setSheetDragH(null);
@@ -4231,6 +4305,17 @@ export default function ParcelMapView({
   );
 
   const SearchIcon = isPhone ? Search : Compass;
+  const continueToReportButton = (
+    <button
+      type="button"
+      onClick={handleReportAction}
+      disabled={reportPlotCount === 0}
+      className={POPUP_BTN_PRIMARY}
+    >
+      Continue to report
+      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
 
   return (
     <div
@@ -4255,7 +4340,7 @@ export default function ParcelMapView({
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
-          className="cane-map-search-form w-full sm:w-[340px] lg:w-[390px] shrink-0"
+          className="cane-map-search-form relative w-full shrink-0 sm:w-[340px] lg:w-[390px]"
         >
           <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-colors">
             <SearchIcon className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
@@ -4291,6 +4376,14 @@ export default function ParcelMapView({
               Go
             </button>
           </div>
+          {coordError && (
+            <div className="absolute inset-x-0 top-full z-20 mt-1.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-rose-800 shadow-lg dark:border-rose-900 dark:bg-slate-900 dark:text-rose-200">
+              <p role="alert" className="flex-1">{coordError}</p>
+              <button type="button" onClick={() => setCoordError('')} aria-label="Dismiss search error" className="shrink-0 rounded p-0.5 hover:bg-rose-50 dark:hover:bg-slate-800">
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </form>
 
         {isPhone && (
@@ -4309,6 +4402,26 @@ export default function ParcelMapView({
 
         {/* Right: Basemap, topology and drawing groups */}
         <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
+          {canExportMapReport && (
+            <button
+              ref={reportButtonRef}
+              type="button"
+              disabled={!canUseReportTool}
+              aria-disabled={isPickingReportPlots && reportPlotCount === 0 ? true : undefined}
+              aria-describedby={isPickingReportPlots ? 'map-report-selection-help' : undefined}
+              onClick={handleReportAction}
+              title={reportActionLabel}
+              aria-label={reportActionLabel}
+              className={'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 sm:w-8 ' +
+                (reportPlotCount
+                  ? 'border-emerald-700 bg-emerald-700 text-white enabled:hover:bg-emerald-800'
+                  : isPickingReportPlots
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'border-slate-200 bg-white text-emerald-800 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300 dark:enabled:hover:bg-slate-800')}
+            >
+              <Camera className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
           {/* Group 1: Basemap Switcher + Fit All View */}
           <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
             {!isPhone && (
@@ -4411,46 +4524,6 @@ export default function ParcelMapView({
         </div>
         {isPhone && drawButton}
       </div>
-
-      {/* FLOATING TOP PILLS FOR SEARCHED PIN & COORD ERROR (Zero layout shift) */}
-      {(searchedPin || coordError) && (
-        <div className="cane-map-search-status fixed top-[106px] left-1/2 -translate-x-1/2 z-[1050] flex flex-col items-center gap-1.5 pointer-events-none">
-          {searchedPin && (
-            <div className="pointer-events-auto flex items-center h-8 gap-2 bg-slate-900/95 text-white border border-rose-500/60 px-3 rounded-full text-xs shadow-xl backdrop-blur-md">
-              <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-              <span className="font-mono font-bold">
-                {searchedPin.lat}°N, {searchedPin.lng}°E
-              </span>
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onCreateLotFromPolygon(null, null, searchedPin.lat, searchedPin.lng)
-                  }
-                  className="px-2 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
-                >
-                  + Register Lot
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSearchedPin(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-          {coordError && (
-            <div className="pointer-events-auto px-3.5 py-1.5 rounded-full bg-rose-950/95 border border-rose-700 text-xs text-rose-200 font-semibold flex items-center gap-2 shadow-xl backdrop-blur-md">
-              <span>{coordError}</span>
-              <button type="button" onClick={() => setCoordError('')} className="hover:text-white cursor-pointer">
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
       {!isReadOnly && mapMode !== 'view' && (
@@ -4700,6 +4773,27 @@ export default function ParcelMapView({
             ref={screenLabelsContainerRef}
             className="pointer-events-none absolute inset-0 z-[410] overflow-hidden"
           />
+          {searchedPin && isSearchPopupOpen && (
+            <div
+              ref={searchPopupRef}
+              style={{ visibility: 'hidden' }}
+              className="group absolute z-[420] w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 -translate-y-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs shadow-xl data-[below=true]:translate-y-0 dark:border-slate-700 dark:bg-slate-900"
+            >
+              <span aria-hidden="true" style={{ left: 'var(--search-tip-x, 50%)' }} className="pointer-events-none absolute -bottom-1.5 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r border-slate-200 bg-white group-data-[below=true]:-top-1.5 group-data-[below=true]:rotate-[225deg] dark:border-slate-700 dark:bg-slate-900" />
+              <div className="relative flex items-start gap-2.5">
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">Searched coordinates</p>
+                  <p className="mt-0.5 font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                    {Math.abs(searchedPin.lat)}° {searchedPin.lat < 0 ? 'S' : 'N'}, {Math.abs(searchedPin.lng)}° {searchedPin.lng < 0 ? 'W' : 'E'}
+                  </p>
+                </div>
+                <button type="button" aria-label="Close searched coordinates" onClick={() => setIsSearchPopupOpen(false)}
+                  className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-100 focus-visible:outline-emerald-600 dark:hover:bg-slate-800">
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {boundaryStatus && (
             <div className="pointer-events-none absolute inset-0 z-[470] flex items-center justify-center p-4">
@@ -4822,8 +4916,36 @@ export default function ParcelMapView({
             </div>
           )}
 
+          {isPickingReportPlots && (
+            <div className={'pointer-events-none absolute inset-x-3 z-[465] flex justify-center ' + (isPhone ? 'top-[124px]' : 'top-3')}>
+              <div className="pointer-events-auto w-72 max-w-full rounded-xl border border-emerald-200 bg-white p-2.5 text-slate-900 shadow-lg dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 pl-1">
+                    <p role="status" className="text-xs font-bold tabular-nums">{reportPlotLabel} selected</p>
+                    <p id="map-report-selection-help" className="text-xs text-slate-600 dark:text-slate-300">
+                      Select plots on the map or in the list.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelReportSelection();
+                      focusReportButton();
+                    }}
+                    title="Cancel report selection (Esc)"
+                    aria-label="Cancel report selection"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                {continueToReportButton}
+              </div>
+            </div>
+          )}
+
           {/* GOOGLE EARTH-STYLE CTRL/SHIFT MULTI-SELECTION SUMMARY CARD */}
-          {multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
+          {multiSelectionSummary && mapMode === 'view' && !isMergeMode && !isPickingReportPlots && (
             <div
               onClick={(e) => e.stopPropagation()}
               className="absolute top-4 right-4 z-[455] w-[355px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-2rem)] select-none"
@@ -4857,7 +4979,6 @@ export default function ParcelMapView({
               </div>
 
               <div className="space-y-3.5 p-4 text-xs">
-                {isReportSelectionMode && <p className="text-slate-600 dark:text-slate-300">Tap plots to add or remove them from this report.</p>}
                 <button
                   type="button"
                   onClick={() => setIsMultiBreakdownOpen((prev) => !prev)}
@@ -5070,72 +5191,42 @@ export default function ParcelMapView({
                   </div>
                 )}
 
-                {(() => {
-                  const canReport =
-                    canExportMapReport &&
-                    (multiSelectionSummary.selectedLots.length > 0 ||
-                      multiSelectionSummary.selectedKmlPolygons.length > 0);
-                  const canEdit =
-                    multiSelectionSummary.selectedLots.length === 1 &&
-                    multiSelectionSummary.selectedKmls.length === 0;
-                  return (
-                    <div className="space-y-2 pt-0.5">
-                      {(canReport || canEdit) && (
-                        <div className={'grid gap-2 ' + (canReport && canEdit ? 'grid-cols-2' : 'grid-cols-1')}>
-                          {canReport && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openMapReport(
-                                  multiSelectionSummary.selectedLots,
-                                  multiSelectionSummary.selectedKmlPolygons
-                                )
-                              }
-                              className={POPUP_BTN_PRIMARY}
-                            >
-                              <Camera className="h-4 w-4" aria-hidden="true" />
-                              <span>Create map report</span>
-                            </button>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const target = multiSelectionSummary.selectedLots[0];
-                                clearMultiSelection();
-                                onSelectLot(target);
-                              }}
-                              className={canReport ? POPUP_BTN_OUTLINE : POPUP_BTN_PRIMARY}
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Edit</span>
-                            </button>
-                          )}
-                        </div>
+                <div className="space-y-2 pt-0.5">
+                  {canUseReportTool && reportPlotCount > 0 && continueToReportButton}
+                  {multiSelectionSummary.selectedLots.length === 1 && multiSelectionSummary.selectedKmls.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = multiSelectionSummary.selectedLots[0];
+                        clearMultiSelection();
+                        onSelectLot(target);
+                      }}
+                      className={canUseReportTool && reportPlotCount > 0 ? POPUP_BTN_OUTLINE : POPUP_BTN_PRIMARY}
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={handleFitMultiSelection} className={POPUP_BTN_NEUTRAL}>
+                      <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Fit Selection</span>
+                    </button>
+                    <button type="button" onClick={handleToggleHideMultiSelected} className={POPUP_BTN_NEUTRAL}>
+                      {multiSelectionSummary.allSelectedHidden ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Show Selected</span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Hide Selected</span>
+                        </>
                       )}
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <button type="button" onClick={handleFitMultiSelection} className={POPUP_BTN_NEUTRAL}>
-                          <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Fit Selection</span>
-                        </button>
-                        <button type="button" onClick={handleToggleHideMultiSelected} className={POPUP_BTN_NEUTRAL}>
-                          {multiSelectionSummary.allSelectedHidden ? (
-                            <>
-                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Show Selected</span>
-                            </>
-                          ) : (
-                            <>
-                              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Hide Selected</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -5348,21 +5439,8 @@ export default function ParcelMapView({
                 {/* Header: identity */}
                 <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                        {activePopupLot.id}
-                      </span>
-                      <span
-                        className={
-                          'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ' +
-                          getStatusStyles(activePopupLot.status).badge
-                        }
-                      >
-                        <span
-                          className={'h-1.5 w-1.5 rounded-full ' + getStatusStyles(activePopupLot.status).dot}
-                        />
-                        {activePopupLot.statusBadgeLabel || activePopupLot.status}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <LotHeaderBadges lot={activePopupLot} />
                       {activePopupIsMerged && (
                         <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-800 dark:border-violet-800 dark:bg-violet-950/70 dark:text-violet-300">
                           {activePopupLot.multiCoordinates.length} slices
@@ -5424,15 +5502,29 @@ export default function ParcelMapView({
 
                 {/* Key facts: area + harvest progress */}
                 {(() => {
+                  const plan = getHarvestPlanSummary(activePopupLot);
+                  if (plan.phase === 'ongoing') {
+                    return (
+                      <HarvestOngoingCard lot={activePopupLot} summary={plan}>
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span className="text-slate-600 dark:text-slate-300">Field area</span>
+                          <span className="font-semibold tabular-nums text-slate-900 dark:text-white">{Number(activePopupLot.areaHa).toFixed(2)} ha</span>
+                        </div>
+                      </HarvestOngoingCard>
+                    );
+                  }
                   const progressPct = Math.max(0, Math.min(100, Number(activePopupLot.harvestProgress) || 0));
                   const remainingHa = Number(activePopupLot.remainingAreaHa) || 0;
                   const progressCaption =
-                    progressPct >= 100
+                    activePopupLot.harvestTracker?.state === 'completed' && progressPct < 100
+                      ? 'Marked complete'
+                      : progressPct >= 100
                       ? 'Fully cut'
                       : progressPct > 0
                         ? `${remainingHa.toFixed(2)} ha left`
                         : 'Not started';
                   return (
+                    <>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-800">
                         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -5470,13 +5562,6 @@ export default function ParcelMapView({
                         </div>
                       </div>
                     </div>
-                  );
-                })()}
-
-                {/* Harvest plan (full width, tinted by status) */}
-                {(() => {
-                  const plan = getHarvestPlanSummary(activePopupLot);
-                  return (
                     <div className={'rounded-xl border px-3 py-2.5 ' + getStatusStyles(activePopupLot.status).badge}>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-80">
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
@@ -5494,12 +5579,18 @@ export default function ParcelMapView({
                         </div>
                       )}
                     </div>
+                    </>
                   );
                 })()}
 
                 <PopupCoordinates latitude={activePopupLot.latitude} longitude={activePopupLot.longitude} />
 
-                {/* Actions: primary first, report as a quiet link */}
+                {!isReadOnly && activePopupLot.rowVersion && !activePopupLot.pendingSync && onUseSavedLot && (
+                  <button type="button" onClick={() => onUseSavedLot(activePopupLot)} className={POPUP_BTN_OUTLINE}>
+                    Use saved lot
+                  </button>
+                )}
+
                 {isReadOnly ? (
                   <button
                     type="button"
@@ -5543,24 +5634,21 @@ export default function ParcelMapView({
                     </button>
                   </div>
                 )}
-
-                {canExportMapReport && (
-                  <button
-                    type="button"
-                    onClick={() => openMapReport([activePopupLot])}
-                    className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-bold text-emerald-800 transition-colors cursor-pointer hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
-                  >
-                    <Camera className="h-4 w-4" aria-hidden="true" />
-                    Create map report
-                  </button>
-                )}
               </div>
             </div>
           )}
         </div>
       </div>
       {isActive && canExportMapReport && mapReport && (
-        <ParcelMapReportDialog report={mapReport} imagery={BASEMAPS.esriWorld} onClose={() => setMapReport(null)} />
+        <ParcelMapReportDialog
+          report={mapReport}
+          imagery={BASEMAPS.esriWorld}
+          onClose={() => {
+            setMapReport(null);
+            focusReportButton(reportOpenerRef.current);
+            reportOpenerRef.current = null;
+          }}
+        />
       )}
     </div>
   );

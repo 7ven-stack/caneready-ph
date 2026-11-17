@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -15,6 +15,8 @@ import {
   Scale,
   Plus,
   Scissors,
+  Settings2,
+  Lock,
 } from 'lucide-react';
 import {
   getStatusStyles,
@@ -25,16 +27,22 @@ import {
   harvestPayloadFromPicker,
   formatWeekRange,
   normalizeHarvestEntries,
+  calculateHarvestEntryProduction,
   getHarvestPlanSummary,
+  getHarvestDay,
+  getHarvestTracker,
 } from '../utils/caneCalculations';
 import { hasLotCuts } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
+import HarvestOngoingCard from './HarvestOngoingCard.jsx';
+import LotHeaderBadges from './LotHeaderBadges.jsx';
 
 const AREA_PRESET_CLASS =
   'min-h-8 rounded-md border border-slate-200 px-2 text-[11px] font-semibold tabular-nums text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
 const INPUT_CLASS =
   'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
+const LOCATION_INPUT = INPUT_CLASS + ' disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-400';
 
 const BTN_BASE =
   'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40';
@@ -43,7 +51,84 @@ const BTN_SECONDARY =
   BTN_BASE +
   ' bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700';
 
-const reportDateFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
+const harvestTimeFormatter = new Intl.DateTimeFormat('en-PH', {
+  timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit',
+});
+
+function HarvestTrackerBanner({ tracker, today, reportDate, hasDailyEntries, onOverride }) {
+  const controls = useRef(null);
+  const active = tracker.state === 'ongoing';
+  const inactiveDay = reportDate && reportDate !== today && !hasDailyEntries && !tracker.activityDates?.includes(reportDate);
+  const sources = {
+    entry: 'a manual harvest entry', schedule: 'the scheduled date',
+    weighbridge: 'weighbridge data', gps: 'GPS activity',
+  };
+  const started = tracker.startedDate === today ? 'today' : formatDate(tracker.startedDate);
+  const recorded = tracker.recordedAt ? new Date(tracker.recordedAt) : null;
+  const time = recorded && getHarvestDay(recorded) === tracker.startedDate ? ` at ${harvestTimeFormatter.format(recorded)}` : '';
+  const day = reportDate && reportDate >= tracker.startedDate && reportDate < today && active
+    ? (Date.parse(reportDate) - Date.parse(tracker.startedDate)) / 86_400_000 + 1 : tracker.day;
+  let heading = 'Waiting for harvest activity';
+  let reason = 'Tracking starts when a harvest entry, scheduled start, or field signal is detected.';
+  if (inactiveDay) {
+    heading = 'No activity detected';
+    reason = `There is no recorded activity for ${formatDate(reportDate)}.`;
+  } else if (!active && reportDate && reportDate < today) {
+    heading = 'Activity recorded';
+    reason = `Harvest activity was recorded for ${formatDate(reportDate)}.`;
+  } else if (active) {
+    heading = `Harvest active · Day ${day}`;
+    reason = tracker.source === 'legacy'
+      ? `Tracking continued from the saved start date, ${started}.`
+      : `Auto-started via ${sources[tracker.source]} ${started}${time}.`;
+  } else if (tracker.state === 'completed') {
+    heading = 'Harvest completed';
+    reason = tracker.source === 'override' ? 'Marked complete manually.' : 'Recorded harvest progress reached 100%.';
+  } else if (tracker.source === 'override') {
+    heading = 'Tracking paused';
+    reason = 'Tracking will restart when new harvest activity or a new scheduled start is detected.';
+  }
+  const isActiveDay = active && !inactiveDay;
+
+  return (
+    <section aria-label="Smart Tracker" className={`flex flex-wrap items-start justify-between gap-3 rounded-xl border px-3 py-3 ${isActiveDay
+      ? 'border-emerald-200 bg-gradient-to-r from-emerald-50 to-white dark:border-emerald-900 dark:from-emerald-950/70 dark:to-slate-900'
+      : 'border-slate-200 bg-gradient-to-r from-slate-50 to-white dark:border-slate-700 dark:from-slate-800/70 dark:to-slate-900'}`}>
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isActiveDay ? 'bg-emerald-500 motion-safe:animate-pulse' : 'bg-slate-400'}`} />
+        <div className="min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Smart Tracker</p>
+          <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">{heading}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{reason}</p>
+        </div>
+      </div>
+      {onOverride && tracker.source !== 'progress' && (
+        <details ref={controls} className="relative shrink-0" onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !controls.current.open) return;
+          event.stopPropagation();
+          controls.current.open = false;
+          controls.current.querySelector('summary')?.focus();
+        }}>
+          <summary title="Tracker overrides" aria-label="Tracker overrides" className={BTN_SECONDARY + ' h-9 cursor-pointer list-none px-2.5 [&::-webkit-details-marker]:hidden'}>
+            <Settings2 className="h-4 w-4" aria-hidden="true" />
+          </summary>
+          <div className="absolute right-0 top-full z-20 mt-1 min-w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+            {tracker.state !== 'completed' && <button type="button" className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold hover:bg-slate-100 focus-visible:outline-emerald-600 dark:hover:bg-slate-800" onClick={() => {
+              controls.current.open = false;
+              controls.current.querySelector('summary')?.focus();
+              onOverride('completed');
+            }}>Mark complete</button>}
+            {(active || tracker.state === 'completed') && <button type="button" className="w-full rounded-md px-3 py-2 text-left text-xs font-semibold hover:bg-slate-100 focus-visible:outline-emerald-600 dark:hover:bg-slate-800" onClick={() => {
+              controls.current.open = false;
+              controls.current.querySelector('summary')?.focus();
+              onOverride('scheduled');
+            }}>Revert to scheduled</button>}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
 
 function formatDate(iso) {
   if (!iso) return '';
@@ -79,6 +164,37 @@ function HarvestMetric({ label, children }) {
   );
 }
 
+const productionNumber = new Intl.NumberFormat('en-PH', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+function ProductionSummary({ totalLkg, tcPerHa, lkgPerHa }) {
+  const hasEstimates = totalLkg !== null || tcPerHa !== null;
+  const metrics = [
+    ['Total sugar', totalLkg, 'LKG'],
+    ['Cane per hectare', tcPerHa, 'TC/Ha'],
+    ['Sugar per hectare', lkgPerHa, 'LKG/Ha'],
+  ];
+  return (
+    <section aria-label="Production summary" className="rounded-lg border border-emerald-100 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-950/40">
+      <h4 className="text-sm font-bold text-emerald-950 dark:text-emerald-100">Production summary</h4>
+      {hasEstimates && (
+        <dl className="mt-2 grid grid-cols-3 gap-2 motion-safe:animate-[drawerFadeUp_200ms_ease-out_both]">
+          {metrics.map(([label, value, unit]) => (
+            <div key={unit} className="min-w-0 border-l border-emerald-200 pl-2 first:border-0 first:pl-0 dark:border-emerald-800">
+              <dt className="text-xs text-emerald-900 dark:text-emerald-200">{label}</dt>
+              <dd className="mt-1 break-words text-base font-bold tabular-nums text-emerald-950 dark:text-white">{value === null ? '—' : productionNumber.format(value)}</dd>
+              <dd className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">{unit}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {totalLkg === null && <p className="mt-1 text-xs text-emerald-900 dark:text-emerald-200">Enter net tons and LKG/TC to see production estimates.</p>}
+      {totalLkg !== null && lkgPerHa === null && <p className="mt-2 text-xs text-emerald-900 dark:text-emerald-200">Enter hectares cut to see the per-hectare estimates.</p>}
+    </section>
+  );
+}
+
 function parseOptionalNumber(value) {
   const text = String(value ?? '').trim();
   if (text === '') return null;
@@ -91,15 +207,15 @@ function hasPhone(value) {
   return v !== '' && v !== 'not provided';
 }
 
-function Section({ title, icon: Icon, onEdit, children }) {
+function Section({ title, icon: Icon, onEdit, readOnly = false, children }) {
   return (
-    <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+    <section className={`rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${readOnly ? 'shadow-sm' : ''}`}>
       <div className="flex items-center justify-between px-4 pt-3.5 pb-1">
         <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
           {Icon && <Icon className="w-3.5 h-3.5 text-emerald-600" />}
           {title}
         </h3>
-        {onEdit && (
+        {!readOnly && onEdit && (
           <button
             type="button"
             onClick={onEdit}
@@ -115,11 +231,15 @@ function Section({ title, icon: Icon, onEdit, children }) {
   );
 }
 
-function Row({ label, children }) {
+function Row({ label, readOnly = false, emphasize = false, children }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 px-4 py-2.5 border-t border-slate-100 dark:border-slate-800/70 first:border-t-0">
-      <dt className="text-xs text-slate-500 shrink-0">{label}</dt>
-      <dd className="min-w-0 text-sm font-semibold text-slate-900 dark:text-white text-right break-words">
+    <div className={`items-baseline gap-4 border-t border-slate-100 px-4 py-2.5 first:border-t-0 dark:border-slate-800/70 ${readOnly
+      ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]'
+      : 'flex justify-between'}`}>
+      <dt className={`text-slate-500 dark:text-slate-400 ${readOnly ? 'text-sm' : 'shrink-0 text-xs'}`}>{label}</dt>
+      <dd className={`min-w-0 break-words text-right text-slate-900 dark:text-white ${readOnly
+        ? (emphasize ? 'text-lg font-bold tabular-nums' : 'text-base font-medium')
+        : 'text-sm font-semibold'}`}>
         {children}
       </dd>
     </div>
@@ -148,6 +268,7 @@ export default function LotInspectorDrawer({
   onSaveDispatch,
   onUpdateLotDetails,
   onDeleteLot,
+  onUseSavedLot,
   initialEditMode = false,
   initialTab = 'overview',
   isReadOnly = false,
@@ -166,7 +287,7 @@ export default function LotInspectorDrawer({
     date: '',
     areaHa: '',
     tonsNetCane: '',
-    lkgTc: '',
+    millRates: [''],
     notes: '',
   });
 
@@ -253,6 +374,10 @@ export default function LotInspectorDrawer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lot, isEditingInfo, isCutFormOpen, isScheduleOpen, confirmDelete, onClose]);
 
+  useLayoutEffect(() => {
+    if (isEditingInfo && drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
+  }, [isEditingInfo, lotId]);
+
   if (!renderedLot) return null;
 
   const styles = getStatusStyles(renderedLot.status);
@@ -265,8 +390,8 @@ export default function LotInspectorDrawer({
   const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
   const isHistoryTab = activeTab === 'dispatch';
   const newestEntries = [...entries].reverse().sort((a, b) => b.date.localeCompare(a.date));
-  const today = reportDateFormatter.format();
-  const reportDate = selectedReportDate || newestEntries[0]?.date || today;
+  const today = getHarvestDay();
+  const reportDate = isReadOnly ? newestEntries[0]?.date || today : selectedReportDate || today;
   const dailyEntries = entries.filter((entry) => entry.date === reportDate);
   let dailyArea = null;
   let dailyTons = null;
@@ -291,7 +416,29 @@ export default function LotInspectorDrawer({
   const progressPct = Number(renderedLot.harvestProgress) || 0;
   const canLogArea = totalAreaHa <= 0 || remainingHa > 0;
   const halfRemainingHa = Number((remainingHa / 2).toFixed(2));
-  const hasCutArea = canLogArea && cutForm.areaHa !== '';
+  const areaInput = parseOptionalNumber(cutForm.areaHa);
+  const validCutArea = canLogArea && areaInput !== null && areaInput >= 0.01 &&
+    (totalAreaHa <= 0 || areaInput <= remainingHa) ? areaInput : null;
+  const hasCutArea = validCutArea !== null;
+  const parsedTons = parseOptionalNumber(cutForm.tonsNetCane);
+  const tonsInput = parsedTons > 1e8 ? null : parsedTons;
+  const production = calculateHarvestEntryProduction(tonsInput, validCutArea, cutForm.millRates);
+  const tracker = renderedLot.harvestTracker ?? getHarvestTracker(renderedLot);
+  const ongoing = tracker.state === 'ongoing';
+  const HarvestPlanCard = ongoing ? HarvestOngoingCard : 'section';
+  const harvestPlanCardProps = ongoing ? { lot: renderedLot, summary: planSummary }
+    : { className: 'rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900' };
+  const areaBreakdown = (
+    <ul className="flex flex-wrap gap-2 text-xs font-semibold tabular-nums">
+      <li className="rounded-full bg-emerald-100 px-2.5 py-1 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-100">{harvestedHa.toFixed(2)} ha cut</li>
+      {totalAreaHa > 0 && (
+        <>
+          <li className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 dark:bg-slate-800 dark:text-slate-200">{remainingHa.toFixed(2)} ha remaining</li>
+          <li className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 dark:bg-slate-800 dark:text-slate-200">{totalAreaHa.toFixed(2)} ha total</li>
+        </>
+      )}
+    </ul>
+  );
 
   const setField = (key) => (e) =>
     setEditForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -305,7 +452,7 @@ export default function LotInspectorDrawer({
     setTimeout(() => setSavedBanner(''), 3500);
   };
 
-  const persistHarvestEntries = (nextEntries, message) => {
+  const persistHarvestEntries = (nextEntries, message, extra = {}) => {
     if (isReadOnly) return;
     onSaveDispatch(renderedLot.id, {
       scheduledDate: renderedLot.plannedHarvestDate || null,
@@ -317,16 +464,17 @@ export default function LotInspectorDrawer({
       barangay: renderedLot.barangay,
       city: renderedLot.city,
       harvestEntries: nextEntries,
+      ...extra,
     }, message);
   };
 
   const handleOpenCutForm = () => {
     setIsScheduleOpen(false);
     setCutForm({
-      date: today,
+      date: reportDate > today ? today : reportDate,
       areaHa: '',
       tonsNetCane: '',
-      lkgTc: '',
+      millRates: [''],
       notes: '',
     });
     setCutFormError('');
@@ -337,30 +485,47 @@ export default function LotInspectorDrawer({
     event.preventDefault();
     if (isReadOnly) return;
 
-    const tonsNetCane = parseOptionalNumber(cutForm.tonsNetCane);
-    const lkgTc = parseOptionalNumber(cutForm.lkgTc);
-    if (!hasCutArea && tonsNetCane === null && lkgTc === null) {
-      setCutFormError('Enter hectares cut, cane net tons, or LKG/TC.');
+    if (canLogArea && cutForm.areaHa !== '' && !hasCutArea) {
+      setCutFormError('Enter a positive cut area within the remaining hectares.');
+      return;
+    }
+    if (cutForm.tonsNetCane !== '' && tonsInput === null) {
+      setCutFormError('Enter a non-negative net cane weight within the allowed range.');
+      return;
+    }
+    if (production.invalidRateIndex >= 0) {
+      document.getElementById(`cut-lkg-${production.invalidRateIndex}`)?.focus();
+      return;
+    }
+    const tonsNetCane = tonsInput;
+    const lkgTc = production.averageRate;
+    const hasFigures = hasCutArea || tonsNetCane !== null || lkgTc !== null;
+    if (!hasFigures) {
+      setCutFormError('Enter hectares cut, net cane weight, or LKG/TC to save a harvest entry.');
       return;
     }
 
     const newEntry = {
       id: `cut-${Date.now()}`,
       date: cutForm.date,
-      areaHa: hasCutArea ? Number(cutForm.areaHa) : null,
+      recordedAt: new Date().toISOString(),
+      areaHa: validCutArea,
       tonsNetCane,
       lkgTc,
       notes: cutForm.notes.trim(),
     };
 
     const nextEntries = [...entries, newEntry];
+    const nextCutHa = nextEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
+    const completesLot = totalAreaHa > 0 && nextCutHa >= totalAreaHa - 0.005;
+
     setSelectedReportDate(newEntry.date);
     setIsCutFormOpen(false);
     persistHarvestEntries(
       nextEntries,
       hasCutArea
-        ? `Logged ${newEntry.areaHa.toFixed(2)} ha harvest cut.`
-        : 'Production entry saved. Harvest progress is unchanged.'
+        ? `Logged ${newEntry.areaHa.toFixed(2)} ha harvest cut.${completesLot ? ' Lot is now fully harvested.' : ''}`
+        : 'Production entry saved.'
     );
   };
 
@@ -368,6 +533,14 @@ export default function LotInspectorDrawer({
     if (isReadOnly) return;
     const nextEntries = entries.filter((e) => e.id !== entryId);
     persistHarvestEntries(nextEntries, 'Removed harvest log entry.');
+  };
+
+  const handleTrackerOverride = (override) => {
+    if (isReadOnly || progressPct >= 100) return;
+    persistHarvestEntries(entries, override === 'completed' ? 'Harvest marked complete.' : 'Harvest tracking reverted to scheduled.', {
+      harvestOngoing: { override, startedDate: today, recordedAt: new Date().toISOString(),
+        scheduleDate: renderedLot.plannedHarvestDate || null },
+    });
   };
 
   const handleSaveInfoSubmit = (e) => {
@@ -385,14 +558,17 @@ export default function LotInspectorDrawer({
         ? buildPolygonFromLatLng(newLat, newLng, newArea)
         : renderedLot.coordinates;
 
+    const hacienda = geometryLocked ? renderedLot.hacienda : editForm.hacienda.trim() || renderedLot.hacienda;
+    const barangay = geometryLocked ? renderedLot.barangay : editForm.barangay.trim() || renderedLot.barangay;
+    const city = geometryLocked ? renderedLot.city : editForm.city.trim() || renderedLot.city;
     const cleanedUpdates = {
       planter: editForm.planter.trim() || renderedLot.planter,
       contactNumber: editForm.contactNumber.trim(),
       association: editForm.association.trim() || 'APSSI',
-      hacienda: editForm.hacienda.trim() || renderedLot.hacienda,
-      barangay: editForm.barangay.trim() || renderedLot.barangay,
-      city: editForm.city.trim() || renderedLot.city,
-      sector: `${editForm.city.trim()} - ${editForm.barangay.trim()}`,
+      hacienda,
+      barangay,
+      city,
+      sector: geometryLocked ? renderedLot.sector : `${city} - ${barangay}`,
       ...(newArea !== totalAreaHa ? { areaHa: newArea } : {}),
       tonsNetCane: parseOptionalNumber(editForm.tonsNetCane),
       lkgTc: parseOptionalNumber(editForm.lkgTc),
@@ -519,18 +695,7 @@ export default function LotInspectorDrawer({
         <header className="px-4 pt-3 pb-3 sm:px-5 sm:pt-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
-                {renderedLot.id}
-              </span>
-              <span
-                className={
-                  'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ' +
-                  styles.badge
-                }
-              >
-                <span className={'w-1.5 h-1.5 rounded-full ' + styles.dot} />
-                {renderedLot.statusBadgeLabel || renderedLot.status}
-              </span>
+              <LotHeaderBadges lot={renderedLot} />
               {isReadOnly && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                   View Only
@@ -563,16 +728,28 @@ export default function LotInspectorDrawer({
               <Building2 className="w-3.5 h-3.5" />
               {renderedLot.association || 'No association'}
             </span>
-            {contactOk ? (
+            {contactOk && isReadOnly ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                <Phone className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                {renderedLot.contactNumber}
+              </span>
+            ) : contactOk ? (
               <a
                 href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 transition-colors"
+                title="Call planter"
+                aria-label={`Call planter at ${renderedLot.contactNumber}`}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
               >
                 <Phone className="w-3.5 h-3.5 text-emerald-600" />
                 {renderedLot.contactNumber}
               </a>
             ) : (
               <span className="text-xs text-slate-400">No contact number</span>
+            )}
+            {!isReadOnly && !isEditingInfo && renderedLot.rowVersion && !renderedLot.pendingSync && onUseSavedLot && (
+              <button type="button" onClick={() => onUseSavedLot(renderedLot)} className={BTN_SECONDARY}>
+                Use saved lot
+              </button>
             )}
           </div>
         </header>
@@ -609,7 +786,7 @@ export default function LotInspectorDrawer({
         </div>
 
         {/* ---------- Body ---------- */}
-        <div ref={drawerBodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-slate-50/60 px-4 py-4 space-y-3 sm:px-5 dark:bg-slate-950/30">
+        <div ref={drawerBodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain scroll-pt-4 bg-slate-50/60 px-4 pb-6 pt-4 sm:px-5 dark:bg-slate-950/30">
           {savedBanner && (
             <div
               role="status"
@@ -621,9 +798,9 @@ export default function LotInspectorDrawer({
           )}
 
           {!isHistoryTab && !isEditingInfo && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <HarvestPlanCard {...harvestPlanCardProps}>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                <div>
+                {ongoing ? areaBreakdown : <div>
                   <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                     <Calendar className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
                     {planSummary.heading}
@@ -641,7 +818,7 @@ export default function LotInspectorDrawer({
                       <span>{planSummary.note}</span>
                     </p>
                   )}
-                </div>
+                </div>}
                 {!isReadOnly && (
                   <button
                     type="button"
@@ -692,10 +869,10 @@ export default function LotInspectorDrawer({
                   </div>
                 </form>
               )}
-            </section>
+            </HarvestPlanCard>
           )}
 
-          {!isHistoryTab && !isEditingInfo && (
+          {!isHistoryTab && !isEditingInfo && !ongoing && (
             <section className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900 dark:bg-emerald-950/25">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 id="lot-progress-title" className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
@@ -721,11 +898,7 @@ export default function LotInspectorDrawer({
                   />
                 </div>
               )}
-              <dl className="grid grid-cols-3 gap-2">
-                <HarvestMetric label="Harvested to date">{harvestedHa.toFixed(2)} ha</HarvestMetric>
-                <HarvestMetric label="Area remaining">{totalAreaHa > 0 ? `${remainingHa.toFixed(2)} ha` : '—'}</HarvestMetric>
-                <HarvestMetric label="Total field area">{totalAreaHa > 0 ? `${totalAreaHa.toFixed(2)} ha` : 'Unknown'}</HarvestMetric>
-              </dl>
+              {areaBreakdown}
             </section>
           )}
 
@@ -733,7 +906,7 @@ export default function LotInspectorDrawer({
             <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
-                  {isHistoryTab ? 'Harvest log' : 'Daily harvest'}
+                  {isHistoryTab ? 'Harvest log' : isReadOnly ? 'Latest harvest summary' : 'Daily harvest'}
                   {isHistoryTab && (
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       {entries.length}
@@ -741,20 +914,24 @@ export default function LotInspectorDrawer({
                   )}
                 </h3>
                 {!isReadOnly && !isCutFormOpen && (
-                  <button
-                    type="button"
-                    onClick={handleOpenCutForm}
-                    className={BTN_PRIMARY + ' min-h-11 px-3 text-xs'}
-                  >
-                    <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    Log harvest entry
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenCutForm}
+                      className={BTN_PRIMARY + ' min-h-11 px-3 text-xs'}
+                    >
+                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Log harvest entry
+                    </button>
+                  </div>
                 )}
               </div>
 
+              {isHistoryTab && <HarvestTrackerBanner tracker={tracker} today={today} onOverride={isReadOnly ? undefined : handleTrackerOverride} />}
+
               {!isHistoryTab && (
-                <>
-                  <div className="flex flex-wrap items-end gap-2">
+                <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  {!isReadOnly && <div className="flex flex-wrap items-end gap-2">
                     <div className="min-w-0 flex-1">
                       <Field id="lot-report-date" label="Harvest date">
                         <input
@@ -769,13 +946,21 @@ export default function LotInspectorDrawer({
                     <button type="button" onClick={() => setSelectedReportDate(today)} className={BTN_SECONDARY}>
                       Today
                     </button>
-                  </div>
+                  </div>}
+                  <HarvestTrackerBanner tracker={tracker} today={today} reportDate={reportDate} hasDailyEntries={dailyEntries.length > 0}
+                    onOverride={isReadOnly ? undefined : handleTrackerOverride} />
                   {dailyEntries.length > 0 ? (
-                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/30">
-                      <dl className="grid grid-cols-3 gap-2">
-                        <HarvestMetric label="Area cut">{dailyArea === null ? '—' : `${dailyArea.toFixed(2)} ha`}</HarvestMetric>
-                        <HarvestMetric label="Net cane">{dailyTons === null ? '—' : `${formatNumber(dailyTons, 3)} MT`}</HarvestMetric>
-                        <HarvestMetric label="LKG/TC">{dailyRate === null ? '—' : formatNumber(dailyRate, 3)}</HarvestMetric>
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/30">
+                      {isReadOnly && (
+                        <div className="flex flex-wrap items-baseline justify-between gap-1 border-b border-slate-200 pb-2 dark:border-slate-700">
+                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Harvest date</span>
+                          <time dateTime={reportDate} className="text-sm font-semibold text-slate-900 dark:text-white">{formatDate(reportDate)}</time>
+                        </div>
+                      )}
+                      <dl className={isReadOnly ? 'grid grid-cols-2 gap-2 sm:grid-cols-3' : 'grid grid-cols-3 gap-2'}>
+                        <HarvestMetric label="Area cut">{dailyArea === null ? (isReadOnly ? 'Not recorded' : '—') : `${dailyArea.toFixed(2)} ha`}</HarvestMetric>
+                        <HarvestMetric label={isReadOnly ? 'Net cane weight' : 'Net cane'}>{dailyTons === null ? (isReadOnly ? 'Not recorded' : '—') : `${formatNumber(dailyTons, 3)} MT`}</HarvestMetric>
+                        <HarvestMetric label={isReadOnly ? 'Sugar yield (LKG/TC)' : 'LKG/TC'}>{dailyRate === null ? (isReadOnly ? 'Not recorded' : '—') : formatNumber(dailyRate, 3)}</HarvestMetric>
                       </dl>
                       <p className="text-xs text-slate-600 dark:text-slate-300">
                         {dailyEntries.length} {dailyEntries.length === 1 ? 'entry' : 'entries'}
@@ -783,9 +968,11 @@ export default function LotInspectorDrawer({
                       </p>
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-600 dark:text-slate-300">No harvest entries for {formatDate(reportDate)}.</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">{ongoing && reportDate === today
+                      ? 'Waiting for the first weight log or manual entry for today.'
+                      : isReadOnly ? 'No harvest has been recorded for this lot.' : `No harvest entries for ${formatDate(reportDate)}.`}</p>
                   )}
-                </>
+                </div>
               )}
 
               {!isReadOnly && isCutFormOpen && (
@@ -807,6 +994,7 @@ export default function LotInspectorDrawer({
                         id="cut-date"
                         type="date"
                         required
+                        max={today}
                         autoFocus
                         aria-describedby="cut-date-help"
                         value={cutForm.date}
@@ -857,34 +1045,73 @@ export default function LotInspectorDrawer({
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <Field id="cut-tons" label="Cane net tons">
+                  <div className="grid gap-2.5 min-[400px]:grid-cols-2">
+                    <Field id="cut-tons" label="Cane net tons" optional>
                       <input
                         id="cut-tons"
                         type="number"
                         inputMode="decimal"
                         step="any"
                         min="0"
+                        max={1e8}
                         placeholder="e.g. 13.400"
                         value={cutForm.tonsNetCane}
                         onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value }))}
                         className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
                       />
                     </Field>
-                    <Field id="cut-lkg" label="LKG/TC">
-                      <input
-                        id="cut-lkg"
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        min="0"
-                        placeholder="e.g. 2.14"
-                        value={cutForm.lkgTc}
-                        onChange={(e) => setCutForm((p) => ({ ...p, lkgTc: e.target.value }))}
-                        className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
-                      />
-                    </Field>
+                    <div className="min-w-0 space-y-1.5">
+                      <Field id="cut-lkg-0" label="LKG/TC" optional>
+                        <div className="space-y-1.5">
+                          {cutForm.millRates.map((value, index) => (
+                            <div key={index} className="flex items-center gap-1.5">
+                              <input
+                                id={`cut-lkg-${index}`}
+                                aria-label={index > 0 ? `LKG/TC reading ${index + 1}` : undefined}
+                                aria-describedby={production.invalidRateIndex === index ? 'cut-lkg-help cut-lkg-error' : 'cut-lkg-help'}
+                                aria-invalid={production.invalidRateIndex === index}
+                                autoFocus={index > 0}
+                                type="text"
+                                inputMode={index === 0 ? 'text' : 'decimal'}
+                                maxLength={200}
+                                placeholder={index === 0 ? 'e.g. 1.60, 1.40' : 'e.g. 1.40'}
+                                value={value}
+                                onChange={(event) => {
+                                  const nextValue = event.target.value;
+                                  setCutForm((current) => ({ ...current, millRates: current.millRates.map((rate, position) =>
+                                    position === index ? nextValue : rate) }));
+                                }}
+                                className={INPUT_CLASS + ' h-10 min-w-0 text-xs tabular-nums aria-invalid:border-rose-500'}
+                              />
+                              {index > 0 && <button
+                                type="button"
+                                aria-label={`Remove LKG/TC reading ${index + 1}`}
+                                title="Remove reading"
+                                onClick={() => setCutForm((current) => ({ ...current, millRates: current.millRates.filter((_, position) => position !== index) }))}
+                                className={AREA_PRESET_CLASS + ' px-2'}
+                              ><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+                            </div>
+                          ))}
+                        </div>
+                      </Field>
+                      <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
+                      {production.invalidRateIndex >= 0 && (
+                        <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
+                      )}
+                      {production.averageRate !== null && production.rateCount > 1 && (
+                        <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                          Average {formatNumber(production.averageRate, 4)} LKG/TC · {production.rateCount} readings
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCutForm((current) => ({ ...current, millRates: [...current.millRates, ''] }))}
+                        className={AREA_PRESET_CLASS + ' inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-200'}
+                      ><Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add another LKG/TC</button>
+                    </div>
                   </div>
+
+                  <ProductionSummary {...production} />
 
                   <Field id="cut-notes" label="Notes" optional>
                     <input
@@ -897,7 +1124,7 @@ export default function LotInspectorDrawer({
                     />
                   </Field>
 
-                  {cutFormError && !hasCutArea && (
+                  {cutFormError && (
                     <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
                       {cutFormError}
                     </p>
@@ -916,7 +1143,11 @@ export default function LotInspectorDrawer({
                       className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{hasCutArea ? 'Save harvest cut' : 'Save production entry'}</span>
+                      <span>
+                        {hasCutArea
+                          ? 'Save harvest cut'
+                          : 'Save production entry'}
+                      </span>
                     </button>
                   </div>
                 </form>
@@ -967,13 +1198,15 @@ export default function LotInspectorDrawer({
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-slate-600 dark:text-slate-300">No harvest entries yet.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">{ongoing
+                  ? 'Harvest is marked as ongoing. Waiting for the first weight log or manual entry.'
+                  : 'No harvest entries yet.'}</p>
               ))}
               {!isHistoryTab && entries.length > 0 && (
                 <button
                   type="button"
                   onClick={handleOpenHistory}
-                  className="min-h-9 rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-400"
+                  className={isReadOnly ? BTN_PRIMARY + ' min-h-11 w-full' : 'min-h-9 rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-400'}
                 >
                   View harvest log ({entries.length})
                 </button>
@@ -987,14 +1220,18 @@ export default function LotInspectorDrawer({
               <Section
                 title="Planter"
                 icon={User}
+                readOnly={isReadOnly}
                 onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
               >
                 <dl>
-                  <Row label="Name">{renderedLot.planter}</Row>
-                  <Row label="Contact number">
-                    {contactOk ? (
+                  <Row label="Name" readOnly={isReadOnly}>{renderedLot.planter}</Row>
+                  <Row label="Contact number" readOnly={isReadOnly}>
+                    {contactOk && isReadOnly ? (
+                      <span className="tabular-nums">{renderedLot.contactNumber}</span>
+                    ) : contactOk ? (
                       <a
                         href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
+                        title="Call planter"
                         className="text-emerald-700 hover:underline tabular-nums"
                       >
                         {renderedLot.contactNumber}
@@ -1003,32 +1240,35 @@ export default function LotInspectorDrawer({
                       <span className="font-normal text-slate-400">Not provided</span>
                     )}
                   </Row>
-                  <Row label="Association">{renderedLot.association || '—'}</Row>
+                  <Row label="Association" readOnly={isReadOnly}>{renderedLot.association || '—'}</Row>
                 </dl>
               </Section>
 
               <Section
                 title="Location"
                 icon={MapPin}
+                readOnly={isReadOnly}
                 onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
               >
                 <dl>
-                  <Row label="Hacienda">{renderedLot.hacienda}</Row>
-                  <Row label="Barangay">{renderedLot.barangay}</Row>
-                  <Row label="City or municipality">{renderedLot.city}</Row>
-                  <Row label="Coordinates">
-                    <span className="font-mono tabular-nums text-[13px]">
+                  <Row label="Hacienda" readOnly={isReadOnly}>{renderedLot.hacienda}</Row>
+                  <Row label="Barangay" readOnly={isReadOnly}>{renderedLot.barangay}</Row>
+                  <Row label="City or municipality" readOnly={isReadOnly}>{renderedLot.city}</Row>
+                  <Row label="Coordinates" readOnly={isReadOnly}>
+                    <span className={`font-mono tabular-nums ${isReadOnly ? 'block' : 'text-[13px]'}`}>
                       {lat.toFixed(5)}°N, {lng.toFixed(5)}°E
                     </span>
-                    <a
+                    {Number.isFinite(lat) && Number.isFinite(lng) && <a
                       href={`https://www.google.com/maps?q=${lat},${lng}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-1 flex items-center justify-end gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                      className={isReadOnly
+                        ? 'mt-1 inline-flex items-center gap-1 rounded-sm text-xs font-medium text-emerald-700 underline-offset-2 hover:underline focus-visible:outline-emerald-600 dark:text-emerald-300'
+                        : 'ml-auto mt-1 inline-flex min-h-8 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-emerald-600 dark:bg-emerald-950 dark:text-emerald-200'}
                     >
                       Open in Google Maps
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </a>}
                   </Row>
                 </dl>
               </Section>
@@ -1036,10 +1276,11 @@ export default function LotInspectorDrawer({
               <Section
                 title="Production"
                 icon={Scale}
+                readOnly={isReadOnly}
                 onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
               >
                 <dl>
-                  <Row label="Tons net cane">
+                  <Row label="Tons net cane" readOnly={isReadOnly} emphasize={hasNumber(renderedLot.tonsNetCane)}>
                     {hasNumber(renderedLot.tonsNetCane) ? (
                       <span className="tabular-nums">
                         {formatNumber(renderedLot.tonsNetCane, 2)}{' '}
@@ -1049,7 +1290,7 @@ export default function LotInspectorDrawer({
                       <span className="font-normal text-slate-400">Not provided</span>
                     )}
                   </Row>
-                  <Row label="LKG/TC">
+                  <Row label="LKG/TC" readOnly={isReadOnly} emphasize={hasNumber(renderedLot.lkgTc)}>
                     {hasNumber(renderedLot.lkgTc) ? (
                       <span className="tabular-nums">{formatNumber(renderedLot.lkgTc, 3)}</span>
                     ) : (
@@ -1059,14 +1300,14 @@ export default function LotInspectorDrawer({
                 </dl>
               </Section>
 
-              <Section title="Lot details" icon={Layers}>
+              <Section title="Lot details" icon={Layers} readOnly={isReadOnly}>
                 <dl>
-                  <Row label="Field area">
+                  <Row label="Field area" readOnly={isReadOnly}>
                     {totalAreaHa > 0 ? `${formatNumber(totalAreaHa)} ha` : 'Not provided'}
                   </Row>
-                  <Row label="Variety">{renderedLot.variety || '—'}</Row>
-                  <Row label="Crop class">{renderedLot.cropClass || '—'}</Row>
-                  <Row label="Notes">
+                  <Row label="Variety" readOnly={isReadOnly}>{renderedLot.variety || '—'}</Row>
+                  <Row label="Crop class" readOnly={isReadOnly}>{renderedLot.cropClass || '—'}</Row>
+                  <Row label="Notes" readOnly={isReadOnly}>
                     {renderedLot.harvestNotes ? (
                       <span className="font-medium">{renderedLot.harvestNotes}</span>
                     ) : (
@@ -1083,7 +1324,7 @@ export default function LotInspectorDrawer({
             <form id="lot-edit-form" onSubmit={handleSaveInfoSubmit} className="space-y-4">
               <Section title="Planter" icon={User}>
                 <div className="px-4 pb-4 pt-2 space-y-3.5">
-                  <Field id="lot-planter" label="Full name">
+                  <Field id="lot-planter" label="Planter name">
                     <input
                       id="lot-planter"
                       type="text"
@@ -1126,15 +1367,23 @@ export default function LotInspectorDrawer({
 
               <Section title="Location" icon={MapPin}>
                 <div className="px-4 pb-4 pt-2 space-y-3.5">
+                  {geometryLocked && (
+                    <p id="lot-location-lock" className="flex items-start gap-2 rounded-lg bg-slate-100 p-2.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span><strong className="block">Location and field area locked</strong>Reset the parcel cuts on the map to edit its location or area.</span>
+                    </p>
+                  )}
                   <Field id="lot-hacienda" label="Hacienda">
                     <input
                       id="lot-hacienda"
                       type="text"
+                      disabled={geometryLocked}
+                      aria-describedby={geometryLocked ? 'lot-location-lock' : undefined}
                       required
                       placeholder="e.g. Hda. Santa Maria"
                       value={editForm.hacienda}
                       onChange={setField('hacienda')}
-                      className={INPUT_CLASS}
+                      className={LOCATION_INPUT}
                     />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
@@ -1142,22 +1391,26 @@ export default function LotInspectorDrawer({
                       <input
                         id="lot-barangay"
                         type="text"
+                        disabled={geometryLocked}
+                        aria-describedby={geometryLocked ? 'lot-location-lock' : undefined}
                         required
                         placeholder="e.g. Brgy. Guimbala-on"
                         value={editForm.barangay}
                         onChange={setField('barangay')}
-                        className={INPUT_CLASS}
+                        className={LOCATION_INPUT}
                       />
                     </Field>
                     <Field id="lot-city" label="City or municipality">
                       <input
                         id="lot-city"
                         type="text"
+                        disabled={geometryLocked}
+                        aria-describedby={geometryLocked ? 'lot-location-lock' : undefined}
                         required
                         placeholder="e.g. Silay City"
                         value={editForm.city}
                         onChange={setField('city')}
-                        className={INPUT_CLASS}
+                        className={LOCATION_INPUT}
                       />
                     </Field>
                   </div>
@@ -1168,10 +1421,11 @@ export default function LotInspectorDrawer({
                         type="number"
                         step="0.000001"
                         disabled={geometryLocked}
+                        aria-describedby={geometryLocked ? 'lot-location-lock' : undefined}
                         required
                         value={editForm.latitude}
                         onChange={setField('latitude')}
-                        className={INPUT_CLASS + ' font-mono tabular-nums'}
+                        className={LOCATION_INPUT + ' font-mono tabular-nums'}
                       />
                     </Field>
                     <Field id="lot-lng" label="Longitude">
@@ -1180,18 +1434,15 @@ export default function LotInspectorDrawer({
                         type="number"
                         step="0.000001"
                         disabled={geometryLocked}
+                        aria-describedby={geometryLocked ? 'lot-location-lock' : undefined}
                         required
                         value={editForm.longitude}
                         onChange={setField('longitude')}
-                        className={INPUT_CLASS + ' font-mono tabular-nums'}
+                        className={LOCATION_INPUT + ' font-mono tabular-nums'}
                       />
                     </Field>
                   </div>
-                  {geometryLocked ? (
-                    <p className="text-[11px] leading-snug text-slate-500">
-                      Reset the parcel cuts on the map to edit its location or area.
-                    </p>
-                  ) : coordsChanged ? (
+                  {!geometryLocked && (coordsChanged ? (
                     <p className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] leading-snug text-amber-800">
                       The field outline on the map will be redrawn as a simple shape around
                       this new point.
@@ -1200,7 +1451,7 @@ export default function LotInspectorDrawer({
                     <p className="text-[11px] leading-snug text-slate-500">
                       Only change the coordinates if the field was placed in the wrong spot.
                     </p>
-                  )}
+                  ))}
                 </div>
               </Section>
 
@@ -1252,7 +1503,7 @@ export default function LotInspectorDrawer({
                       required
                       value={editForm.areaHa}
                       onChange={setField('areaHa')}
-                      className={INPUT_CLASS + ' tabular-nums'}
+                      className={LOCATION_INPUT + ' tabular-nums'}
                     />
                   </Field>
                   <Field id="lot-notes" label="Notes" optional>
@@ -1273,13 +1524,16 @@ export default function LotInspectorDrawer({
         </div>
 
         {/* ---------- Footer ---------- */}
-        <footer className="shrink-0 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+        <footer className={`shrink-0 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800 ${isReadOnly
+          ? 'bg-slate-50/80 backdrop-blur-sm dark:bg-slate-950/80'
+          : 'bg-white dark:bg-slate-900'}`}>
           {isReadOnly ? (
             <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-500">
+              <span className="inline-flex min-w-0 items-center gap-2 text-xs font-medium leading-snug text-slate-600 dark:text-slate-300">
+                <Lock className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                 Read-only account — editing is disabled
               </span>
-              <button type="button" onClick={onClose} className={BTN_SECONDARY}>
+              <button type="button" onClick={onClose} className={BTN_SECONDARY + ' min-h-11 shrink-0'}>
                 Close
               </button>
             </div>
