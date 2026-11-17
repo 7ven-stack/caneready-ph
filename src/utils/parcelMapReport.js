@@ -394,7 +394,7 @@ function getLegendContent(legend, cuts, parcelCount, notes) {
   return { items, columns, perColumn, width: columns === 2 ? 600 : 500, height: 52 + (perColumn + notes.length) * 31 };
 }
 
-function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, headerSize) {
+function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, headerSize, legendSize) {
   const visibleStats = text.stats.map((stat, index) => ({ ...stat, index }))
     .filter(({ visible, label, value }) => visible && (label.trim() || value.trim()));
   const width = Math.min(HEADER_WIDTH, Math.max(620, headerSize?.width ?? HEADER_WIDTH));
@@ -429,12 +429,15 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
   });
 
   let legendBox = null;
+  const legendMinimum = { width: legend.columns === 2 ? 420 : 240, height: legend.height };
   if (text.showLegend) {
-    const box = { x: (WIDTH - legend.width) / 2, y: 172 + headerOffset, width: legend.width, height: legend.height };
+    const legendWidth = Math.max(legendMinimum.width, Math.min(WIDTH - 8, legendSize?.width ?? legend.width));
+    const legendHeight = Math.max(legendMinimum.height, Math.min(HEIGHT - 156 - headerOffset, legendSize?.height ?? legend.height));
+    const box = { x: (WIDTH - legendWidth) / 2, y: 172 + headerOffset, width: legendWidth, height: legendHeight };
     legendBox = legendCenter ? moveBox(box, legendCenter, 152 + headerOffset) : box;
-    const subtitleOffset = Math.round(legend.width * 0.4);
+    const subtitleOffset = Math.round(legendBox.width * 0.4);
     add('legendTitle', text.legendTitle, legendBox.x + 24, legendBox.y + 31, { size: 21, bold: true, color: '#064e3b', width: subtitleOffset - 12 });
-    add('legendSubtitle', text.legendSubtitle, legendBox.x + 24 + subtitleOffset, legendBox.y + 31, { size: 16, color: '#64748b', width: legend.width - subtitleOffset - 48 });
+    add('legendSubtitle', text.legendSubtitle, legendBox.x + 24 + subtitleOffset, legendBox.y + 31, { size: 16, color: '#64748b', width: legendBox.width - subtitleOffset - 48 });
     const columnWidth = (legendBox.width - 48) / legend.columns;
     legend.items.forEach((item, index) => {
       if (!item.field) return;
@@ -444,7 +447,7 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
       add(item.field, label + item.suffix, x, y, { size: 19, color: '#0f172a', width: columnWidth - 48 });
     });
   }
-  return { headerBox, headerOffset, metrics, labels, textAreas: [...hitAreas.values()], legendBox };
+  return { headerBox, headerOffset, metrics, labels, textAreas: [...hitAreas.values()], legendBox, legendMinimum };
 }
 
 function drawReportLabels(ctx, layout, legend, notes) {
@@ -618,7 +621,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
 
     const layouts = images.map((image, index) => layoutPhoto(image, { slot: index }, title.headerOffset));
     const defaultArrows = layouts.map((layout, index) => defaultArrow(layout, index, view));
-    const getLayout = ({ text = defaults, placements = [], legendCenter, arrows, headerSize,
+    const getLayout = ({ text = defaults, placements = [], legendCenter, legendSize, arrows, headerSize,
       appearance = DEFAULT_PLOT_APPEARANCE, plotIds, plotStyles = {}, plotOrder = [], transforms = {} } = {}) => {
       const layers = plots.filter(({ id }) => !plotIds || plotIds.includes(id))
         .sort((a, b) => plotOrder.indexOf(a.id) - plotOrder.indexOf(b.id));
@@ -628,7 +631,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       const area = layers.length === plots.length ? parcelAreaHa : sumParcelAreaHa(currentParcels.map(({ lot }) => lot));
       const { notes, exceedsParcelArea } = getReportNotes(area, entries, cuts);
       const legendContent = getLegendContent(buildStatusLegend(currentParcels), cuts, layers.length, notes);
-      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize);
+      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize, legendSize);
       const photoBoxes = images.map((image, index) =>
         layoutPhoto(image, placements[index] ?? { slot: index }, labels.headerOffset));
       const callouts = defaultArrows.map((fallback, index) => {

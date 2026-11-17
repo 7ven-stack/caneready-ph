@@ -83,12 +83,12 @@ function boxCenter(box) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDraft, onDrop, onResizeHeader, interactive,
+export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDraft, onDrop, onResize, interactive,
   snapping, selection, onSelection, onTransform, renderPlotTools, onThumbnailDrop, children }) {
   const canvas = useRef(null);
   const surface = useRef(null);
   const drag = useRef(null);
-  const headerDrag = useRef(null);
+  const resizeDrag = useRef(null);
   const transformDrag = useRef(null);
   const editor = useRef(null);
   const editTrigger = useRef(null);
@@ -218,15 +218,66 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
     );
   }
 
-  function resizedHeader(event) {
-    const { origin, width, height } = headerDrag.current;
-    const point = pointAt(event);
-    const dx = point.x - origin.x;
-    const dy = point.y - origin.y;
-    return {
-      ...(Math.abs(dx) >= 4 ? { width: width + dx } : {}),
-      ...(Math.abs(dy) >= 4 ? { height: height + dy } : {}),
-    };
+  function resizeHandle(index, box, label) {
+    function change(from, dx, dy) {
+      if (index === 'header') {
+        if (!dx && !dy) return null;
+        return { index, size: { ...(dx && { width: from.width + dx }), ...(dy && { height: from.height + dy }) } };
+      }
+      const { width: minWidth, height: minHeight } = layout.legendMinimum;
+      const width = Math.max(minWidth, Math.min(REPORT_SIZE.width - from.x - 4, from.width + dx));
+      const height = Math.max(minHeight, Math.min(REPORT_SIZE.height - from.y - 4, from.height + dy));
+      if (width === from.width && height === from.height) return null;
+      return { index, size: { width, height }, center: boxCenter({ ...from, width, height }) };
+    }
+
+    function pointerChange(event) {
+      const { origin, box: from } = resizeDrag.current;
+      const point = pointAt(event);
+      const dx = point.x - origin.x;
+      const dy = point.y - origin.y;
+      return change(from, Math.abs(dx) >= 4 ? dx : 0, Math.abs(dy) >= 4 ? dy : 0);
+    }
+
+    return (
+      <button
+        type="button"
+        aria-label={`${label}. Drag or use the arrow keys.`}
+        title={label}
+        className="absolute z-20 grid h-7 w-7 -translate-x-1/2 -translate-y-1/2 touch-none cursor-nwse-resize place-items-center rounded-md border border-emerald-600 bg-white text-emerald-800 shadow-sm hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-600"
+        style={{ left: `${100 * (box.x + box.width) / REPORT_SIZE.width}%`, top: `${100 * (box.y + box.height) / REPORT_SIZE.height}%` }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || resizeDrag.current) return;
+          resizeDrag.current = { pointerId: event.pointerId, origin: pointAt(event), box };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (resizeDrag.current?.pointerId === event.pointerId) onDraft(pointerChange(event));
+        }}
+        onPointerUp={(event) => {
+          if (resizeDrag.current?.pointerId !== event.pointerId) return;
+          const patch = pointerChange(event);
+          resizeDrag.current = null;
+          if (patch) onResize(patch);
+          else onDraft(null);
+        }}
+        onLostPointerCapture={(event) => {
+          if (resizeDrag.current?.pointerId !== event.pointerId) return;
+          resizeDrag.current = null;
+          onDraft(null);
+        }}
+        onKeyDown={(event) => {
+          const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+          if (!delta || resizeDrag.current) return;
+          event.preventDefault();
+          const step = event.shiftKey ? 64 : 16;
+          const patch = change(box, delta[0] * step, delta[1] * step);
+          if (patch) onResize(patch);
+        }}
+      >
+        <MoveDiagonal className="h-4 w-4" aria-hidden="true" />
+      </button>
+    );
   }
 
   function dragBox(index, box, label) {
@@ -355,49 +406,8 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
               top: `max(0px, calc(${100 * plotBox.y / REPORT_SIZE.height}% - 4.75rem))` }}>
             {renderPlotTools()}
           </div>}
-          <button
-            type="button"
-            aria-label="Resize report banner. Drag or use the arrow keys."
-            title="Resize report banner"
-            className="absolute z-10 grid h-7 w-7 -translate-x-1/2 -translate-y-1/2 touch-none cursor-nwse-resize place-items-center rounded-md border border-emerald-600 bg-white text-emerald-800 shadow-sm hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-600"
-            style={{
-              left: `${100 * (layout.headerBox.x + layout.headerBox.width) / REPORT_SIZE.width}%`,
-              top: `${100 * (layout.headerBox.y + layout.headerBox.height) / REPORT_SIZE.height}%`,
-            }}
-            onPointerDown={(event) => {
-              if (event.button !== 0 || headerDrag.current) return;
-              const { width, height } = layout.headerBox;
-              headerDrag.current = { pointerId: event.pointerId, origin: pointAt(event), width, height, moved: false };
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event) => {
-              if (headerDrag.current?.pointerId !== event.pointerId) return;
-              headerDrag.current.moved = true;
-              onDraft({ index: 'header', size: resizedHeader(event) });
-            }}
-            onPointerUp={(event) => {
-              if (headerDrag.current?.pointerId !== event.pointerId) return;
-              const size = resizedHeader(event);
-              const { moved } = headerDrag.current;
-              headerDrag.current = null;
-              if (moved) onResizeHeader(size);
-            }}
-            onLostPointerCapture={(event) => {
-              if (headerDrag.current?.pointerId !== event.pointerId) return;
-              headerDrag.current = null;
-              onDraft(null);
-            }}
-            onKeyDown={(event) => {
-              const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-              if (!delta) return;
-              event.preventDefault();
-              const { width, height } = layout.headerBox;
-              const step = event.shiftKey ? 64 : 16;
-              onResizeHeader(delta[0] ? { width: width + delta[0] * step } : { height: height + delta[1] * step });
-            }}
-          >
-            <MoveDiagonal className="h-4 w-4" aria-hidden="true" />
-          </button>
+          {resizeHandle('header', layout.headerBox, 'Resize report banner')}
+          {layout.legendBox && resizeHandle('legend-size', layout.legendBox, 'Resize map legend')}
           {editArea && (
             <div
               className="absolute z-20 w-64 max-w-[94%] rounded-lg border border-emerald-500 bg-white p-2 shadow-lg dark:bg-slate-900"

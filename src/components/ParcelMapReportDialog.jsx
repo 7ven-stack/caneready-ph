@@ -170,8 +170,9 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const dialogRef = useRef(null);
   const photoInputRef = useRef(null);
   const requestRef = useRef(null);
+  const shareButtonRef = useRef(null);
   const { draft, update, ready, status: draftStatus, travel, canUndo, canRedo } = useMapReportDraft(report);
-  const { photos, excludedPlots, dirtyTextFields, photoPlacements, legendCenter, headerSize, width, dpi,
+  const { photos, excludedPlots, dirtyTextFields, photoPlacements, legendCenter, legendSize, headerSize, width, dpi,
     arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
   const plotAppearance = draft.plotAppearance ?? DEFAULT_PLOT_APPEARANCE;
   const [thumbnails, setThumbnails] = useState([]);
@@ -181,6 +182,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [panel, setPanel] = useState('settings');
   const [showComment, setShowComment] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [selection, setSelection] = useState([]);
   const [layoutDraft, setLayoutDraft] = useState(null);
   const [swapSource, setSwapSource] = useState(null);
@@ -210,7 +213,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   }, []);
 
   useEffect(() => setSavedAs(''), [preview, dirtyTextFields, excludedPlots, arrows, photoPlacements,
-    legendCenter, headerSize, plotAppearance, plotStyles, plotOrder, transforms]);
+    legendCenter, legendSize, headerSize, plotAppearance, plotStyles, plotOrder, transforms]);
 
   useEffect(() => {
     const urls = photos.map((file) => ({ name: file.name, url: URL.createObjectURL(file) }));
@@ -274,12 +277,12 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
 
   // Opens the system "Save as" dialog so the user picks the folder and file name.
   // The browser remembers the last folder used for this dialog.
-  async function saveReport() {
+  async function saveReport(pickLocation = canPickLocation) {
     if (!canSave) return;
     setSaving(true);
     setError('');
     try {
-      const handle = canPickLocation ? await window.showSaveFilePicker({
+      const handle = pickLocation ? await window.showSaveFilePicker({
         id: 'parcel-report',
         startIn: 'downloads',
         suggestedName: downloadName,
@@ -373,9 +376,18 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
 
   function resetLayout() {
     update({ photoPlacements: new Map(photos.map((file, slot) => [file, { slot }])),
-      legendCenter: null, headerSize: null, arrows: {}, transforms: {}, plotOrder: [] });
+      legendCenter: null, legendSize: null, headerSize: null, arrows: {}, transforms: {}, plotOrder: [] });
     setLayoutDraft(null);
     setSwapSource(null);
+  }
+
+  function resizeReportBox({ index, size, center }) {
+    setLayoutDraft(null);
+    if (index === 'legend-size') {
+      update({ legendSize: size, legendCenter: center });
+    } else {
+      update((current) => ({ headerSize: { ...current.headerSize, ...size } }));
+    }
   }
 
   function updatePlotStyle(patch) {
@@ -419,22 +431,25 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     </div>;
   }
 
-  async function shareReport() {
-    if (!canSave) return;
-    setSaving(true);
+  function closeShare() {
+    setShowShare(false);
+    shareButtonRef.current?.focus();
+  }
+
+  async function copyReport() {
+    if (!canSave || !canCopyPng || copying) return;
+    closeShare();
+    setCopying(true);
     setError('');
+    const png = Promise.resolve().then(() => preview.prepared.render(null, previewLayout));
     try {
-      const blob = await preview.prepared.render(null, previewLayout);
-      const file = new File([blob], downloadName, { type: 'image/png' });
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: reportTitle[0] });
-      else if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        setSavedAs('clipboard');
-      } else setError('Sharing is unavailable here. Save the PNG to share it.');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      setSavedAs('clipboard');
     } catch (err) {
-      if (err.name !== 'AbortError') setError('Could not share the PNG. Save it to share it manually.');
+      void png.catch(() => {});
+      if (err.name !== 'AbortError') setError('Could not copy the image. Download the PNG to share it.');
     } finally {
-      setSaving(false);
+      setCopying(false);
     }
   }
 
@@ -474,23 +489,25 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     transforms: layoutDraft?.index === 'transform'
       ? { ...transforms, [layoutDraft.id]: layoutDraft.transform } : transforms,
     headerSize: layoutDraft?.index === 'header' ? { ...headerSize, ...layoutDraft.size } : headerSize,
+    legendSize: layoutDraft?.index === 'legend-size' ? layoutDraft.size : legendSize,
     placements: preview.photos.map((file, index) => {
       const placement = photoPlacements.get(file) ?? { slot: index };
       return layoutDraft?.index === index ? { ...placement, center: layoutDraft.center } : placement;
     }),
-    legendCenter: layoutDraft?.index === 'legend' ? layoutDraft.center : legendCenter,
+    legendCenter: layoutDraft?.index === 'legend' || layoutDraft?.index === 'legend-size' ? layoutDraft.center : legendCenter,
     arrows: preview.photos.map((_, index) => {
       if (layoutDraft?.index === 'arrow' && layoutDraft.position === index) return layoutDraft.arrow;
       const arrow = arrows[index];
       return arrow && (layoutDraft?.index === index ? { ...arrow, attachToPhoto: true } : arrow);
     }),
-  }), [preview, reportCustomText, photoPlacements, legendCenter, headerSize, layoutDraft, arrows, plotAppearance, plotIds, plotStyles, plotOrder, transforms]);
+  }), [preview, reportCustomText, photoPlacements, legendCenter, legendSize, headerSize, layoutDraft, arrows, plotAppearance, plotIds, plotStyles, plotOrder, transforms]);
   const reportTitle = getMapReportTitle(selectedParcels);
   const fileTitle = [reportCustomText.title, reportCustomText.subtitle].join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
   const downloadName = fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png';
   const downloadLabel = canPickLocation ? 'Save PNG as…' : 'Download PNG';
   const previewReady = Boolean(preview && !isPreviewDirty);
   const canSave = previewReady && !working && !saving && !layoutDraft;
+  const canCopyPng = typeof ClipboardItem !== 'undefined' && Boolean(navigator.clipboard?.write);
   const saveStatus = saving ? 'Rendering high-res PNG…'
     : working ? 'Generating preview…'
     : isPreviewDirty ? 'Settings changed — preview needs refresh'
@@ -512,7 +529,10 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     <dialog
       ref={dialogRef}
       onCancel={(event) => {
-        if (showComment) {
+        if (showShare) {
+          event.preventDefault();
+          closeShare();
+        } else if (showComment) {
           event.preventDefault();
           setShowComment(false);
         } else if (isFullscreen) {
@@ -565,8 +585,9 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             <button type="button" onClick={resetLayout} disabled={!preview || working || saving || !!layoutDraft} className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-800 disabled:opacity-40 dark:text-emerald-300 ${focusRing}`}><RotateCcw className="h-4 w-4" /> Reset layout</button>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button type="button" aria-label="Comment" title="Comment" aria-expanded={showComment} disabled={!ready} onClick={() => setShowComment(!showComment)} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><MessageSquare className="h-4 w-4" /><span className="hidden xl:inline">Comment</span></button>
-            <button type="button" aria-label="Share" title="Share PNG" disabled={!canSave} onClick={shareReport} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><Share2 className="h-4 w-4" /><span className="hidden xl:inline">Share</span></button>
+            <button type="button" aria-label="Comment" title="Comment" aria-expanded={showComment} disabled={!ready} onClick={() => { setShowShare(false); setShowComment(!showComment); }} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><MessageSquare className="h-4 w-4" /><span className="hidden xl:inline">Comment</span></button>
+            <button ref={shareButtonRef} type="button" aria-label="Share" title="Share PNG" aria-expanded={showShare} aria-controls={showShare ? 'report-share-options' : undefined}
+              disabled={!canSave} onClick={() => { setShowComment(false); setShowShare(!showShare); }} className={iconButton + ' xl:flex xl:gap-1.5 xl:px-2 xl:text-xs'}><Share2 className="h-4 w-4" /><span className="hidden xl:inline">Share</span></button>
             <button type="button" onClick={toggleFullscreen} title={fullscreenLabel} aria-label={fullscreenLabel} className={`${iconButton} h-11 w-11`}>
               <FullscreenIcon className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -574,6 +595,20 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
+          {showShare && <div id="report-share-options" role="group" aria-label="Share PNG"
+            onBlur={(event) => {
+              if (event.relatedTarget !== shareButtonRef.current && !event.currentTarget.contains(event.relatedTarget)) setShowShare(false);
+            }}
+            className="absolute right-3 top-full z-40 w-64 max-w-[calc(100%_-_1.5rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Share PNG</h3>
+              <button type="button" autoFocus aria-label="Close share options" onClick={closeShare} className={iconButton}><X className="h-4 w-4" aria-hidden="true" /></button>
+            </div>
+            <div className="grid gap-2">
+              {canCopyPng && <button type="button" disabled={!canSave || copying} onClick={copyReport} className={button + secondaryButton}>{copying ? 'Copying PNG…' : 'Copy PNG'}</button>}
+              <button type="button" disabled={!canSave} onClick={() => { closeShare(); void saveReport(false); }} className={button + primaryButton}>Download PNG</button>
+            </div>
+          </div>}
           {showComment && <div className="absolute right-3 top-full z-40 w-72 max-w-[calc(100%_-_1.5rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <label className="block space-y-2 text-xs font-semibold">Draft comment
               <textarea autoFocus rows={3} value={comment} onChange={(event) => update({ comment: event.target.value }, 'comment')} className="block w-full rounded-md border border-slate-300 bg-transparent p-2 text-sm dark:border-slate-700" />
@@ -783,10 +818,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                             setLayoutDraft(null);
                           }}
                           renderPlotTools={renderPlotTools}
-                          onResizeHeader={(size) => {
-                            update((current) => ({ headerSize: { ...current.headerSize, ...size } }));
-                            setLayoutDraft(null);
-                          }}
+                          onResize={resizeReportBox}
                           interactive={!working && !saving && !isPreviewDirty}
                         >
                           {previewLayout.arrows.length > 0 && <ArrowEditor arrows={previewLayout.arrows} onMove={moveArrow}
@@ -841,7 +873,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             <button type="submit" form="parcel-report-form" disabled={!ready || working || saving} className={button + ' min-w-0 flex-1 sm:flex-none' + (previewReady ? secondaryButton : primaryButton)}>
               <GenerateIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> {generateLabel}
             </button>
-            <button type="button" disabled={!canSave} onClick={saveReport} className={canSave ? downloadClass : button + ' min-w-0 flex-1 bg-slate-100 text-slate-400 disabled:opacity-100 sm:flex-none dark:bg-slate-800 dark:text-slate-500'}>
+            <button type="button" disabled={!canSave} onClick={() => void saveReport()} className={canSave ? downloadClass : button + ' min-w-0 flex-1 bg-slate-100 text-slate-400 disabled:opacity-100 sm:flex-none dark:bg-slate-800 dark:text-slate-500'}>
               <Download className="h-4 w-4 shrink-0" aria-hidden="true" /> {downloadLabel}
             </button>
           </div>
