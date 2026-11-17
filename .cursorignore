@@ -1,0 +1,12 @@
+/node_modules/
+/dist/
+/legacy-scripts/
+/src/data/
+/public/
+package-lock.json
+.env*
+*.bak*
+*.geojson
+*.kml
+*.csv
+*.sql

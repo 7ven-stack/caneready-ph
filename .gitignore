@@ -1,7 +1,6 @@
 ﻿node_modules/
 dist/
-.env
-.env.*
+.env*
 .codex-remote-attachments/
 1-1000045038.jpg
 .vercel/
