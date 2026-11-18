@@ -436,6 +436,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     planter: row.planter,
     contactNumber,
     association,
+    projectType: (row.project_type ?? row.projectType ?? labelPos?.project_type) === 'monitoring' ? 'monitoring' : 'harvest',
     barangay,
     city,
     sector: row.sector || `${city} (${barangay})`,
@@ -642,6 +643,7 @@ export async function fetchSavedLotRegistration(id, signal) {
 
 export async function createFarmLot(newLot, client = supabase) {
   const scope = getLotStorageScope();
+  const { projectType: currentProjectMode, ...registration } = newLot;
   let supabaseError = null;
   const todayIso = new Date().toISOString().split('T')[0];
   let finalId = nextAvailableLotId(newLot.id);
@@ -654,6 +656,7 @@ export async function createFarmLot(newLot, client = supabase) {
     lng: Number(newLot.longitude) || 123.0145,
     contactNumber: newLot.contactNumber || '',
     association: newLot.association || 'APSSI',
+    project_type: currentProjectMode || 'harvest',
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
     tonsNetCane: toOptionalNumber(newLot.tonsNetCane),
@@ -751,11 +754,15 @@ export async function createFarmLot(newLot, client = supabase) {
     return { ok: false, id: finalId, error: supabaseError || 'Failed to save lot', source: 'Supabase Cloud DB' };
   }
 
+  if (currentProjectMode === 'monitoring') {
+    return { ok: false, id: finalId, error: 'Connect to Supabase to sync Crop Monitoring lots.' };
+  }
+
   try {
     const res = await fetchWithTimeout('/lots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...newLot, id: finalId }),
+      body: JSON.stringify({ ...registration, id: finalId }),
     });
     if (res.ok) {
       if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);
@@ -780,6 +787,7 @@ export async function createFarmLot(newLot, client = supabase) {
 
 export async function updateLotDetails(lotId, updates, write = {}) {
   const { client = supabase, expectedVersion } = write;
+  const { projectType: currentProjectMode, ...fallbackUpdates } = updates;
   let supabaseError = null;
   const normalizedEntries = normalizeHarvestEntries(updates.harvestEntries);
 
@@ -788,6 +796,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
     lng: Number(updates.longitude) || 123.0145,
     contactNumber: updates.contactNumber || '',
     association: updates.association || 'APSSI',
+    project_type: currentProjectMode || 'harvest',
     barangay: updates.barangay || '',
     city: updates.city || 'Silay City',
     tonsNetCane: toOptionalNumber(updates.tonsNetCane),
@@ -867,7 +876,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
     const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updates),
+      body: JSON.stringify(fallbackUpdates),
     });
     if (res.ok) {
       return { ok: true, error: null, source: 'Express API Server' };
@@ -896,6 +905,7 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     lng: Number(longitude) || 123.0145,
     contactNumber: existingLot?.contactNumber || '',
     association: existingLot?.association || 'APSSI',
+    project_type: existingLot?.projectType || 'harvest',
     barangay: existingLot?.barangay || '',
     city: existingLot?.city || 'Silay City',
     tonsNetCane: toOptionalNumber(existingLot?.tonsNetCane),

@@ -81,6 +81,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [associationFilter, setAssociationFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('harvestDate');
   const [viewMode, setViewMode] = useState('table');
+  const [projectMode, setProjectMode] = useState('harvest');
   const [density, setDensity] = useState('compact');
   const [pageSize, setPageSize] = useState('ALL');
   const [isMergeMode, setIsMergeMode] = useState(false);
@@ -275,6 +276,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     return lots
       .filter((lot) => !absorbedIds.has(String(lot.id)))
+      .filter((lot) => (lot.projectType || 'harvest') === projectMode)
       .map((lot) => {
         const normalizedAssoc =
           String(lot.association || '').toLowerCase() === 'independent'
@@ -305,7 +307,7 @@ export default function App({ session, user, isReadOnly = false }) {
           pendingSync: Boolean(lot.pendingSync || pendingLotIds.has(lot.id)),
         };
       });
-  }, [pendingLotIds, harvestDay]);
+  }, [pendingLotIds, harvestDay, projectMode]);
 
   const evaluatedLots = useMemo(() => evaluateLots(rawLots), [evaluateLots, rawLots]);
 
@@ -393,12 +395,13 @@ export default function App({ session, user, isReadOnly = false }) {
     [isReadOnly, notifyReadOnly]
   );
 
-  const handleAddLot = async (newLot) => {
+  const handleAddLot = async (registration) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
 
+    const newLot = { ...registration, projectType: projectMode };
     const tempId = newLot.id;
     if (Array.isArray(newLot.multiCoordinates) && newLot.multiCoordinates.length > 1) {
       saveMultiPolygonsForLot(tempId, newLot.multiCoordinates);
@@ -460,12 +463,13 @@ export default function App({ session, user, isReadOnly = false }) {
     return { ...res, id: finalId };
   };
 
-  const handleBatchAddLots = async (newLots = []) => {
+  const handleBatchAddLots = async (registrations = []) => {
     if (isReadOnly) {
       notifyReadOnly();
       return;
     }
-    if (!Array.isArray(newLots) || newLots.length === 0) return;
+    if (!Array.isArray(registrations) || registrations.length === 0) return;
+    const newLots = registrations.map((lot) => ({ ...lot, projectType: projectMode }));
 
     for (const lot of newLots) {
       if (Array.isArray(lot.multiCoordinates) && lot.multiCoordinates.length > 1) {
@@ -550,6 +554,7 @@ export default function App({ session, user, isReadOnly = false }) {
     const updatedFields = {
       ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
       ...incomingFields,
+      projectType: currentLot?.projectType || 'harvest',
     };
 
     setRawLots((prev) =>
@@ -642,6 +647,18 @@ export default function App({ session, user, isReadOnly = false }) {
       setSelectedLotId(null);
     }
     setIsMergeMode(!isMergeMode);
+  };
+
+  const handleProjectModeChange = (mode) => {
+    if (mode === projectMode) return;
+    openLotRequest.current += 1;
+    setSelectedLotId(null);
+    setMapFocusedLotId(null);
+    setScheduleModalLotId(null);
+    setIsMergeMode(false);
+    setMergeSelectedIds([]);
+    setMergePrimaryId('');
+    setProjectMode(mode);
   };
 
   const handleViewModeChange = useCallback((mode) => {
@@ -930,7 +947,9 @@ export default function App({ session, user, isReadOnly = false }) {
       return { ok: false, error: 'Read-only account' };
     }
 
-    const existingLot = evaluatedLots.find((l) => l.id === lotId) || null;
+    const existingLot = evaluatedLots.find((l) => l.id === lotId)
+      || rawLots.find((l) => l.id === lotId)
+      || null;
     if (existingLot && hasLotCuts(existingLot)) {
       const error = 'Reset the parcel cuts before reshaping its boundary.';
       showToast('warning', 'Restore Parcel Cuts First', error);
@@ -983,6 +1002,9 @@ export default function App({ session, user, isReadOnly = false }) {
           areaHa: newAreaHa,
           latitude: newLat,
           longitude: newLng,
+          existingLot: {
+            projectType: existingLot?.projectType,
+          },
         },
         lastError: res.error,
       });
@@ -1193,6 +1215,9 @@ export default function App({ session, user, isReadOnly = false }) {
         onToggleDarkMode={toggleDarkMode}
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
+        projectMode={projectMode}
+        setProjectMode={handleProjectModeChange}
+        isProjectSwitchDisabled={isMerging || isSplittingPlot}
         lots={evaluatedLots}
         onQuickScheduleCut={handleQuickScheduleCut}
         onSelectLot={openLotDetails}
