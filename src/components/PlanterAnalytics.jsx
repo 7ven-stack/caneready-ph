@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, ChevronDown, ChevronRight, Layers, Scale, Search } from 'lucide-react';
-import { getTableLotProduction, summarizeTableLotProduction } from '../utils/caneCalculations';
+import { ArrowDown, ArrowUp, BarChart3, ChevronDown, ChevronRight, Layers, Scale, Search } from 'lucide-react';
+import { formatHarvestDateReadable, getHarvestSeasonPacing, getHarvestWeeklyTrends, getTableLotProduction, summarizeTableLotProduction } from '../utils/caneCalculations';
 import AnalyticsSelect from './AnalyticsSelect';
 import './PlanterAnalytics.css';
 
@@ -18,6 +18,12 @@ const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outl
 const DIRECTORY_GRID = 'items-center gap-x-3 px-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]';
 const NUMBER_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 });
 const TWO_DECIMAL_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 2 });
+const TREND_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const ASSOCIATION_SAMPLE = [
+  { name: 'APSSI', value: 1.64 },
+  { name: 'AHSSI', value: 1.53 },
+  { name: 'APP-NEG', value: 1.41 },
+];
 
 function groupLotsByPlanter(lots) {
   const groups = new Map();
@@ -54,17 +60,59 @@ function formatMetric(value, metric) {
   return [formatter.format(value), metric.unit].filter(Boolean).join(' ');
 }
 
+function renderDirectoryMetric(value, metric) {
+  if (value == null && metric.key !== 'totalHa') {
+    return <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">Pending</span>;
+  }
+  return formatMetric(value, metric);
+}
+
 function comparePlanters(a, b, metric) {
   const byName = () => a.planter.localeCompare(b.planter);
   return metric === 'name' ? byName() : ((b[metric] ?? -1) - (a[metric] ?? -1)) || byName();
 }
 
+function RankingBars({ items, metric }) {
+  const leader = items[0].value;
+  return (
+    <ol className="grid gap-2.5 border-t border-dashed border-stone-200 pt-3 dark:border-slate-800">
+      {items.map(({ name, value, key }, index) => (
+        <li key={key ?? name}>
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="min-w-0 break-words font-medium text-slate-700 dark:text-slate-200">
+              <span aria-hidden="true" className="mr-2 inline-block min-w-3 tabular-nums text-slate-500 dark:text-slate-400">{index + 1}</span>
+              {name}
+            </span>
+            <strong className="shrink-0 font-semibold tabular-nums text-slate-900 dark:text-white">{formatMetric(value, metric)}</strong>
+          </div>
+          <div aria-hidden="true" className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+            <div className={metric.color + ' h-full rounded-full'} style={{ width: `${leader > 0 ? 100 * value / leader : 0}%` }} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function WeeklyTrend({ change }) {
+  const TrendIcon = change < 0 ? ArrowDown : ArrowUp;
+  const color = change > 0 ? 'text-emerald-700 dark:text-emerald-300'
+    : change < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-slate-500 dark:text-slate-400';
+  return (
+    <span title="Last 7 completed days vs. the previous 7 days, from harvest logs" className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap tabular-nums ${color}`}>
+      {change !== null && change !== 0 && <TrendIcon className="h-3.5 w-3.5" aria-hidden="true" />}
+      {change === null ? 'No trend yet' : `${TREND_FORMAT.format(change)}% wk/wk`}
+    </span>
+  );
+}
+
 function HarvestAreaChart({ totalHa, cutHa }) {
   const percent = totalHa > 0 ? Math.min(100, (100 * cutHa) / totalHa) : 0;
   const remainingHa = Math.max(0, totalHa - cutHa);
+  const { dailyHa, completionDay } = getHarvestSeasonPacing(cutHa, remainingHa);
 
   return (
-    <section className={PANEL + ' planter-analytics-area p-4'} aria-labelledby="analytics-harvest-area">
+    <section className={PANEL + ' planter-analytics-area p-4 lg:!min-h-[14rem]'} aria-labelledby="analytics-harvest-area">
       <h2 id="analytics-harvest-area" className="shrink-0 text-sm font-semibold text-slate-900 dark:text-white">Harvested area</h2>
       {totalHa > 0 ? (
         <div className="planter-analytics-area-body mt-3 flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
@@ -99,6 +147,21 @@ function HarvestAreaChart({ totalHa, cutHa }) {
       ) : (
         <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">No field area has been recorded for these lots.</p>
       )}
+      <div className="mt-3 shrink-0 border-t border-stone-200 pt-3 dark:border-slate-800">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Harvest Season Pacing</h3>
+        <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1">
+          <div>
+            <dt className="text-xs text-slate-600 dark:text-slate-400">Daily pace</dt>
+            <dd className="text-sm font-medium tabular-nums text-slate-800 dark:text-slate-200">{dailyHa === null ? 'No pace yet' : `${TWO_DECIMAL_FORMAT.format(dailyHa)} ha/day`}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-600 dark:text-slate-400">Est. completion</dt>
+            <dd className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              {completionDay ? formatHarvestDateReadable(completionDay) : totalHa > 0 && remainingHa === 0 ? 'Complete' : 'No estimate yet'}
+            </dd>
+          </div>
+        </dl>
+      </div>
     </section>
   );
 }
@@ -139,6 +202,7 @@ export default function PlanterAnalytics({
     }
     return { totalHa, cutHa };
   }, [scopedLots]);
+  const weeklyTrends = useMemo(() => getHarvestWeeklyTrends(scopedLots), [scopedLots]);
   const totals = useMemo(() => {
     const totals = { totalHa: null, cutHa: 0 };
     for (const group of groups) {
@@ -216,11 +280,13 @@ export default function PlanterAnalytics({
               <dl className="grid shrink-0 gap-2 sm:grid-cols-3">
                 {METRICS.map(({ icon: Icon, ...item }) => (
                   <div key={item.key} className={PANEL + ' px-3.5 py-3 sm:px-4'}>
-                    <dt className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <dt className="flex min-h-[1.625rem] items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                       {item.label}
-                      <span className="rounded-md bg-emerald-50 p-1.5 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
+                      {item.key === 'totalHa' ? (
+                        <span className="rounded-md bg-emerald-50 p-1.5 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                      ) : <WeeklyTrend change={weeklyTrends[item.key]} />}
                     </dt>
                     <dd className="mt-1 break-words text-2xl font-semibold tracking-tight text-slate-950 tabular-nums dark:text-white">
                       {formatMetric(totals[item.key], item)}
@@ -230,35 +296,26 @@ export default function PlanterAnalytics({
                 ))}
               </dl>
 
-              <div className="planter-analytics-panels grid items-start gap-2.5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                <div className="planter-analytics-charts flex min-w-0 flex-col gap-2.5">
-                  <section className={PANEL + ' planter-analytics-ranking shrink-0 space-y-3 p-4'} aria-labelledby="planter-ranking-title">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 id="planter-ranking-title" className="text-sm font-semibold text-slate-900 dark:text-white">Top 5 planters</h2>
-                      <AnalyticsSelect label="Ranking metric" className="max-w-full" value={rankMetric} options={METRIC_OPTIONS} onChange={setRankMetric} />
-                    </div>
-                    {ranking.length ? (
-                      <ol className="grid gap-2.5 border-t border-dashed border-stone-200 pt-3 dark:border-slate-800">
-                        {ranking.map((group, index) => (
-                          <li key={group.key}>
-                            <div className="flex items-baseline justify-between gap-3 text-xs">
-                              <span className="min-w-0 break-words font-medium text-slate-700 dark:text-slate-200">
-                                <span aria-hidden="true" className="mr-2 inline-block min-w-3 tabular-nums text-slate-500 dark:text-slate-400">{index + 1}</span>
-                                {group.planter}
-                              </span>
-                              <strong className="shrink-0 font-semibold tabular-nums text-slate-900 dark:text-white">{formatMetric(group[rankMetric], metric)}</strong>
-                            </div>
-                            <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
-                              <div
-                                className={metric.color + ' h-full rounded-full'}
-                                style={{ width: `${ranking[0][rankMetric] > 0 ? (100 * group[rankMetric]) / ranking[0][rankMetric] : 0}%` }}
-                              />
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    ) : <p className="text-sm text-slate-600 dark:text-slate-400">No figures available for this metric.</p>}
-                  </section>
+              <div className="planter-analytics-panels grid items-start gap-2.5 lg:grid-cols-2">
+                <div className="planter-analytics-charts flex min-w-0 flex-col gap-2.5 lg:overflow-y-auto">
+                  <div className="grid shrink-0 gap-2.5 sm:grid-cols-2">
+                    <section className={PANEL + ' planter-analytics-ranking space-y-3 p-4'} aria-labelledby="planter-ranking-title">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 id="planter-ranking-title" className="text-sm font-semibold text-slate-900 dark:text-white">Top 5 planters</h2>
+                        <AnalyticsSelect label="Ranking metric" className="max-w-full" value={rankMetric} options={METRIC_OPTIONS} onChange={setRankMetric} />
+                      </div>
+                      {ranking.length ? (
+                        <RankingBars items={ranking.map((group) => ({ key: group.key, name: group.planter, value: group[rankMetric] }))} metric={metric} />
+                      ) : <p className="text-sm text-slate-600 dark:text-slate-400">No figures available for this metric.</p>}
+                    </section>
+                    <section className={PANEL + ' planter-analytics-ranking space-y-3 p-4'} aria-labelledby="association-ranking-title">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <h2 id="association-ranking-title" className="text-sm font-semibold text-slate-900 dark:text-white">Top associations by yield (LKG/TC)</h2>
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">Sample data</span>
+                      </div>
+                      <RankingBars items={ASSOCIATION_SAMPLE} metric={{ ...METRICS[2], color: METRICS[0].color }} />
+                    </section>
+                  </div>
                   <HarvestAreaChart {...harvestArea} />
                 </div>
 
@@ -314,8 +371,8 @@ export default function PlanterAnalytics({
                         {directory.slice(0, limit).map((group) => {
                           const isOpen = openPlanter === group.key;
                           return (
-                            <li key={group.key}>
-                              <div className={DIRECTORY_GRID + ' grid pb-2.5 sm:py-1 hover:bg-stone-50/60 dark:hover:bg-slate-800/40'}>
+                            <li key={group.key} className={isOpen ? 'bg-emerald-50/60 dark:bg-emerald-950/30' : undefined}>
+                              <div className={DIRECTORY_GRID + ' grid pb-2.5 sm:py-1' + (isOpen ? '' : ' hover:bg-stone-50/60 dark:hover:bg-slate-800/40')}>
                                 <button
                                   type="button"
                                   aria-expanded={isOpen}
@@ -334,13 +391,13 @@ export default function PlanterAnalytics({
                                   {METRICS.map((item) => (
                                     <div key={item.key} className="min-w-0">
                                       <dt className="text-[11px] text-slate-600 sm:sr-only dark:text-slate-400">{item.label}</dt>
-                                      <dd className="break-words text-xs font-semibold tabular-nums text-slate-900 dark:text-white">{formatMetric(group[item.key], item)}</dd>
+                                      <dd className="break-words text-xs font-semibold tabular-nums text-slate-900 dark:text-white">{renderDirectoryMetric(group[item.key], item)}</dd>
                                     </div>
                                   ))}
                                 </dl>
                               </div>
                               {isOpen && (
-                                <ul className="grid gap-2 border-t border-slate-100 bg-slate-50 p-3 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950/50">
+                                <ul className="grid gap-2 border-t border-emerald-100 p-3 sm:grid-cols-2 dark:border-emerald-900/50">
                                   {group.lots.map((lot) => {
                                     const { tonsNetCane, lkgTc } = getTableLotProduction(lot);
                                     return (
@@ -350,8 +407,8 @@ export default function PlanterAnalytics({
                                             <span className="block text-sm font-semibold text-slate-900 dark:text-white">{lot.hacienda || lot.id}</span>
                                             <span className="block text-xs text-slate-600 dark:text-slate-400">{[lot.barangay, lot.city].filter(Boolean).join(', ')}</span>
                                             <span className="mt-1 flex flex-wrap gap-x-2 text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                                              <span>Net cane {formatMetric(tonsNetCane, METRICS[1])}</span>
-                                              <span>LKG/TC {formatMetric(lkgTc, METRICS[2])}</span>
+                                              <span>Net cane {renderDirectoryMetric(tonsNetCane, METRICS[1])}</span>
+                                              <span>LKG/TC {renderDirectoryMetric(lkgTc, METRICS[2])}</span>
                                             </span>
                                           </span>
                                           <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-slate-600 dark:text-slate-300">

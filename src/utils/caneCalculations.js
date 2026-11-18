@@ -236,6 +236,42 @@ export function getHarvestDay(date = new Date()) {
   return harvestDayFormatter.format(date);
 }
 
+export function getHarvestSeasonPacing(harvestedHa, remainingHa, referenceDate = new Date()) {
+  const day = getHarvestDay(referenceDate);
+  const year = Number(day.slice(0, 4));
+  const seasonYear = Number(day.slice(5, 7)) < 9 ? year - 1 : year;
+  const today = Date.parse(day);
+  const elapsedDays = (today - Date.UTC(seasonYear, 8, 1)) / MS_PER_DAY;
+  const dailyHa = harvestedHa > 0 && elapsedDays > 0 ? harvestedHa / elapsedDays : null;
+  const completionDay = dailyHa && remainingHa > 0
+    ? new Date(today + Math.ceil(remainingHa / dailyHa) * MS_PER_DAY).toISOString().slice(0, 10)
+    : null;
+  return { dailyHa, completionDay };
+}
+
+export function getHarvestWeeklyTrends(lots, referenceDate = new Date()) {
+  const today = Date.parse(getHarvestDay(referenceDate));
+  const lastWeek = today - 7 * MS_PER_DAY;
+  const twoWeeksAgo = today - 14 * MS_PER_DAY;
+  const recent = [];
+  const previous = [];
+
+  for (const lot of lots) {
+    for (const entry of normalizeHarvestEntries(lot.harvestEntries)) {
+      if (!isHarvestDay(entry.date)) continue;
+      const day = Date.parse(entry.date);
+      if (day >= lastWeek && day < today) recent.push(entry);
+      else if (day >= twoWeeksAgo && day < lastWeek) previous.push(entry);
+    }
+  }
+
+  const current = summarizeTableLotProduction(recent);
+  const prior = summarizeTableLotProduction(previous);
+  const change = (key) => current[key] !== null && prior[key] > 0
+    ? (100 * (current[key] - prior[key])) / prior[key] : null;
+  return { totalTons: change('totalTons'), lkgTc: change('lkgTc') };
+}
+
 function isHarvestTimestamp(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 }
