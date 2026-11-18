@@ -8,7 +8,7 @@ import {
   harvestPayloadFromPicker,
   PLANTER_ASSOCIATIONS as ASSOCIATION_NAMES,
 } from '../utils/caneCalculations';
-import { fetchSavedLotRegistration, getAllKnownLotIds } from '../services/lotService';
+import { fetchSavedLotRegistration, getAllKnownLotIds, MILLING_DESTINATIONS } from '../services/lotService';
 import { findSavedLotMatches } from '../utils/savedLotMatches.js';
 import { buildHaciendaDirectory, haciendaKey, matchParcelLocation } from '../utils/parcelLocation.js';
 
@@ -252,13 +252,15 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
   );
 }
 
+const EMPTY_REGISTRATION_LOTS = [];
+
 export function RegisterLotModal({
   isOpen,
   onClose,
   onAddLot,
   onSaveSavedLot,
   initialSavedLot = null,
-  existingLots = [],
+  existingLots = EMPTY_REGISTRATION_LOTS,
   initialCoordinates = null,
   initialAreaHa = null,
   hasLotGeometry = false,
@@ -268,6 +270,7 @@ export function RegisterLotModal({
   const [planter, setPlanter] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [association, setAssociation] = useState('APSSI');
+  const [millingDestination, setMillingDestination] = useState('HPCO');
   const [hacienda, setHacienda] = useState('');
   const [barangay, setBarangay] = useState('');
   const [city, setCity] = useState('');
@@ -325,6 +328,9 @@ export function RegisterLotModal({
     if (!dirty.current.has('planter')) setPlanter(source?.planter ?? '');
     if (!dirty.current.has('contact')) setContactNumber(source?.contactNumber === 'Not provided' ? '' : source?.contactNumber ?? '');
     if (!dirty.current.has('association')) setAssociation(source?.association || 'APSSI');
+    if (!dirty.current.has('millingDestination')) {
+      setMillingDestination(MILLING_DESTINATIONS.includes(source?.millingDestination) ? source.millingDestination : 'HPCO');
+    }
   }
 
   function selectSavedLot(lot) {
@@ -503,6 +509,7 @@ export function RegisterLotModal({
         planter: planter.trim(),
         contactNumber: contactNumber.trim() || 'Not provided',
         association,
+        millingDestination,
       };
       if (savedId) {
         const result = await onSaveSavedLot(savedId, planterDetails);
@@ -641,7 +648,7 @@ export function RegisterLotModal({
               <p>Saved planter loaded. Please confirm or update the planter details.</p>
             </div>
           ))}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
               <label htmlFor="register-planter" className={LABEL_CLASS}>Planter Full Name *</label>
               <input
@@ -681,6 +688,15 @@ export function RegisterLotModal({
                     {assoc.label}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="register-milling-destination" className={LABEL_CLASS}>Milling Destination *</label>
+              <select id="register-milling-destination" required value={millingDestination}
+                onChange={(e) => { dirty.current.add('millingDestination'); setMillingDestination(e.target.value); }}
+                className={`${INPUT_CLASS} font-semibold`}>
+                {MILLING_DESTINATIONS.map((destination) => <option key={destination} value={destination}>{destination}</option>)}
               </select>
             </div>
           </div>

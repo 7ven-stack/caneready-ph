@@ -553,6 +553,7 @@ export default function App({ session, user, isReadOnly = false }) {
     const currentLot = rawLots.find((lot) => lot.id === lotId);
     const updatedFields = {
       ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
+      ...(currentLot?.millingDestination ? { millingDestination: currentLot.millingDestination } : {}),
       ...incomingFields,
       projectType: currentLot?.projectType || 'harvest',
     };
@@ -1003,6 +1004,7 @@ export default function App({ session, user, isReadOnly = false }) {
           latitude: newLat,
           longitude: newLng,
           existingLot: {
+            millingDestination: existingLot?.millingDestination,
             projectType: existingLot?.projectType,
           },
         },

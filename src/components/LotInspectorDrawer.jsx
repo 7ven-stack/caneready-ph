@@ -32,7 +32,7 @@ import {
   getHarvestDay,
   getHarvestTracker,
 } from '../utils/caneCalculations';
-import { hasLotCuts } from '../services/lotService';
+import { hasLotCuts, MILLING_DESTINATIONS } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
@@ -296,6 +296,7 @@ export default function LotInspectorDrawer({
     planter: '',
     contactNumber: '',
     association: 'APSSI',
+    millingDestination: '',
     hacienda: '',
     barangay: '',
     city: 'Silay City',
@@ -337,6 +338,7 @@ export default function LotInspectorDrawer({
         planter: lot.planter || '',
         contactNumber: lot.contactNumber === 'Not provided' ? '' : lot.contactNumber || '',
         association: lot.association || 'APSSI',
+        millingDestination: lot.millingDestination || lot.milling_destination || '',
         hacienda: lot.hacienda || '',
         barangay: lot.barangay || '',
         city: lot.city || 'Silay City',
@@ -579,6 +581,7 @@ export default function LotInspectorDrawer({
       planter: editForm.planter.trim() || renderedLot.planter,
       contactNumber: editForm.contactNumber.trim(),
       association: editForm.association.trim() || 'APSSI',
+      millingDestination: editForm.millingDestination || null,
       hacienda,
       barangay,
       city,
@@ -1258,6 +1261,9 @@ export default function LotInspectorDrawer({
                     )}
                   </Row>
                   <Row label="Association" readOnly={isReadOnly}>{renderedLot.association || '—'}</Row>
+                  <Row label="Milling destination" readOnly={isReadOnly}>
+                    {renderedLot.millingDestination || renderedLot.milling_destination || 'Not specified'}
+                  </Row>
                 </dl>
               </Section>
 
@@ -1379,6 +1385,19 @@ export default function LotInspectorDrawer({
                       </select>
                     </Field>
                   </div>
+                  <Field id="lot-milling-destination" label="Milling Destination">
+                    <select
+                      id="lot-milling-destination"
+                      value={editForm.millingDestination}
+                      onChange={setField('millingDestination')}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="">Not specified</option>
+                      {MILLING_DESTINATIONS.map((destination) => (
+                        <option key={destination} value={destination}>{destination}</option>
+                      ))}
+                    </select>
+                  </Field>
                 </div>
               </Section>
 

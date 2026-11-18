@@ -55,6 +55,7 @@ const dispatch = (value) => validShape(value, dispatchFields, ['scheduledDate'])
   (value.precision === 'week' ? Boolean(value.scheduledDate) && [1, 2, 3, 4].includes(value.week) : value.week == null);
 const labelPos = nullable((value) => validShape(value, {
   lat, lng, ...contactFields, tonsNetCane: measure, lkgTc: measure, harvestEntries: entries, multiCoordinates,
+  milling_destination: (value) => ['HPCO', 'VMC', 'First Farmers'].includes(value),
 }));
 
 export function parseNewLot(body) {

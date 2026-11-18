@@ -26,6 +26,7 @@ const HOLES_KEY = 'caneready_holes_v1';
 const ORIG_COORDS_KEY = 'caneready_orig_coords_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
+export const MILLING_DESTINATIONS = ['HPCO', 'VMC', 'First Farmers'];
 const LOT_SUMMARY_COLUMNS = [
   'id', 'hacienda', 'planter', 'sector', 'variety', 'crop_class', 'area_ha',
   'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries', 'row_version',
@@ -348,10 +349,8 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
   const cropAgeMonths = computeCropAgeMonths(plantingDate, storedAge);
   const areaHa = Number(row.area_ha ?? row.areaHa ?? 0);
 
-  const labelPos =
-    typeof row.label_pos === 'string'
-      ? safeJsonParse(row.label_pos, null)
-      : row.label_pos ?? null;
+  const rawLabelPos = row.label_pos ?? row.labelPos;
+  const labelPos = typeof rawLabelPos === 'string' ? safeJsonParse(rawLabelPos, null) : rawLabelPos ?? null;
 
   const dispatchObj =
     typeof row.dispatch === 'string'
@@ -437,6 +436,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     contactNumber,
     association,
     projectType: (row.project_type ?? row.projectType ?? labelPos?.project_type) === 'monitoring' ? 'monitoring' : 'harvest',
+    millingDestination: row.millingDestination ?? labelPos?.milling_destination ?? null,
     barangay,
     city,
     sector: row.sector || `${city} (${barangay})`,
@@ -643,7 +643,8 @@ export async function fetchSavedLotRegistration(id, signal) {
 
 export async function createFarmLot(newLot, client = supabase) {
   const scope = getLotStorageScope();
-  const { projectType: currentProjectMode, ...registration } = newLot;
+  const { millingDestination, projectType: currentProjectMode, ...registration } = newLot;
+  const destination = MILLING_DESTINATIONS.includes(millingDestination) ? millingDestination : 'HPCO';
   let supabaseError = null;
   const todayIso = new Date().toISOString().split('T')[0];
   let finalId = nextAvailableLotId(newLot.id);
@@ -657,6 +658,7 @@ export async function createFarmLot(newLot, client = supabase) {
     contactNumber: newLot.contactNumber || '',
     association: newLot.association || 'APSSI',
     project_type: currentProjectMode || 'harvest',
+    milling_destination: destination,
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
     tonsNetCane: toOptionalNumber(newLot.tonsNetCane),
@@ -762,7 +764,8 @@ export async function createFarmLot(newLot, client = supabase) {
     const res = await fetchWithTimeout('/lots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...registration, id: finalId }),
+      body: JSON.stringify({ ...registration, id: finalId,
+        labelPos: { ...registration.labelPos, milling_destination: destination } }),
     });
     if (res.ok) {
       if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);
@@ -797,6 +800,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
     contactNumber: updates.contactNumber || '',
     association: updates.association || 'APSSI',
     project_type: currentProjectMode || 'harvest',
+    ...(updates.millingDestination ? { milling_destination: updates.millingDestination } : {}),
     barangay: updates.barangay || '',
     city: updates.city || 'Silay City',
     tonsNetCane: toOptionalNumber(updates.tonsNetCane),
@@ -906,6 +910,7 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     contactNumber: existingLot?.contactNumber || '',
     association: existingLot?.association || 'APSSI',
     project_type: existingLot?.projectType || 'harvest',
+    ...(existingLot?.millingDestination ? { milling_destination: existingLot.millingDestination } : {}),
     barangay: existingLot?.barangay || '',
     city: existingLot?.city || 'Silay City',
     tonsNetCane: toOptionalNumber(existingLot?.tonsNetCane),
