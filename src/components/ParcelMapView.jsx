@@ -1496,7 +1496,6 @@ export default function ParcelMapView({
   }, [isActive]);
   const mapViewportRef = useRef(null);
   const mapContainerRef = useRef(null);
-  const screenLabelsContainerRef = useRef(null);
   const compassBtnRef = useRef(null);
   const popupCardRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -1664,16 +1663,14 @@ export default function ParcelMapView({
     []
   );
 
-  // Track Leaflet anchors in the unrotated viewport during pan, zoom and rotation.
-  const syncScreenLabelsPosition = useCallback(() => {
+  // The search popup stays in the viewport so it can flip and clamp to its edges.
+  const syncSearchPopupPosition = useCallback(() => {
     const vp = mapViewportRef.current;
-    const activeMap = activeLabelMarkersRef.current;
     const popup = searchPopupRef.current;
-    if (!vp || (activeMap.size === 0 && !popup)) return;
+    if (!vp || !popup) return;
 
     const vpRect = vp.getBoundingClientRect();
-    const updates = [];
-    const pin = popup ? searchAnchorRef.current?.getElement()?.getBoundingClientRect() : null;
+    const pin = searchAnchorRef.current?.getElement()?.getBoundingClientRect();
     let popupPosition = null;
     if (pin) {
       const x = (pin.left + pin.right) / 2 - vpRect.left;
@@ -1687,40 +1684,19 @@ export default function ParcelMapView({
       }
     }
 
-    // Pass 1: Read all anchor bounding rects in one batch (zero layout thrash)
-    activeMap.forEach((entry) => {
-      const anchorEl = entry.anchorMarker.getElement();
-      if (anchorEl) {
-        const r = anchorEl.getBoundingClientRect();
-        updates.push({
-          screenEl: entry.screenEl,
-          x: r.left - vpRect.left,
-          y: r.top - vpRect.top,
-        });
-      }
-    });
-
-    // Pass 2: Write positions to unrotated screen-space pill elements
-    for (let i = 0; i < updates.length; i++) {
-      const u = updates[i];
-      u.screenEl.style.left = `${u.x.toFixed(1)}px`;
-      u.screenEl.style.top = `${u.y.toFixed(1)}px`;
-    }
-    if (popup) {
-      popup.style.visibility = popupPosition ? 'visible' : 'hidden';
-      if (popupPosition) {
-        const { left, top, below, tip } = popupPosition;
-        popup.style.left = `${left}px`;
-        popup.style.top = `${top}px`;
-        popup.style.setProperty('--search-tip-x', `${tip}px`);
-        popup.dataset.below = String(below);
-      }
+    popup.style.visibility = popupPosition ? 'visible' : 'hidden';
+    if (popupPosition) {
+      const { left, top, below, tip } = popupPosition;
+      popup.style.left = `${left}px`;
+      popup.style.top = `${top}px`;
+      popup.style.setProperty('--search-tip-x', `${tip}px`);
+      popup.dataset.below = String(below);
     }
   }, []);
 
-  React.useLayoutEffect(syncScreenLabelsPosition, [isSearchPopupOpen, searchedPin, mapBearing, syncScreenLabelsPosition]);
+  React.useLayoutEffect(syncSearchPopupPosition, [isSearchPopupOpen, searchedPin, syncSearchPopupPosition]);
 
-  // Direct 2D DOM rotation updater (updates map container & syncs unrotated screen labels in same frame)
+  // Rotate the map and counter-rotate its label pills in the same frame.
   const applyLiveRotationDom = useCallback(
     (nextBearing) => {
       const normBearing = ((nextBearing % 360) + 360) % 360;
@@ -1732,12 +1708,14 @@ export default function ParcelMapView({
       bearingRef.current = normBearing;
 
       if (mapContainerRef.current) {
-        mapContainerRef.current.style.transform =
-          normBearing === 0 ? 'none' : `rotate(${normBearing.toFixed(2)}deg)`;
+        const angle = normBearing.toFixed(2);
+        const { style } = mapContainerRef.current;
+        style.transform = normBearing === 0 ? 'none' : `rotate(${angle}deg)`;
+        style.setProperty('--cane-label-counter-rotation', `${-angle}deg`);
       }
-      syncScreenLabelsPosition();
+      syncSearchPopupPosition();
     },
-    [syncScreenLabelsPosition]
+    [syncSearchPopupPosition]
   );
 
   useEffect(() => {
@@ -2856,22 +2834,20 @@ export default function ParcelMapView({
     setHiddenKmlIds([]);
   }, []);
 
-  // ---- Hybrid Anchor + Unrotated Screen-Space Pill Labels ------------------------
+  // ---- Leaflet labels with viewport-aligned text ---------------------------------
   const refreshLabels = useCallback(() => {
     const map = mapInstanceRef.current;
-    const anchorLayer = labelLayerRef.current;
-    const screenLayer = screenLabelsContainerRef.current;
+    const labelLayer = labelLayerRef.current;
     const viewport = mapViewportRef.current;
-    if (!map || !anchorLayer || !screenLayer || !viewport) return;
+    if (!map || !labelLayer || !viewport) return;
 
     const zoom = map.getZoom();
-    screenLayer.classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
+    map.getContainer().classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
     const activeMarkers = activeLabelMarkersRef.current;
 
     if (zoom < LABEL_MIN_ZOOM_LOTS) {
       if (activeMarkers.size > 0) {
-        anchorLayer.clearLayers();
-        screenLayer.textContent = '';
+        labelLayer.clearLayers();
         activeMarkers.clear();
       }
       return;
@@ -2947,54 +2923,38 @@ export default function ParcelMapView({
 
       if (!collides) {
         occupiedBoxes.push(box);
-        accepted.push({ it, pt });
+        accepted.push(it);
       }
     }
 
     const nextKeys = new Set();
     for (let i = 0; i < accepted.length; i++) {
-      const { it, pt } = accepted[i];
+      const it = accepted[i];
       nextKeys.add(it.key);
 
       if (!activeMarkers.has(it.key)) {
-        // 1. Invisible anchor inside Leaflet (tracks pan, zoom animations & rotation)
-        const anchorMarker = L.marker([it.lat, it.lng], {
+        const marker = L.marker([it.lat, it.lng], {
+          pane: 'parcelLabels',
           icon: L.divIcon({
             className: 'cane-label-anchor',
-            html: '',
+            html: `<div class="cane-screen-label">${it.html}</div>`,
             iconSize: [0, 0],
           }),
           interactive: false,
           keyboard: false,
-        }).addTo(anchorLayer);
-
-        // 2. Visible dark-pill label inside unrotated screen overlay (never spins, never blurs)
-        const screenEl = document.createElement('div');
-        screenEl.className = 'cane-screen-label';
-        screenEl.innerHTML = it.html;
-        screenEl.style.left = `${pt.x.toFixed(1)}px`;
-        screenEl.style.top = `${pt.y.toFixed(1)}px`;
-        screenLayer.appendChild(screenEl);
-
-        activeMarkers.set(it.key, {
-          anchorMarker,
-          screenEl,
-          lat: it.lat,
-          lng: it.lng,
-        });
+        }).addTo(labelLayer);
+        activeMarkers.set(it.key, marker);
       }
     }
 
-    activeMarkers.forEach((entry, key) => {
+    activeMarkers.forEach((marker, key) => {
       if (!nextKeys.has(key)) {
-        anchorLayer.removeLayer(entry.anchorMarker);
-        entry.screenEl.remove();
+        labelLayer.removeLayer(marker);
         activeMarkers.delete(key);
       }
     });
 
-    syncScreenLabelsPosition();
-  }, [containerPtToViewportPt, syncScreenLabelsPosition]);
+  }, [containerPtToViewportPt]);
 
   const scheduleLabelRefresh = useCallback(() => {
     clearTimeout(labelTimerRef.current);
@@ -3046,16 +3006,20 @@ export default function ParcelMapView({
 
     polygonsGroupRef.current = L.featureGroup().addTo(map);
     kmlGroupRef.current = L.featureGroup().addTo(map);
+    const labelPane = map.createPane('parcelLabels');
+    labelPane.style.zIndex = '590';
+    labelPane.style.pointerEvents = 'none';
     labelLayerRef.current = L.layerGroup().addTo(map);
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     editLayerGroupRef.current = L.featureGroup().addTo(map);
     mapInstanceRef.current = map;
 
-    // Track screen labels on every pan/zoom frame (including smooth CSS wheel-zoom transitions)
+    // Track the open search popup during Leaflet's CSS zoom transition.
     const startZoomTrackLoop = () => {
+      if (!searchPopupRef.current) return;
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       const tick = () => {
-        syncScreenLabelsPosition();
+        syncSearchPopupPosition();
         zoomTrackRafRef.current = requestAnimationFrame(tick);
       };
       zoomTrackRafRef.current = requestAnimationFrame(tick);
@@ -3066,11 +3030,11 @@ export default function ParcelMapView({
         cancelAnimationFrame(zoomTrackRafRef.current);
         zoomTrackRafRef.current = 0;
       }
-      syncScreenLabelsPosition();
+      syncSearchPopupPosition();
       scheduleLabelRefresh();
     };
 
-    map.on('move zoom viewreset', syncScreenLabelsPosition);
+    map.on('move zoom viewreset', syncSearchPopupPosition);
     map.on('zoomstart', startZoomTrackLoop);
     map.on('zoomend', stopZoomTrackLoop);
     map.on('moveend', scheduleLabelRefresh);
@@ -3110,7 +3074,7 @@ export default function ParcelMapView({
 
       // Keep the same geographic center when expanding or shrinking the canvas.
       map.invalidateSize({ pan: true, animate: false });
-      syncScreenLabelsPosition();
+      syncSearchPopupPosition();
       scheduleLabelRefresh();
     };
 
@@ -3137,7 +3101,7 @@ export default function ParcelMapView({
       kmlLayersRef.current = new Map();
       activeLabelMarkersRef.current = new Map();
     };
-  }, [scheduleLabelRefresh, syncScreenLabelsPosition]);
+  }, [scheduleLabelRefresh, syncSearchPopupPosition]);
 
   useEffect(() => {
     if (isRotatingMap) return;
@@ -3319,11 +3283,11 @@ export default function ParcelMapView({
     if (!map) return;
     const timer = setTimeout(() => {
       map.invalidateSize({ pan: false });
-      syncScreenLabelsPosition();
+      syncSearchPopupPosition();
       scheduleLabelRefresh();
     }, 50);
     return () => clearTimeout(timer);
-  }, [isActive, scheduleLabelRefresh, syncScreenLabelsPosition]);
+  }, [isActive, scheduleLabelRefresh, syncSearchPopupPosition]);
 
   useEffect(() => {
     if (activePopupLot && mapMode === 'view') {
@@ -3441,12 +3405,7 @@ export default function ParcelMapView({
     if (!map || !group) return;
 
     group.clearLayers();
-    if (labelLayerRef.current) {
-      labelLayerRef.current.clearLayers();
-    }
-    if (screenLabelsContainerRef.current) {
-      screenLabelsContainerRef.current.textContent = '';
-    }
+    labelLayerRef.current?.clearLayers();
     activeLabelMarkersRef.current.clear();
 
     const layerMap = new Map();
@@ -3708,13 +3667,13 @@ export default function ParcelMapView({
     const closeSearchPopup = () => setIsSearchPopupOpen(false);
     map.on('preclick', closeSearchPopup);
     setIsSearchPopupOpen(true);
-    syncScreenLabelsPosition();
+    syncSearchPopupPosition();
     return () => {
       map.off('preclick', closeSearchPopup);
       pinGroup.removeLayer(marker);
       searchAnchorRef.current = null;
     };
-  }, [searchedPin, syncScreenLabelsPosition]);
+  }, [searchedPin, syncSearchPopupPosition]);
 
   // ---- Draw / reshape editor (with rotation-aware vertex dragging) ---------------
   useEffect(() => {
@@ -4417,7 +4376,7 @@ export default function ParcelMapView({
     >
       <style>{
         '.cane-label-anchor { background: transparent !important; border: none !important; box-shadow: none !important; pointer-events: none !important; }' +
-        '.cane-screen-label { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; }' +
+        '.cane-screen-label { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) rotate(var(--cane-label-counter-rotation, 0deg)); white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; }' +
         '.cane-map-label-pill { padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48); }' +
         '.cane-map-label-pill-kml { background: rgba(12, 74, 110, 0.82); border-color: rgba(56, 189, 248, 0.38); }' +
         '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; }' +
@@ -4864,16 +4823,10 @@ export default function ParcelMapView({
               left: `${canvasBox?.left ?? 0}px`,
               top: `${canvasBox?.top ?? 0}px`,
               transformOrigin: '50% 50%',
-              transform: mapBearing === 0 ? 'none' : `rotate(${mapBearing}deg)`,
             }}
             className="z-0"
           />
 
-          {/* UNROTATED SCREEN-SPACE DARK PILL LABEL OVERLAY (Never Spins, Never Blurs) */}
-          <div
-            ref={screenLabelsContainerRef}
-            className="pointer-events-none absolute inset-0 z-[410] overflow-hidden"
-          />
           {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
             day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
