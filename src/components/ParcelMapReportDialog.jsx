@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight, Check, ChevronDown, Download, ImagePlus, LoaderCircle,
   Map as MapIcon, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen,
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
 import { ReportPreviewCanvas, ReportTextSettings } from './ParcelMapReportEditing.jsx';
-import PlotAppearanceSettings from './PlotAppearanceSettings.jsx';
+import PlotAppearanceSettings, { ColorPicker } from './PlotAppearanceSettings.jsx';
 import { useMapReportDraft } from './useMapReportDraft.js';
 
 // Chrome, Edge and Opera can ask where to save a file; other browsers fall back to a normal download.
@@ -169,6 +169,7 @@ function ExportDropdown({ label, value, options, onChange }) {
 export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const dialogRef = useRef(null);
   const photoInputRef = useRef(null);
+  const appendPhotos = useRef(false);
   const requestRef = useRef(null);
   const shareButtonRef = useRef(null);
   const { draft, update, ready, status: draftStatus, travel, canUndo, canRedo } = useMapReportDraft(report);
@@ -185,6 +186,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const [showShare, setShowShare] = useState(false);
   const [copying, setCopying] = useState(false);
   const [selection, setSelection] = useState([]);
+  const [selectedPlotColor, setSelectedPlotColor] = useState(null);
   const [layoutDraft, setLayoutDraft] = useState(null);
   const [swapSource, setSwapSource] = useState(null);
   const thumbnailDrag = useRef(null);
@@ -193,6 +195,9 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const [error, setError] = useState('');
   const reportRef = useRef(null);
   const stageRef = useRef(null);
+  const settingsRef = useRef(null);
+  const pageRef = useRef(null);
+  const zoomAnchor = useRef(null);
   const [savedAs, setSavedAs] = useState('');
   const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
 
@@ -200,9 +205,21 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     dialogRef.current?.showModal();
     return () => {
       requestRef.current?.abort();
+      requestRef.current = null;
       reportRef.current?.dispose();
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = null;
+    if (!anchor || !pageRef.current) return;
+    const stage = stageRef.current;
+    const viewport = stage.getBoundingClientRect();
+    const page = pageRef.current.getBoundingClientRect();
+    stage.scrollLeft += page.left + page.width * anchor.x - viewport.left - stage.clientWidth / 2;
+    stage.scrollTop += page.top + page.height * anchor.y - viewport.top - stage.clientHeight / 2;
+  }, [previewZoom]);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -216,28 +233,41 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     legendCenter, legendSize, headerSize, plotAppearance, plotStyles, plotOrder, transforms]);
 
   useEffect(() => {
-    const urls = photos.map((file) => ({ name: file.name, url: URL.createObjectURL(file) }));
+    const urls = photos.map((file) => ({ file, url: URL.createObjectURL(file) }));
     setThumbnails(urls);
     return () => urls.forEach(({ url }) => URL.revokeObjectURL(url));
   }, [photos]);
 
-  function selectPhotos(fileList) {
-    if (!ready) return;
+  function pickPhotos(append) {
+    appendPhotos.current = append;
+    photoInputRef.current?.click();
+  }
+
+  function selectPhotos(fileList, append = false) {
+    if (!ready || saving) return;
     const files = Array.from(fileList);
     if (!files.length) return;
-    if (files.length > 4 || files.some((file) => file.type && !file.type.startsWith('image/'))) {
+    if (files.length + (append ? photos.length : 0) > 4 || files.some((file) => file.type && !file.type.startsWith('image/'))) {
       setError('Choose up to four image files.');
       return;
     }
-    update({ photos: files, photoPlacements: new Map(files.map((file, slot) => [file, { slot }])), arrows: {},
-      transforms: Object.fromEntries(Object.entries(transforms).filter(([id]) => !id.startsWith('photo:'))) });
+    if (append) {
+      const usedSlots = new Set(photos.map((file, index) => photoPlacements.get(file)?.slot ?? index));
+      const freeSlots = [0, 1, 2, 3].filter((slot) => !usedSlots.has(slot));
+      update({ photos: [...photos, ...files], photoPlacements: new Map([...photoPlacements,
+        ...files.map((file, index) => [file, { slot: freeSlots[index] }])]) });
+    } else {
+      update({ photos: files, photoPlacements: new Map(files.map((file, slot) => [file, { slot }])), arrows: {},
+        transforms: Object.fromEntries(Object.entries(transforms).filter(([id]) => !id.startsWith('photo:'))) });
+      setSelection((current) => current.filter((id) => !id.startsWith('photo:')));
+    }
     setSwapSource(null);
     setError('');
   }
 
-  async function generatePreview(event) {
-    event?.preventDefault();
-    if (!ready || requestRef.current || saving || !selectedParcels.length) return;
+  async function generatePreview() {
+    if (!ready || saving || !selectedParcels.length) return;
+    requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
     setLayoutDraft(null);
@@ -258,21 +288,23 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       prepared?.dispose();
       if (!request.signal.aborted) setError(err.message || 'Could not generate the map report.');
     } finally {
-      requestRef.current = null;
-      if (!request.signal.aborted) setWorking(false);
+      if (requestRef.current === request) {
+        requestRef.current = null;
+        setWorking(false);
+      }
       request.abort();
     }
   }
 
   useEffect(() => {
-    if (!ready || (preview?.photos === photos && !selectedParcels.some(({ lot }) => !preview.plotIds.includes(String(lot.id))))) return;
-    const timer = setTimeout(() => { void generatePreview(); }, 0);
+    if (!ready || saving || (preview && !isPreviewDirty)) return;
+    const timer = setTimeout(() => { void generatePreview(); }, 120);
     return () => clearTimeout(timer);
-  }, [ready, photos, excludedPlots]);
+  }, [ready, width, dpi, photos, excludedPlots, saving]);
 
   function moveArrow(index, arrow) {
     setLayoutDraft(null);
-    update((current) => ({ arrows: { ...current.arrows, [index]: { start: arrow.start, end: arrow.end } } }), `arrow:${index}`);
+    update((current) => ({ arrows: { ...current.arrows, [index]: arrow } }), `arrow:${index}`);
   }
 
   // Opens the system "Save as" dialog so the user picks the folder and file name.
@@ -324,11 +356,19 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       return { photos: current.photos.filter((_, position) => position !== index), photoPlacements: placements,
         arrows: remap(current.arrows), transforms: remap(current.transforms, 'photo:') };
     });
+    setSelection((current) => current.flatMap((id) => {
+      if (!id.startsWith('photo:')) return [id];
+      const position = Number(id.slice(6));
+      return position === index ? [] : [`photo:${position > index ? position - 1 : position}`];
+    }));
     setSwapSource(null);
     setError('');
   }
 
   function togglePlot(index) {
+    if (!excludedPlots.has(index)) {
+      setSelection((current) => current.filter((id) => id !== `plot:${parcels[index].lot.id}`));
+    }
     update((current) => {
       const next = new Set(current.excludedPlots);
       if (next.has(index)) next.delete(index);
@@ -349,14 +389,14 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       const next = new Map(current.photoPlacements);
       next.set(first, next.get(second) ?? { slot: to });
       next.set(second, current.photoPlacements.get(first) ?? { slot: from });
-      return { photoPlacements: next, arrows: reattachedArrows(current.arrows, [first, second]) };
+      return { photoPlacements: next, arrows: reattachedArrows(current, [first, second]) };
     });
     setSwapSource(null);
   }
 
   function reattachedArrows(current, files) {
-    return Object.fromEntries(Object.entries(current).map(([index, arrow]) =>
-      [index, files.includes(preview?.photos[index]) ? { ...arrow, attachToPhoto: true } : arrow]));
+    return Object.fromEntries(Object.entries(current.arrows).map(([index, arrow]) =>
+      [index, files.includes(current.photos[index]) ? { ...arrow, attachToPhoto: true } : arrow]));
   }
 
   function placeReportItem(index, center, swapTarget) {
@@ -369,7 +409,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       const file = preview.photos[index];
       update((current) => ({
         photoPlacements: new Map(current.photoPlacements).set(file, { slot: current.photoPlacements.get(file)?.slot ?? index, center }),
-        arrows: reattachedArrows(current.arrows, [file]),
+        arrows: reattachedArrows(current, [file]),
       }));
     }
   }
@@ -397,6 +437,11 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     } }));
   }
 
+  function resetSelectedPlotStyles() {
+    update((current) => ({ plotStyles: Object.fromEntries(Object.entries(current.plotStyles)
+      .filter(([id]) => !plotSelection.includes(id))) }));
+  }
+
   function removeSelectedPlots() {
     const ids = new Set(plotSelection);
     update((current) => {
@@ -413,11 +458,12 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     return <div role="group" aria-label="Selected plot styling" className="flex flex-wrap items-center justify-center gap-1 text-xs">
       {['outlineColor', 'fillColor'].map((field) => {
         const label = field === 'outlineColor' ? 'Outline' : 'Fill';
-        return <label key={field} title={`${label} color`} className="grid h-8 cursor-pointer grid-flow-col items-center gap-1 rounded bg-slate-800 px-1.5">
-          <input type="color" aria-label={`Selected plot ${label.toLowerCase()} color`} value={selectedPlotStyle[field] ?? (field === 'fillColor' ? '#8793a4' : '#ffffff')}
-            onChange={(event) => updatePlotStyle({ [field]: event.target.value })} className="h-5 w-5 cursor-pointer" />
+        const color = selectedPlotStyle[field] ?? (field === 'fillColor' ? '#8793a4' : '#ffffff');
+        return <button type="button" key={field} aria-haspopup="dialog" aria-label={`Selected plot ${label.toLowerCase()} color`}
+          onClick={() => setSelectedPlotColor({ field, label, color })} className={`flex min-h-8 items-center gap-1 rounded bg-slate-800 px-1.5 hover:bg-slate-700 ${focusRing}`}>
+          <span aria-hidden="true" className="h-4 w-4 rounded border border-slate-400" style={{ background: color }} />
           <span>{label}</span>
-        </label>;
+        </button>;
       })}
       <div className="flex items-center">
         <button type="button" aria-label="Decrease outline thickness" disabled={selectedPlotStyle.outlineWidth <= 1} onClick={() => updatePlotStyle({ outlineWidth: selectedPlotStyle.outlineWidth - 1 })} className={plotToolButton}><Minus className="h-3.5 w-3.5" /></button>
@@ -427,6 +473,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       <button type="button" aria-label="Bring to front" title="Bring to front" onClick={() => update((current) => ({
         plotOrder: [...current.plotOrder.filter((id) => !plotSelection.includes(id)), ...plotSelection],
       }))} className={plotToolButton}><BringToFront className="h-4 w-4" /></button>
+      <button type="button" aria-label="Reset selected plot appearance" title="Reset selected plot appearance"
+        disabled={!plotSelection.some((id) => plotStyles[id])} onClick={resetSelectedPlotStyles} className={plotToolButton}><RotateCcw className="h-4 w-4" /></button>
       <button type="button" aria-label="Remove selected plots from report" title="Remove from report" disabled={plotIds.length <= plotSelection.length} onClick={removeSelectedPlots} className={plotToolButton + ' text-rose-300'}><Trash2 className="h-4 w-4" /></button>
     </div>;
   }
@@ -510,7 +558,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const canCopyPng = typeof ClipboardItem !== 'undefined' && Boolean(navigator.clipboard?.write);
   const saveStatus = saving ? 'Rendering high-res PNG…'
     : working ? 'Generating preview…'
-    : isPreviewDirty ? 'Settings changed — preview needs refresh'
+    : isPreviewDirty ? 'Updating preview…'
     : savedAs === 'clipboard' ? 'PNG copied to clipboard'
     : savedAs ? `Saved as ${savedAs}`
     : previewReady ? 'Ready to export high-res PNG' : 'Generate a preview to enable export';
@@ -525,6 +573,34 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const selectedPlotStyle = { ...plotAppearance, ...plotStyles[plotSelection.at(-1)] };
   const plotToolButton = `grid h-8 w-7 place-items-center rounded enabled:hover:bg-slate-700 disabled:opacity-35 ${focusRing}`;
   const showPanel = (name) => panel === 'settings' || panel === name;
+
+  function zoomBy(amount) {
+    if (!pageRef.current) return;
+    const next = clamp(Math.round((previewZoom + amount) * 100) / 100, 0.5, 2.5);
+    if (next === previewZoom) return;
+    const page = pageRef.current.getBoundingClientRect();
+    const stage = stageRef.current;
+    const rect = stage.getBoundingClientRect();
+    if (page.width && page.height) {
+      zoomAnchor.current = {
+        x: clamp((rect.left + stage.clientWidth / 2 - page.left) / page.width),
+        y: clamp((rect.top + stage.clientHeight / 2 - page.top) / page.height),
+      };
+    }
+    setPreviewZoom(next);
+  }
+
+  function fitPreview() {
+    zoomAnchor.current = null;
+    setPreviewZoom(1);
+    stageRef.current?.scrollTo(0, 0);
+  }
+
+  function openPanel(id) {
+    setPanel(id);
+    settingsRef.current?.scrollTo(0, 0);
+  }
+
   return (
     <dialog
       ref={dialogRef}
@@ -545,8 +621,15 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       onKeyDown={(event) => {
         if (event.defaultPrevented || working || saving || layoutDraft ||
           event.target.closest('dialog') !== dialogRef.current || event.target.closest('input,textarea,[contenteditable]')) return;
-        if (!event.ctrlKey && !event.metaKey) return;
         const key = event.key.toLowerCase();
+        if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (!preview || !['+', '-', '0'].includes(key)) return;
+          event.preventDefault();
+          if (key === '0') fitPreview();
+          else zoomBy(key === '+' ? 0.15 : -0.15);
+          return;
+        }
+        if (!event.ctrlKey && !event.metaKey) return;
         if (key !== 'z' && key !== 'y') return;
         event.preventDefault();
         travel(key === 'y' || event.shiftKey);
@@ -578,9 +661,9 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
               Grid snapping
             </button>
             <div role="group" aria-label="Preview zoom" className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
-              <button type="button" aria-label="Zoom out" disabled={!preview || previewZoom <= 0.5} onClick={() => setPreviewZoom((zoom) => Math.max(0.5, zoom - 0.15))} className={iconButton}><Minus className="h-4 w-4" /></button>
-              <button type="button" title="Fit screen" aria-label={`Fit screen, current zoom ${Math.round(previewZoom * 100)}%`} disabled={!preview} onClick={() => setPreviewZoom(1)} className={`min-h-10 min-w-16 text-xs font-semibold tabular-nums ${focusRing}`}>{previewZoom === 1 ? 'Fit screen' : `${Math.round(previewZoom * 100)}%`}</button>
-              <button type="button" aria-label="Zoom in" disabled={!preview || previewZoom >= 2.5} onClick={() => setPreviewZoom((zoom) => Math.min(2.5, zoom + 0.15))} className={iconButton}><Plus className="h-4 w-4" /></button>
+              <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={!preview || previewZoom <= 0.5} onClick={() => zoomBy(-0.15)} className={iconButton}><Minus className="h-4 w-4" /></button>
+              <button type="button" title="Fit screen (0)" aria-label={`Fit screen, current zoom ${Math.round(previewZoom * 100)}%`} disabled={!preview} onClick={fitPreview} className={`min-h-10 min-w-16 text-xs font-semibold tabular-nums ${focusRing}`}>{previewZoom === 1 ? 'Fit screen' : `${Math.round(previewZoom * 100)}%`}</button>
+              <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={!preview || previewZoom >= 2.5} onClick={() => zoomBy(0.15)} className={iconButton}><Plus className="h-4 w-4" /></button>
             </div>
             <button type="button" onClick={resetLayout} disabled={!preview || working || saving || !!layoutDraft} className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-800 disabled:opacity-40 dark:text-emerald-300 ${focusRing}`}><RotateCcw className="h-4 w-4" /> Reset layout</button>
           </div>
@@ -621,13 +704,13 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
           <aside hidden={isSidebarCollapsed} className="min-h-0 min-w-0 border-b border-slate-200 md:border-b-0 md:border-r dark:border-slate-700">
            <div className="flex h-full min-h-0">
             <nav aria-label="Report editor panels" className="flex w-14 shrink-0 flex-col gap-1 overflow-auto border-r border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-950">
-              {editorTabs.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={panel === id} onClick={() => setPanel(id)} className={`grid min-h-12 shrink-0 place-items-center content-center gap-1 rounded-lg text-[10px] font-semibold text-slate-600 hover:bg-slate-100 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-200 ${focusRing}`}><Icon className="h-4 w-4" aria-hidden="true" />{label}</button>)}
+              {editorTabs.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={panel === id} onClick={() => openPanel(id)} className={`grid min-h-12 shrink-0 place-items-center content-center gap-1 rounded-lg text-[10px] font-semibold text-slate-600 hover:bg-slate-100 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-200 ${focusRing}`}><Icon className="h-4 w-4" aria-hidden="true" />{label}</button>)}
             </nav>
-          <form id="parcel-report-form" onSubmit={generatePreview} aria-label="Report settings" className={isSidebarCollapsed
+          <section ref={settingsRef} aria-label="Report settings" className={isSidebarCollapsed
             ? 'hidden w-0 overflow-hidden border-0'
             : 'flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3'}>
-            {panel === 'settings' && <fieldset className="grid min-w-0 shrink-0 gap-3" disabled={working || !ready}>
-              <legend className="mb-3 text-sm font-semibold">Settings &amp; appearance</legend>
+            {panel === 'settings' && <fieldset className="grid min-w-0 shrink-0 gap-3" disabled={working || saving || !ready}>
+              <legend className="mb-3 text-sm font-semibold">Export settings</legend>
               <ExportDropdown label="Resolution" value={width} options={resolutionOptions} onChange={(value) => update({ width: value })} />
               <ExportDropdown label="Print DPI" value={dpi} options={dpiOptions} onChange={(value) => update({ dpi: value })} />
             </fieldset>}
@@ -644,7 +727,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 multiple
                 disabled={working}
                 onChange={(event) => {
-                  selectPhotos(event.currentTarget.files);
+                  selectPhotos(event.currentTarget.files, appendPhotos.current);
                   event.currentTarget.value = '';
                 }}
                 hidden
@@ -653,7 +736,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 <button
                   type="button"
                   disabled={working}
-                  onClick={() => photoInputRef.current?.click()}
+                  onClick={() => pickPhotos(false)}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => {
                     event.preventDefault();
@@ -667,23 +750,26 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 </button>
               ) : (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <button type="button" disabled={working} onClick={() => photoInputRef.current?.click()} className={`min-h-10 rounded-md px-1 text-xs font-semibold text-emerald-800 enabled:hover:underline disabled:opacity-50 dark:text-emerald-300 ${focusRing}`}>
-                      Choose / Replace
-                    </button>
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    {photos.length < 4 && <button type="button" disabled={working || saving} onClick={() => pickPhotos(true)} className={`min-h-10 rounded-md px-1 text-xs font-semibold text-emerald-800 enabled:hover:underline disabled:opacity-50 dark:text-emerald-300 ${focusRing}`}>Add photos</button>}
+                    <button type="button" disabled={working || saving} onClick={() => pickPhotos(false)} className={`min-h-10 rounded-md px-1 text-xs font-semibold text-emerald-800 enabled:hover:underline disabled:opacity-50 dark:text-emerald-300 ${focusRing}`}>Replace all</button>
                     <button type="button" disabled={working} onClick={() => {
                       update({ photos: [], photoPlacements: new Map(), arrows: {},
                         transforms: Object.fromEntries(Object.entries(transforms).filter(([id]) => !id.startsWith('photo:'))) });
+                      setSelection((current) => current.filter((id) => !id.startsWith('photo:')));
                       setSwapSource(null);
                       setError('');
-                    }} className={`min-h-10 rounded-md px-1 text-xs font-medium text-slate-600 enabled:hover:underline disabled:opacity-50 dark:text-slate-300 ${focusRing}`}>
+                    }} className={`ml-auto min-h-10 rounded-md px-1 text-xs font-medium text-slate-600 enabled:hover:underline disabled:opacity-50 dark:text-slate-300 ${focusRing}`}>
                       Clear all
                     </button>
                   </div>
                   {swapSource !== null && <p role="status" className="mb-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">Choose another photo to swap positions.</p>}
                   <ul aria-label="Selected field photos" className="grid grid-cols-2 gap-2">
-                    {thumbnails.map(({ url, name }, index) => {
-                      const slot = photoPlacements.get(photos[index])?.slot ?? index;
+                    {thumbnails.map(({ url, file }) => {
+                      const index = photos.indexOf(file);
+                      if (index < 0) return null;
+                      const { name } = file;
+                      const slot = photoPlacements.get(file)?.slot ?? index;
                       return (
                       <li
                         key={url}
@@ -750,17 +836,17 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 Selected plots ({selectedParcels.length})
                 <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180 motion-reduce:transition-none dark:text-slate-400" aria-hidden="true" />
               </summary>
-              <ul className="max-h-40 divide-y divide-slate-100 overflow-y-auto overscroll-contain border-t border-slate-200 dark:divide-slate-800 dark:border-slate-700">
+              <ul className={`divide-y divide-slate-100 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-700 ${panel === 'layers' ? '' : 'max-h-40 overflow-y-auto overscroll-contain'}`}>
                 {parcels.map(({ lot }, index) => {
                   const checked = !excludedPlots.has(index);
                   return (
                     <li key={lot.id} className="flex items-center pr-1">
                       <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 py-2 text-xs">
-                        <input type="checkbox" checked={checked} disabled={working || (checked && selectedParcels.length === 1)} onChange={() => togglePlot(index)} className={`h-4 w-4 shrink-0 accent-[#047857] ${focusRing}`} />
+                        <input type="checkbox" checked={checked} disabled={working || saving || (checked && selectedParcels.length === 1)} onChange={() => togglePlot(index)} className={`h-4 w-4 shrink-0 accent-[#047857] ${focusRing}`} />
                         <span className="min-w-0 flex-1 break-words text-slate-700 dark:text-slate-200">{[lot.planter, lot.hacienda].filter(Boolean).join(' · ') || lot.id}</span>
                         <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">{areaFormat.format(Number(lot.areaHa) || 0)} ha</span>
                       </label>
-                      {checked && preview && <button type="button" aria-label={`Select plot ${lot.id} on canvas`} title="Select on canvas"
+                      {checked && previewReady && <button type="button" aria-label={`Select plot ${lot.id} on canvas`} title="Select on canvas"
                         aria-pressed={selection.includes(`plot:${lot.id}`)}
                         onClick={(event) => {
                           const id = `plot:${lot.id}`;
@@ -775,24 +861,16 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             </details>}
             {showPanel('styling') && <PlotAppearanceSettings appearance={plotAppearance} onChange={(value) => update({ plotAppearance: value })} disabled={saving || !ready} expanded={panel === 'styling'} />}
             {showPanel('text') && <ReportTextSettings text={reportCustomText} onChange={editReportText} onReset={() => update({ dirtyTextFields: {} })} expanded={panel === 'text'} />}
-          </form>
+          </section>
            </div>
           </aside>
 
           <section aria-label="Report canvas workspace" className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-100 bg-[radial-gradient(#c1cddd_1px,transparent_1px)] [background-size:18px_18px] dark:bg-slate-950 dark:bg-[radial-gradient(#334155_1px,transparent_1px)]">
             <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-              {isPreviewDirty && (
-                <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex justify-center">
-                  <button type="submit" form="parcel-report-form" disabled={working || saving} className={`pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/95 px-3 text-xs font-semibold text-amber-900 shadow-sm enabled:hover:bg-amber-100 disabled:opacity-75 ${focusRing}`}>
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {working ? 'Refreshing preview…' : 'Settings modified — Refresh preview'}
-                  </button>
-                </div>
-              )}
               <div ref={stageRef} className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
                 {preview ? (
                   <div className="grid min-h-full min-w-full place-items-center" style={{ width: stageWidth * previewZoom + 24, height: stageHeight * previewZoom + 24 }}>
-                    <div className="relative" style={{ width: stageWidth * previewZoom, height: stageHeight * previewZoom }}>
+                    <div ref={pageRef} className="relative" style={{ width: stageWidth * previewZoom, height: stageHeight * previewZoom }}>
                       <div className="absolute left-0 top-0 origin-top-left shadow-[0_18px_55px_-12px_#0f172a55] ring-1 ring-slate-300 dark:ring-slate-700" style={{ width: stageWidth, height: stageHeight, transform: `scale(${previewZoom})` }}>
                         <ReportPreviewCanvas
                           prepared={preview.prepared}
@@ -841,7 +919,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                             <MapIcon className="h-5 w-5" aria-hidden="true" />
                           </span>
                           <p className="text-sm font-bold sm:text-base">No preview generated yet</p>
-                          <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-300">Configure your export settings and generate a preview to position photo callouts.</p>
+                          <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-300">Generate a preview to edit the report on the canvas.</p>
                         </>
                       )}
                     </div>
@@ -852,7 +930,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 <div className="pointer-events-none flex shrink-0 justify-center px-2 pb-2">
                   <p className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-900/80 px-3.5 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm">
                     <Mouse className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Drag photo callouts to position. Double-click text to edit. Hold Shift to select multiple.</span>
+                    <span>Select text to edit. Drag callouts to move them. Shift-click to select multiple items.</span>
                   </p>
                 </div>
               )}
@@ -870,7 +948,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             )}
           </div>
           <div className="flex shrink-0 items-stretch gap-2 sm:gap-3">
-            <button type="submit" form="parcel-report-form" disabled={!ready || working || saving} className={button + ' min-w-0 flex-1 sm:flex-none' + (previewReady ? secondaryButton : primaryButton)}>
+            <button type="button" onClick={() => void generatePreview()} disabled={!ready || working || saving} className={button + ' min-w-0 flex-1 sm:flex-none' + (previewReady ? secondaryButton : primaryButton)}>
               <GenerateIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> {generateLabel}
             </button>
             <button type="button" disabled={!canSave} onClick={() => void saveReport()} className={canSave ? downloadClass : button + ' min-w-0 flex-1 bg-slate-100 text-slate-400 disabled:opacity-100 sm:flex-none dark:bg-slate-800 dark:text-slate-500'}>
@@ -879,6 +957,11 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
           </div>
         </footer>
       </div>
+      {selectedPlotColor && <ColorPicker label={selectedPlotColor.label} color={selectedPlotColor.color}
+        onCancel={() => setSelectedPlotColor(null)} onSave={(value) => {
+          updatePlotStyle({ [selectedPlotColor.field]: value });
+          setSelectedPlotColor(null);
+        }} />}
     </dialog>
   );
 }
@@ -912,9 +995,10 @@ function ArrowEditor({ arrows, onMove, onDraft }) {
     if (state.part === 'body') {
       const dx = clamp(point.x - state.origin.x, -Math.min(start.x, end.x), 1 - Math.max(start.x, end.x));
       const dy = clamp(point.y - state.origin.y, -Math.min(start.y, end.y), 1 - Math.max(start.y, end.y));
-      state.next = { start: { x: start.x + dx, y: start.y + dy }, end: { x: end.x + dx, y: end.y + dy } };
+      state.next = { start: { x: start.x + dx, y: start.y + dy }, end: { x: end.x + dx, y: end.y + dy }, attachToPhoto: false };
     } else {
-      state.next = { start, end, [state.part]: { x: clamp(point.x), y: clamp(point.y) } };
+      state.next = { ...state.arrow, [state.part]: { x: clamp(point.x), y: clamp(point.y) },
+        attachToPhoto: state.part === 'end' && state.arrow.attachToPhoto };
     }
     onDraft(state.index, state.next);
   }
@@ -934,7 +1018,8 @@ function ArrowEditor({ arrows, onMove, onDraft }) {
     const size = event.shiftKey ? NUDGE * 5 : NUDGE;
     const arrow = arrows[index];
     const point = arrow[part];
-    onMove(index, { ...arrow, [part]: { x: clamp(point.x + step[0] * size), y: clamp(point.y + step[1] * size) } });
+    onMove(index, { ...arrow, [part]: { x: clamp(point.x + step[0] * size), y: clamp(point.y + step[1] * size) },
+      attachToPhoto: part === 'end' && arrow.attachToPhoto });
   }
 
   const percent = (value) => `${value * 100}%`;

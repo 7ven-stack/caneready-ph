@@ -21,10 +21,15 @@ export function getMapReportTitle(parcels) {
   if (parcels.length === 1) {
     return [parcels[0].lot.planter || 'Unnamed planter', parcels[0].lot.hacienda].filter(Boolean);
   }
-  const planters = [...new Set(parcels.map(({ lot }) => lot.planter?.trim()).filter(Boolean))];
+  const planters = new Map();
+  for (const { lot } of parcels) {
+    const name = lot.planter?.trim();
+    const key = name?.normalize('NFC').replace(/[.,;\s]+$/g, '').replace(/\s+/g, ' ').toLowerCase();
+    if (key && !planters.has(key)) planters.set(key, name);
+  }
   const locations = [...new Set(parcels.map(({ lot }) => lot.hacienda).filter(Boolean))];
   return [
-    planters.join(', ') || 'Unnamed planters',
+    [...planters.values()].join(', ') || 'Unnamed planters',
     [`${parcels.length} plots`, locations.length === 1 ? locations[0] : `${locations.length} locations`].join(' · '),
   ];
 }
@@ -230,6 +235,35 @@ function write(ctx, value, x, y, { size = 24, bold = false, color = '#fff', widt
   ctx.fillText(value, x, y, width);
 }
 
+function fitBannerLine(ctx, value, width) {
+  if (ctx.measureText(value).width <= width) return value;
+  const characters = Array.from(value);
+  let low = 0;
+  let high = characters.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (ctx.measureText(`${characters.slice(0, middle).join('').trimEnd()}…`).width <= width) low = middle;
+    else high = middle - 1;
+  }
+  return `${characters.slice(0, low).join('').trimEnd()}…`;
+}
+
+function metricLines(ctx, value, width, size, bold = false) {
+  ctx.font = `${bold ? 700 : 400} ${size}px Arial, sans-serif`;
+  const words = value.trim().split(/\s+/);
+  let firstLine = words[0];
+  let nextWord = 1;
+  while (nextWord < words.length) {
+    const candidate = `${firstLine} ${words[nextWord]}`;
+    if (ctx.measureText(candidate).width > width) break;
+    firstLine = candidate;
+    nextWord += 1;
+  }
+  const lines = [fitBannerLine(ctx, firstLine, width)];
+  if (nextWord < words.length) lines.push(fitBannerLine(ctx, words.slice(nextWord).join(' '), width));
+  return lines;
+}
+
 function layoutReportTitle(ctx, [title, subtitle], titleWidth = TITLE_WIDTH) {
   const words = title.split(/\s+/);
   for (let size = 37; size > 0; size -= 1) {
@@ -249,7 +283,7 @@ function layoutReportTitle(ctx, [title, subtitle], titleWidth = TITLE_WIDTH) {
     const lineHeight = Math.ceil(size * 1.15);
     const headerOffset = (lines.length - 1) * lineHeight;
     if (headerOffset <= 135 || size === 1) {
-      return { lines, size, lineHeight, headerOffset, subtitle };
+      return { lines: lines.map((line) => fitBannerLine(ctx, line, titleWidth)), size, lineHeight, headerOffset, subtitle };
     }
   }
 }
@@ -398,34 +432,52 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
   const visibleStats = text.stats.map((stat, index) => ({ ...stat, index }))
     .filter(({ visible, label, value }) => visible && (label.trim() || value.trim()));
   const width = Math.min(HEADER_WIDTH, Math.max(620, headerSize?.width ?? HEADER_WIDTH));
-  const titleWidth = visibleStats.length ? Math.round(TITLE_WIDTH * width / HEADER_WIDTH) : width - 52;
+  const sideTitleWidth = Math.round(TITLE_WIDTH * width / HEADER_WIDTH);
+  const metricGap = 14;
+  const gapWidth = Math.max(0, visibleStats.length - 1) * metricGap;
+  const sideMetricWidth = (width - sideTitleWidth - 92 - gapWidth) / Math.max(1, visibleStats.length);
+  const stackMetrics = visibleStats.length > 0 && sideMetricWidth < 172;
+  const titleWidth = !visibleStats.length || stackMetrics ? width - 52 : sideTitleWidth;
+  const metricWidth = stackMetrics ? (width - 52 - gapWidth) / visibleStats.length : sideMetricWidth;
+  const metricTextWidth = metricWidth - 36;
+  const metricText = visibleStats.map(({ label, value, index }) => ({
+    index,
+    label: metricLines(ctx, label, metricTextWidth, 19),
+    value: metricLines(ctx, value, metricTextWidth, 30, true),
+  }));
+  const metricHeight = Math.max(88, ...metricText.map(({ label, value }) => 88 + (label.length - 1) * 22 + (value.length - 1) * 34));
   const { lines, size, lineHeight, headerOffset: titleOffset } = layoutReportTitle(ctx, [text.title, text.subtitle], titleWidth);
-  const height = Math.max(124 + titleOffset, Math.min(320, headerSize?.height ?? 0));
+  const titleHeight = 124 + titleOffset;
+  const contentHeight = stackMetrics ? titleHeight + metricHeight + 8 : Math.max(titleHeight, metricHeight + 36);
+  const height = Math.max(contentHeight, Math.min(320, headerSize?.height ?? 0));
   const headerOffset = height - 124;
   const headerBox = { x: 24, y: 24, width, height };
   const labels = [];
   const hitAreas = new Map();
-  function add(field, value, x, y, style) {
-    labels.push({ field, value, x, y, style });
+  function add(field, value, x, y, style, fit = false) {
     ctx.font = `${style.bold ? 700 : 400} ${style.size}px Arial, sans-serif`;
-    const width = Math.min(style.width, Math.max(48, ctx.measureText(value).width + 6));
+    const displayed = fit ? fitBannerLine(ctx, value, style.width) : value;
+    labels.push({ field, value: displayed, x, y, style });
+    const width = Math.min(style.width, Math.max(48, ctx.measureText(displayed).width + 6));
     const top = y - style.size;
     const first = hitAreas.get(field);
     hitAreas.set(field, { field, x, y: first?.y ?? top, width: Math.max(first?.width ?? 0, width), height: y + 4 - (first?.y ?? top) });
   }
-  const titleY = (headerOffset - titleOffset) / 2;
-  add('kicker', text.kicker, 50, 56 + titleY, { size: 17, bold: true, color: '#047857', width: titleWidth });
+  const titleY = (height - contentHeight) / 2 + (stackMetrics ? 0 : (contentHeight - titleHeight) / 2);
+  add('kicker', text.kicker, 50, 56 + titleY, { size: 17, bold: true, color: '#047857', width: titleWidth }, true);
   lines.forEach((line, index) => add('title', line, 50, 97 + titleY + index * lineHeight, { size, bold: true, color: '#0f172a', width: titleWidth }));
-  add('subtitle', text.subtitle, 50, 126 + titleOffset + titleY, { size: 22, color: '#475569', width: titleWidth });
+  add('subtitle', text.subtitle, 50, 126 + titleOffset + titleY, { size: 22, color: '#475569', width: titleWidth }, true);
 
-  const metricWidth = (width - titleWidth - 92 - (visibleStats.length - 1) * 14) / Math.max(1, visibleStats.length);
-  const metrics = visibleStats.map(({ label, value, index }, position) => {
-    const x = headerBox.x + titleWidth + 58 + position * (metricWidth + 14);
-    const y = 42 + headerOffset / 2;
+  const metrics = metricText.map(({ label, value, index }, position) => {
+    const x = headerBox.x + (stackMetrics ? 26 : titleWidth + 58) + position * (metricWidth + metricGap);
+    const y = headerBox.y + (stackMetrics ? titleY + titleHeight - 4 : (height - metricHeight) / 2);
     const warning = index === 2 && exceedsParcelArea;
-    add(`stats.${index}.label`, label, x + 18, y + 31, { size: 19, color: '#475569', width: metricWidth - 36 });
-    add(`stats.${index}.value`, value, x + 18, y + 70, { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: metricWidth - 36 });
-    return { x, y, width: metricWidth, color: warning ? '#fff7ed' : '#f0f7f4' };
+    label.forEach((line, row) => add(`stats.${index}.label`, line, x + 18, y + 31 + row * 22,
+      { size: 19, color: '#475569', width: metricTextWidth }));
+    const valueY = y + 70 + (label.length - 1) * 22;
+    value.forEach((line, row) => add(`stats.${index}.value`, line, x + 18, valueY + row * 34,
+      { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: metricTextWidth }));
+    return { x, y, width: metricWidth, height: metricHeight, color: warning ? '#fff7ed' : '#f0f7f4' };
   });
 
   let legendBox = null;
@@ -455,7 +507,7 @@ function drawReportLabels(ctx, layout, legend, notes) {
   const { x, y, width, height } = headerBox;
   panel(ctx, x, y, width, height, '#ffffff');
   panel(ctx, x, y, 8, height, '#047857');
-  metrics.forEach(({ x, y, width, color }) => panel(ctx, x, y, width, 88, color));
+  metrics.forEach(({ x, y, width, height, color }) => panel(ctx, x, y, width, height, color));
   if (legendBox) drawReportLegend(ctx, legendBox, legend, notes, layout.appearance);
   labels.forEach(({ field, value, x, y, style }) => {
     const transform = layout.transforms[`text:${field}`];

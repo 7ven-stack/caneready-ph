@@ -129,7 +129,7 @@ function CustomColorDialog({ color, onDone, onCancel }) {
   );
 }
 
-function ColorPicker({ label, color, onSave, onCancel }) {
+export function ColorPicker({ label, color, onSave, onCancel }) {
   const id = useId();
   const dialogRef = useRef(null);
   const gradientRef = useRef(null);
@@ -291,7 +291,7 @@ export default function PlotAppearanceSettings({ appearance, onChange, disabled,
             </fieldset>
           </div>
         ))}
-        {appearance !== DEFAULT_PLOT_APPEARANCE && (
+        {Object.entries(DEFAULT_PLOT_APPEARANCE).some(([key, value]) => appearance[key] !== value) && (
           <button type="button" onClick={() => onChange(DEFAULT_PLOT_APPEARANCE)} className={`rounded text-xs font-semibold text-emerald-800 hover:underline dark:text-emerald-300 ${focusRing}`}>Reset appearance</button>
         )}
       </fieldset>

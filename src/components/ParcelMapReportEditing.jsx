@@ -140,21 +140,27 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
   }
 
   function snapPhoto(center, index) {
-    if (!snapping || typeof index !== 'number') return center;
+    if (!snapping || typeof index !== 'number') return { center, guides: null };
     const other = layout.photoBoxes.filter((_, position) => index !== position).map(boxCenter);
     other.push({ x: REPORT_SIZE.width / 2, y: REPORT_SIZE.height / 2 });
     const snap = (axis) => {
       const value = center[axis];
-      const nearest = other.reduce((best, item) =>
-        Math.abs(item[axis] - value) < Math.abs(best - value) ? item[axis] : best,
-      Math.round(value / 24) * 24);
-      return nearest;
+      return other.reduce((best, item) => {
+        const distance = Math.abs(item[axis] - value);
+        return distance <= 12 && (best === null || distance < Math.abs(best - value)) ? item[axis] : best;
+      }, null);
     };
+    const guideX = snap('x');
+    const guideY = snap('y');
+    const x = guideX ?? Math.round(center.x / 24) * 24;
+    const y = guideY ?? Math.round(center.y / 24) * 24;
     const box = layout.photoBoxes[index];
-    if (!box) return { x: snap('x'), y: snap('y') };
-    const x = Math.max(4 + box.width / 2, Math.min(REPORT_SIZE.width - box.width / 2 - 4, snap('x')));
-    const y = Math.max(152 + layout.headerOffset + box.height / 2, Math.min(REPORT_SIZE.height - box.height / 2 - 4, snap('y')));
-    return { x, y };
+    if (!box) return { center: { x, y }, guides: null };
+    const next = {
+      x: Math.max(4 + box.width / 2, Math.min(REPORT_SIZE.width - box.width / 2 - 4, x)),
+      y: Math.max(152 + layout.headerOffset + box.height / 2, Math.min(REPORT_SIZE.height - box.height / 2 - 4, y)),
+    };
+    return { center: next, guides: { x: guideX === next.x ? guideX : null, y: guideY === next.y ? guideY : null } };
   }
 
   function transformStyle(id) {
@@ -301,8 +307,8 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
           const point = pointAt(event);
           if (!state.moved && Math.hypot(point.x - state.origin.x, point.y - state.origin.y) < 4) return;
           state.moved = true;
-          const center = snapPhoto(dragPosition(state, point), index);
-          if (snapping && index !== 'legend') setGuides(center);
+          const { center, guides } = snapPhoto(dragPosition(state, point), index);
+          setGuides(guides);
           onDraft({ index, center });
         }}
         onPointerUp={(event) => {
@@ -319,7 +325,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
                   point.y >= other.y && point.y <= other.y + other.height) target = position;
             });
           }
-          onDrop(index, snapPhoto(dragPosition(state, point), index), target);
+          onDrop(index, snapPhoto(dragPosition(state, point), index).center, target);
         }}
         onLostPointerCapture={() => {
           if (drag.current?.index === index) {
@@ -352,6 +358,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
   ]);
   const activePlot = selection.findLast((id) => id.startsWith('plot:') && selectable.has(id));
   const plotBox = selectable.get(activePlot);
+  const activeText = selection.length === 1 && selection[0].startsWith('text:') ? selectable.get(selection[0]) : null;
 
   return (
     <div ref={surface} className="absolute inset-0"
@@ -365,7 +372,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
         if (!interactive || !event.dataTransfer.types.includes('application/x-caneready-photo')) return;
         event.preventDefault();
         const index = Number(event.dataTransfer.getData('application/x-caneready-photo'));
-        const center = snapPhoto(pointAt(event), index);
+        const { center } = snapPhoto(pointAt(event), index);
         onThumbnailDrop(index, center);
       }}
     >
@@ -397,10 +404,15 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
             />
           ))}
           {selection.map((id) => selectable.has(id) && selectionFrame(id, selectable.get(id)))}
-          {guides && <>
-            <div className="pointer-events-none absolute inset-y-0 z-20 border-l border-fuchsia-400/75" style={{ left: `${100 * guides.x / REPORT_SIZE.width}%` }} />
-            <div className="pointer-events-none absolute inset-x-0 z-20 border-t border-violet-400/75" style={{ top: `${100 * guides.y / REPORT_SIZE.height}%` }} />
-          </>}
+          {guides?.x != null && <div className="pointer-events-none absolute inset-y-0 z-20 border-l border-fuchsia-400/75" style={{ left: `${100 * guides.x / REPORT_SIZE.width}%` }} />}
+          {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-20 border-t border-violet-400/75" style={{ top: `${100 * guides.y / REPORT_SIZE.height}%` }} />}
+          {activeText && <button type="button" onClick={(event) => openEditor(activeText.field, event.currentTarget)}
+            aria-label={`Edit selected ${fieldNames[activeText.field].toLowerCase()}`}
+            className="absolute z-20 min-h-8 -translate-x-1/2 rounded-md bg-slate-900 px-3 text-xs font-semibold text-white shadow-md hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-emerald-500"
+            style={{ left: `clamp(3.25rem, ${100 * boxCenter(activeText).x / REPORT_SIZE.width}%, calc(100% - 3.25rem))`,
+              top: `min(calc(100% - 2rem), calc(${100 * (activeText.y + activeText.height) / REPORT_SIZE.height}% + 0.6rem))` }}>
+            Edit text
+          </button>}
           {plotBox && <div className="absolute z-30 w-max max-w-[98%] -translate-x-1/2 rounded-lg bg-slate-900 p-1.5 text-white shadow-lg"
             style={{ left: `clamp(min(8.5rem, 50%), ${100 * boxCenter(plotBox).x / REPORT_SIZE.width}%, max(50%, calc(100% - 8.5rem)))`,
               top: `max(0px, calc(${100 * plotBox.y / REPORT_SIZE.height}% - 4.75rem))` }}>
@@ -410,7 +422,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
           {layout.legendBox && resizeHandle('legend-size', layout.legendBox, 'Resize map legend')}
           {editArea && (
             <div
-              className="absolute z-20 w-64 max-w-[94%] rounded-lg border border-emerald-500 bg-white p-2 shadow-lg dark:bg-slate-900"
+              className="absolute z-30 w-64 max-w-[94%] rounded-lg border border-emerald-500 bg-white p-2 shadow-lg dark:bg-slate-900"
               style={{ left: `clamp(3%, ${editArea.x / REPORT_SIZE.width * 100}%, max(3%, calc(97% - 16rem)))`, top: `min(${(editArea.y + editArea.height) / REPORT_SIZE.height * 100}%, max(0px, calc(100% - 4.75rem)))` }}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setEditingField(null);
