@@ -452,7 +452,9 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) =>
       prev.map((l) =>
-        l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, storedBoundary: res.data?.svg_points ?? null, pendingSync: false } : l
+        l.id === tempId ? { ...l, id: finalId, createdAt: res.data?.created_at ?? res.data?.createdAt ?? new Date().toISOString(),
+          hasMappedBoundary: Boolean(l.coordinates?.length >= 3 || l.multiCoordinates?.length > 1),
+          rowVersion: res.data?.row_version ?? null, storedBoundary: res.data?.svg_points ?? null, pendingSync: false } : l
       )
     );
     setPendingPolygonCoords(null);
@@ -505,7 +507,9 @@ export default function App({ session, user, isReadOnly = false }) {
         savedCount++;
         setRawLots((prev) =>
           prev.map((l) =>
-            l.id === tempId ? { ...l, id: finalId, rowVersion: res.data?.row_version ?? null, pendingSync: false } : l
+            l.id === tempId ? { ...l, id: finalId, createdAt: res.data?.created_at ?? res.data?.createdAt ?? new Date().toISOString(),
+              hasMappedBoundary: Boolean(l.coordinates?.length >= 3 || l.multiCoordinates?.length > 1),
+              rowVersion: res.data?.row_version ?? null, storedBoundary: res.data?.svg_points ?? null, pendingSync: false } : l
           )
         );
       } else {
@@ -588,7 +592,8 @@ export default function App({ session, user, isReadOnly = false }) {
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
-          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
+          ? { ...lot, hasMappedBoundary: lot.hasMappedBoundary || Boolean(res.data?.svg_points),
+              storedBoundary: res.data?.svg_points ?? lot.storedBoundary, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
           : lot
       )
     );
@@ -1022,7 +1027,8 @@ export default function App({ session, user, isReadOnly = false }) {
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
-          ? { ...lot, storedBoundary: res.data?.svg_points ?? lot.storedBoundary, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
+          ? { ...lot, hasMappedBoundary: true, storedBoundary: res.data?.svg_points ?? lot.storedBoundary,
+              rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false }
           : lot
       )
     );
@@ -1530,6 +1536,7 @@ export default function App({ session, user, isReadOnly = false }) {
             <ParcelMapView
               isActive={viewMode === 'map'}
               lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
+              mappingDay={harvestDay}
               isReadOnly={isReadOnly || !hasGeometry}
               canExportMapReport={hasGeometry && !isReadOnly}
               isMergeMode={hasGeometry && !isReadOnly && isMergeMode}

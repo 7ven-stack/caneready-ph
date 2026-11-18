@@ -29,7 +29,7 @@ const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
 export const MILLING_DESTINATIONS = ['HPCO', 'VMC', 'First Farmers'];
 const LOT_SUMMARY_COLUMNS = [
   'id', 'hacienda', 'planter', 'sector', 'variety', 'crop_class', 'area_ha',
-  'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries', 'row_version',
+  'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries', 'row_version', 'created_at',
 ].join(',');
 
 export function getKnownDbLotIds() {
@@ -321,7 +321,7 @@ export function generateSequentialLotId(existingLots = [], cityOrSector = 'Silay
   return candidate;
 }
 
-function parseCoordinates(row, labelPos, areaHa) {
+function parseSavedCoordinates(row) {
   if (Array.isArray(row.coordinates) && row.coordinates.length >= 3) {
     return row.coordinates;
   }
@@ -329,6 +329,11 @@ function parseCoordinates(row, labelPos, areaHa) {
     const parsed = safeJsonParse(row.svg_points, null);
     if (Array.isArray(parsed) && parsed.length >= 3) return parsed;
   }
+  return null;
+}
+
+function parseCoordinates(row, labelPos, areaHa, savedCoordinates) {
+  if (savedCoordinates) return savedCoordinates;
   if (labelPos && Number.isFinite(Number(labelPos.lat)) && Number.isFinite(Number(labelPos.lng))) {
     return buildPolygonFromLatLng(Number(labelPos.lat), Number(labelPos.lng), areaHa);
   }
@@ -357,7 +362,8 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
       ? safeJsonParse(row.dispatch, null)
       : row.dispatch ?? null;
 
-  const coordinates = includeGeometry ? parseCoordinates(row, labelPos, areaHa) : null;
+  const savedCoordinates = includeGeometry ? parseSavedCoordinates(row) : null;
+  const coordinates = includeGeometry ? parseCoordinates(row, labelPos, areaHa, savedCoordinates) : null;
   const centroid = computeCentroidLatLng({
     coordinates,
     latitude: row.latitude ?? labelPos?.lat,
@@ -431,6 +437,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
 
   return {
     id: row.id,
+    createdAt: row.created_at ?? row.createdAt ?? null,
     hacienda: row.hacienda,
     planter: row.planter,
     contactNumber,
@@ -457,6 +464,7 @@ function fromSqlRow(row, { includeGeometry = true } = {}) {
     latitude: centroid.latitude,
     longitude: centroid.longitude,
     coordinates,
+    hasMappedBoundary: includeGeometry && Boolean(multiCoordinates || (row.hasMappedBoundary ?? savedCoordinates)),
     multiCoordinates,
     cutGeometry,
     holes: cutGeometry ? normalizeHoleRings(cutGeometry.holes) : row.holes,
@@ -769,7 +777,8 @@ export async function createFarmLot(newLot, client = supabase) {
     });
     if (res.ok) {
       if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);
-      return { ok: true, id: finalId, error: null, source: 'Express API Server' };
+      const data = await res.json().catch(() => null);
+      return { ok: true, id: finalId, error: null, source: 'Express API Server', data };
     }
   } catch (err) {
     return {

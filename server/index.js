@@ -238,9 +238,10 @@ app.post('/api/lots', async (req, res) => {
     }
     const lots = readJsonDb();
     if (lots.some((lot) => lot.id === newLot.id)) return res.status(409).json({ error: 'Lot already exists' });
-    lots.unshift(newLot);
+    const registeredLot = { ...newLot, createdAt: new Date().toISOString() };
+    lots.unshift(registeredLot);
     writeJsonDb(lots);
-    return res.status(201).json(newLot);
+    return res.status(201).json(registeredLot);
   } catch (err) {
     sendApiError(res, err);
   }

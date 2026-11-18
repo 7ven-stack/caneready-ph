@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Calendar,
+  CalendarDays,
   Camera,
   Check,
   ChevronDown,
@@ -40,6 +41,7 @@ import {
   pointInRing,
   PLANTER_ASSOCIATIONS,
   getHarvestPlanSummary,
+  getHarvestDay,
 } from '../utils/caneCalculations';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
@@ -49,6 +51,8 @@ import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
 import YieldHeatmapControls, { YieldDetails } from './YieldHeatmapControls.jsx';
+import TodaysMappingPanel from './TodaysMappingPanel.jsx';
+import { getTodaysMapping } from '../utils/todaysMapping.js';
 import { YIELD_CLASSES, aggregateYield, classifyYield } from '../utils/harvestYield.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
@@ -1311,6 +1315,7 @@ export default function ParcelMapView({
   isActive = true,
   isReadOnly = false,
   canExportMapReport = false,
+  mappingDay = getHarvestDay(),
   boundaryStatus = null,
 }) {
   const [storageScope] = useState(getLotStorageScope);
@@ -1463,6 +1468,10 @@ export default function ParcelMapView({
   const [isYieldEnabled, setIsYieldEnabled] = useState(false);
   const [yieldStatus, setYieldStatus] = useState('');
   const [yieldHover, setYieldHover] = useState(null);
+  const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
+  const [mappingHighlight, setMappingHighlight] = useState(null);
+  const todayMappingButtonRef = useRef(null);
+  const todayMappingPanelRef = useRef(null);
   const yieldRequest = useRef(0);
   const canUseReportTool = isActive && canExportMapReport && !isMergeMode && !isSplittingPlot && mapMode === 'view';
   const isPickingReportPlots = isReportSelectionMode && canUseReportTool;
@@ -1583,13 +1592,14 @@ export default function ParcelMapView({
         padding = 56,
         maxZoom = 18,
         duration = 0.55,
+        rightInset = 0,
       } = options;
 
       const vw = vp.clientWidth || 1200;
       const vh = vp.clientHeight || 800;
       const leftInset = leftInsetRef.current || 0;
 
-      const availW = Math.max(180, vw - leftInset - padding * 2);
+      const availW = Math.max(180, vw - leftInset - rightInset - padding * 2);
       const bottomInset = bottomInsetRef.current || 0;
       const availH = Math.max(180, vh - bottomInset - padding * 2);
 
@@ -1632,8 +1642,8 @@ export default function ParcelMapView({
       const cyRef = -midRx * sin + midRy * cos;
       const polyCenterLatLng = map.unproject(L.point(cxRef, cyRef), REF_Z);
 
-      // Shift camera left by half of the open side panel so polygons center in the unobstructed area
-      const screenDx = -Math.round(leftInset / 2);
+      // Center the bounds in the unobstructed part of the viewport.
+      const screenDx = Math.round((rightInset - leftInset) / 2);
       // The bottom sheet hides the lower part of the map: nudge the camera so shapes sit in the visible part
       const screenDy = Math.round(bottomInset / 2);
       const mapDx = screenDx * cos + screenDy * sin;
@@ -1833,6 +1843,14 @@ export default function ParcelMapView({
   const selectionRef = useRef(null);
   const yieldResults = useMemo(() => isYieldEnabled
     ? new Map(lots.map((lot) => [lot.id, aggregateYield(lot)])) : null, [isYieldEnabled, lots]);
+  const todaysMapping = useMemo(() => getTodaysMapping(lots, mappingDay), [lots, mappingDay]);
+  const todayHighlight = mappingHighlight?.day === mappingDay ? mappingHighlight : null;
+  const highlightedLots = useMemo(() => {
+    if (!todayHighlight) return null;
+    if (todayHighlight.planterKey === null) return todaysMapping.mappedLots;
+    return todaysMapping.planters.find(({ key }) => key === todayHighlight.planterKey)?.mappedLots ?? null;
+  }, [todayHighlight, todaysMapping]);
+  const canUseTodayMapping = isActive && !boundaryStatus && !isMergeMode && !isSplittingPlot && !isPickingReportPlots && mapMode === 'view';
   selectionRef.current = {
     popupId: activePopupLotId,
     mergeSet,
@@ -3513,6 +3531,26 @@ export default function ParcelMapView({
   }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, yieldResults, restyleLots]);
 
   useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !canUseTodayMapping || !highlightedLots?.length) return;
+
+    const paneName = 'todays-mapping-highlight';
+    const pane = map.getPane(paneName) ?? map.createPane(paneName);
+    pane.style.zIndex = '425';
+    pane.style.pointerEvents = 'none';
+    const group = L.layerGroup().addTo(map);
+
+    for (const lot of highlightedLots) {
+      L.polygon(ringsToLatLngsWithHoles(getLotRings(lot, 0), lot.holes ?? []), {
+        pane: paneName, interactive: false, color: '#7dd3fc', weight: 4,
+        fillColor: '#0284c7', fillOpacity: 0.24, dashArray: '8 5',
+      }).addTo(group);
+    }
+
+    return () => group.remove();
+  }, [canUseTodayMapping, highlightedLots]);
+
+  useEffect(() => {
     const group = polygonsGroupRef.current;
     if (!group) return;
     lotLayersRef.current.forEach((entry, id) => {
@@ -4115,6 +4153,23 @@ export default function ParcelMapView({
       flyToVisiblePoints(allPts, { padding: 52, maxZoom: 18, duration: 0.55 });
     }
   };
+
+  const closeTodayMapping = () => {
+    setIsTodayMappingOpen(false);
+    todayMappingButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  const highlightTodayMapping = (planterKey, mappedLots) => {
+    if (!mappedLots.length) return;
+    setMappingHighlight({ day: mappingDay, planterKey });
+    const panelWidth = todayMappingPanelRef.current?.offsetWidth ?? 0;
+    const availableWidth = (mapViewportRef.current?.clientWidth ?? 0) - (leftInsetRef.current || 0) - panelWidth;
+    const keepPanelOpen = isDesktop && availableWidth >= 270;
+    if (!keepPanelOpen) closeTodayMapping();
+    flyToVisiblePoints(mappedLots.flatMap((lot) => getLotRings(lot, 0).flat()), {
+      padding: 40, maxZoom: 18, rightInset: keepPanelOpen ? panelWidth + 12 : 0,
+    });
+  };
   const activePopupIsMerged = isMultiRingLot(activePopupLot);
 
   // After tapping a lot/KML row on a phone, drop the sheet back to its handle so the map and popup are visible.
@@ -4439,6 +4494,14 @@ export default function ParcelMapView({
 
         {/* Right: Basemap, topology and drawing groups */}
         <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
+          <button ref={todayMappingButtonRef} type="button" disabled={!canUseTodayMapping} aria-label="Today’s mapping" title="Today’s mapping"
+            onClick={() => setIsTodayMappingOpen((open) => !open)} aria-expanded={Boolean(canUseTodayMapping && isTodayMappingOpen)}
+            aria-controls={canUseTodayMapping && isTodayMappingOpen ? 'todays-mapping' : undefined}
+            className={'inline-flex h-9 !w-auto !basis-auto shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border !px-2 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 ' +
+              (highlightedLots?.length ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200'
+                : 'border-slate-200 bg-white text-slate-700 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800')}>
+            <CalendarDays className="h-4 w-4" aria-hidden="true" /><span>Today<span className="hidden md:inline">’s mapping</span></span>
+          </button>
           {canExportMapReport && (
             <button
               ref={reportButtonRef}
@@ -4811,6 +4874,9 @@ export default function ParcelMapView({
             ref={screenLabelsContainerRef}
             className="pointer-events-none absolute inset-0 z-[410] overflow-hidden"
           />
+          {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
+            day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
+            onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
           {searchedPin && isSearchPopupOpen && (
             <div
               ref={searchPopupRef}
