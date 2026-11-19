@@ -12,6 +12,7 @@ import {
 import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import { createFallbackApi, validateFallbackLots } from './fallbackApi.js';
+import { sameStoredValue, getPendingChanges } from '../utils/pendingSync.js';
 
 const fetchWithTimeout = createFallbackApi({
   origin: globalThis.location?.origin,
@@ -561,6 +562,21 @@ function withExpectedVersion(query, version) {
   return version ? query.eq('row_version', version) : query;
 }
 
+async function verifyQueuedWrite(client, lotId, patch) {
+  const { data, error } = await client.from('farm_lots').select('*').eq('id', lotId).maybeSingle();
+  if (error) return { ok: false, error: formatSupabaseError(error) };
+  if (patch === null && !data) return { ok: true, error: null };
+  if (data && patch && getPendingChanges(data, patch).length === 0) {
+    return { ok: true, data, error: null, source: 'Supabase Cloud DB' };
+  }
+  return {
+    ok: false, code: 'LOT_CONFLICT',
+    error: data
+      ? 'Lot changed since this edit was queued. Review it before retrying.'
+      : 'This lot could not be found. Check your access before retrying.',
+  };
+}
+
 export async function fetchAllLots({ includeGeometry = true } = {}) {
   const scope = getLotStorageScope();
   let lastErrorMsg = null;
@@ -797,10 +813,8 @@ export async function createFarmLot(newLot, client = supabase) {
   };
 }
 
-export async function updateLotDetails(lotId, updates, write = {}) {
-  const { client = supabase, expectedVersion } = write;
-  const { projectType: currentProjectMode, ...fallbackUpdates } = updates;
-  let supabaseError = null;
+function buildLotDetailsRow(updates) {
+  const currentProjectMode = updates.projectType;
   const normalizedEntries = normalizeHarvestEntries(updates.harvestEntries);
 
   const metaPayload = {
@@ -853,6 +867,14 @@ export async function updateLotDetails(lotId, updates, write = {}) {
   if (Object.prototype.hasOwnProperty.call(updates, 'multiCoordinates')) {
     row.multi_coordinates = normalizeMultiCoordinates(updates.multiCoordinates);
   }
+  return row;
+}
+
+export async function updateLotDetails(lotId, updates, write = {}) {
+  const { client = supabase, expectedVersion } = write;
+  const { projectType: currentProjectMode, ...fallbackUpdates } = updates;
+  let supabaseError = null;
+  const row = buildLotDetailsRow(updates);
 
   if (client) {
     try {
@@ -861,7 +883,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
         .update(row)
         .eq('id', lotId);
       const { data, error } = await withExpectedVersion(query, expectedVersion).select();
-      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
+      if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, row);
 
       if (error) {
         supabaseError = /multi_coordinates/i.test(error.message || '')
@@ -909,10 +931,7 @@ export async function updateLotDetails(lotId, updates, write = {}) {
   };
 }
 
-export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, longitude, existingLot = null, write = {}) {
-  const { client = supabase, expectedVersion } = write;
-  let supabaseError = null;
-
+function buildLotBoundaryRow(coordinates, areaHa, latitude, longitude, existingLot) {
   const metaPayload = {
     lat: Number(latitude) || 10.8185,
     lng: Number(longitude) || 123.0145,
@@ -926,19 +945,22 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
     lkgTc: toOptionalNumber(existingLot?.lkgTc),
     harvestEntries: normalizeHarvestEntries(existingLot?.harvestEntries),
   };
+  return { svg_points: JSON.stringify(coordinates), area_ha: areaHa, label_pos: metaPayload };
+}
+
+export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, longitude, existingLot = null, write = {}) {
+  const { client = supabase, expectedVersion } = write;
+  let supabaseError = null;
+  const row = buildLotBoundaryRow(coordinates, areaHa, latitude, longitude, existingLot);
 
   if (client) {
     try {
       const query = client
         .from('farm_lots')
-        .update({
-          svg_points: JSON.stringify(coordinates),
-          area_ha: areaHa,
-          label_pos: metaPayload,
-        })
+        .update(row)
         .eq('id', lotId);
       const { data, error } = await withExpectedVersion(query, expectedVersion).select();
-      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
+      if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, row);
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -995,7 +1017,7 @@ export async function updateLotDispatch(lotId, dispatchData, write = {}) {
         .update({ dispatch: dispatchData })
         .eq('id', lotId);
       const { data, error } = await withExpectedVersion(query, expectedVersion).select();
-      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
+      if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, { dispatch: dispatchData });
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -1052,7 +1074,7 @@ export async function deleteFarmLot(lotId, write = {}) {
         .delete()
         .eq('id', lotId);
       const { data, error } = await withExpectedVersion(query, expectedVersion).select();
-      if (expectedVersion && !error && !data?.length) return { ok: false, error: 'Lot changed since this edit was queued. Review it before retrying.' };
+      if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, null);
 
       if (error) {
         supabaseError = formatSupabaseError(error);
@@ -1104,7 +1126,16 @@ export async function deleteFarmLot(lotId, write = {}) {
   };
 }
 
-export async function replayPendingOperations(scope = getLotStorageScope()) {
+const pendingReplays = new Map();
+
+export function replayPendingOperations(scope = getLotStorageScope()) {
+  if (pendingReplays.has(scope)) return pendingReplays.get(scope);
+  const promise = replayQueue(scope).finally(() => pendingReplays.delete(scope));
+  pendingReplays.set(scope, promise);
+  return promise;
+}
+
+async function replayQueue(scope) {
   const queue = getPendingOperations(scope);
   if (queue.length === 0) {
     return { replayed: 0, remaining: 0, errors: [] };
@@ -1119,52 +1150,59 @@ export async function replayPendingOperations(scope = getLotStorageScope()) {
 
   for (const op of queue) {
     if (scope !== getLotStorageScope()) break;
-    if (op.dependsOn && failedLotIds.has(String(op.dependsOn))) {
+    if (failedLotIds.has(String(op.lotId)) || (op.dependsOn && failedLotIds.has(String(op.dependsOn)))) {
       remainingOps.push(op);
       errors.push({
         lotId: op.lotId,
         type: op.type,
-        error: `Waiting for ${op.dependsOn} to sync first`,
+        error: `Waiting for ${op.dependsOn || op.lotId} to sync first`,
       });
       continue;
     }
 
     let result = { ok: false, error: 'Unknown operation' };
     const expectedVersion = versions.get(op.lotId)?.get(op.expectedVersion) ?? op.expectedVersion;
-    if (op.type !== 'CREATE_LOT' && !expectedVersion) {
-      result = { ok: false, error: 'No saved lot version. Review this change before applying it.' };
-    } else {
-      const { data } = await supabase.auth.getSession();
-      if (scope !== getLotStorageScope() || data?.session?.user?.id !== scope.userId ||
-          checkIsReadOnly(data.session.user) || !data.session.access_token) break;
-      const token = data.session.access_token;
-      const client = createSessionClient(async () => {
-        if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
-        return token;
-      });
-      const write = { client, expectedVersion };
+    try {
+      if (op.type !== 'CREATE_LOT' && !expectedVersion) {
+        result = { ok: false, error: 'No saved lot version. Review this change before applying it.' };
+      } else {
+        const { data } = await supabase.auth.getSession();
+        if (scope !== getLotStorageScope() || data?.session?.user?.id !== scope.userId ||
+            checkIsReadOnly(data.session.user) || !data.session.access_token) break;
+        const token = data.session.access_token;
+        const client = createSessionClient(async () => {
+          if (scope !== getLotStorageScope()) throw new Error('Account changed during sync.');
+          return token;
+        });
+        const write = { client, expectedVersion };
 
-      if (op.type === 'CREATE_LOT') {
-        result = await createFarmLot(op.payload, client);
-      } else if (op.type === 'UPDATE_DETAILS') {
-        result = await updateLotDetails(op.lotId, op.payload, write);
-      } else if (op.type === 'UPDATE_BOUNDARY') {
-        result = await updateLotBoundary(
-          op.lotId, op.payload.coordinates, op.payload.areaHa,
-          op.payload.latitude, op.payload.longitude, op.payload.existingLot, write
-        );
-      } else if (op.type === 'UPDATE_DISPATCH') {
-        result = await updateLotDispatch(op.lotId, op.payload.dispatch, write);
-      } else if (op.type === 'DELETE_LOT') {
-        result = await deleteFarmLot(op.lotId, write);
+        if (op.type === 'CREATE_LOT') {
+          result = await createFarmLot(op.payload, client);
+        } else if (op.type === 'UPDATE_DETAILS') {
+          result = await updateLotDetails(op.lotId, op.payload, write);
+        } else if (op.type === 'UPDATE_BOUNDARY') {
+          result = await updateLotBoundary(
+            op.lotId, op.payload.coordinates, op.payload.areaHa,
+            op.payload.latitude, op.payload.longitude, op.payload.existingLot, write
+          );
+        } else if (op.type === 'UPDATE_DISPATCH') {
+          result = await updateLotDispatch(op.lotId, op.payload.dispatch, write);
+        } else if (op.type === 'DELETE_LOT') {
+          result = await deleteFarmLot(op.lotId, write);
+        }
       }
+    } catch (error) {
+      result = { ok: false, error: error.message || 'Could not connect. Your change is still saved on this device.' };
     }
 
     if (result.ok) {
       replayed++;
       completed.add(op.opId);
-      if (expectedVersion && result.data?.row_version) {
+      if (result.data?.row_version) {
         const history = versions.get(op.lotId) ?? new Map();
+        for (const [version, current] of history) {
+          if (current === expectedVersion) history.set(version, result.data.row_version);
+        }
         history.set(op.expectedVersion, result.data.row_version);
         versions.set(op.lotId, history);
       }
@@ -1183,6 +1221,42 @@ export async function replayPendingOperations(scope = getLotStorageScope()) {
   });
   savePendingOperations(remaining, scope);
   return { replayed, remaining: remaining.length, errors };
+}
+
+export async function getPendingOperationReview(opId, scope = getLotStorageScope()) {
+  if (scope !== getLotStorageScope() || !scope?.editable || !supabase) {
+    throw new Error('Sign in with an editor account to review saved changes.');
+  }
+  const operation = getPendingOperations(scope).find((op) => op.opId === opId);
+  if (!operation || operation.type === 'CREATE_LOT') throw new Error('Retry sync to check this registration.');
+  const { data, error } = await supabase.from('farm_lots').select('*').eq('id', operation.lotId).maybeSingle();
+  if (error) throw new Error(formatSupabaseError(error));
+  if (scope !== getLotStorageScope()) throw new Error('Account changed. Reopen the review.');
+  if (!data?.row_version) throw new Error('Could not load the latest lot. Check your connection and edit access.');
+  const payload = operation.payload;
+  let patch;
+  if (operation.type === 'UPDATE_DETAILS') patch = buildLotDetailsRow(payload);
+  else if (operation.type === 'UPDATE_BOUNDARY') {
+    patch = buildLotBoundaryRow(payload.coordinates, payload.areaHa, payload.latitude, payload.longitude, payload.existingLot);
+  } else if (operation.type === 'UPDATE_DISPATCH') patch = { dispatch: payload.dispatch };
+  else if (operation.type === 'DELETE_LOT') patch = null;
+  else throw new Error('This saved change cannot be reviewed.');
+  return { operation, version: data.row_version, changes: patch ? getPendingChanges(data, patch) : null, scope };
+}
+
+export function approvePendingOperation(review) {
+  const { scope, operation, version } = review;
+  if (scope !== getLotStorageScope() || !scope?.editable || !version) throw new Error('Account changed. Reopen the review.');
+  const queue = getPendingOperations(scope);
+  const current = queue.find((op) => op.opId === operation.opId);
+  if (!current || !sameStoredValue(current, operation)) throw new Error('This saved edit changed. Reopen the review.');
+  const earlier = queue.slice(0, queue.indexOf(current));
+  if (earlier.some((op) => op.lotId === current.lotId || op.lotId === current.dependsOn)) {
+    throw new Error('Review the earlier change for this lot first.');
+  }
+  const next = queue.map((op) => op.opId === current.opId ? { ...op, expectedVersion: version, lastError: null } : op);
+  savePendingOperations(next, scope);
+  return next;
 }
 
 export function clearPendingOperations(scope = getLotStorageScope()) {

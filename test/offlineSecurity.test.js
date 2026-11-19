@@ -16,27 +16,43 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-globalThis.auditClient = { auth: { getSession: async () => ({ data: { session } }) } };
-globalThis.auditSessionClient = (token) => ({
+function makeClient(token) { return {
   from: () => {
     const filters = {};
+    let payload;
     const query = {
-      update: () => query,
+      update: (value) => { payload = value; return query; },
+      delete: () => query,
       eq: (column, value) => { filters[column] = value; return query; },
-      select: async () => {
+      select: () => query,
+      maybeSingle: async () => {
+        await token();
+        return { data: cloudRow, error: null };
+      },
+      then: (resolve, reject) => (async () => {
         await token();
         requests.push(filters);
         if (onWrite) onWrite();
+        if (writeResponse) return writeResponse(filters, payload);
         return { data: filters.row_version === 'v1' ? [{ row_version: 'v2' }] : [], error: null };
-      },
+      })().then(resolve, reject),
     };
     return query;
   },
-});
+}; }
+globalThis.auditClient = {
+  ...makeClient(async () => {}),
+  auth: { getSession: async () => { if (authFailure) throw new Error('Failed to fetch'); return { data: { session } }; } },
+};
+globalThis.auditSessionClient = makeClient;
 let session;
 let requests;
 let onWrite;
-const { enqueuePendingOperation, getPendingOperations, mergeLotsWithPendingOps, replayPendingOperations } =
+let cloudRow;
+let writeResponse;
+let authFailure;
+const { enqueuePendingOperation, getPendingOperations, mergeLotsWithPendingOps, replayPendingOperations,
+  getPendingOperationReview, approvePendingOperation } =
   await import('../src/services/lotService.js');
 hooks.deregister();
 
@@ -56,6 +72,9 @@ function reset() {
   };
   requests = [];
   onWrite = null;
+  cloudRow = { id: 'lot-a', row_version: 'v2', dispatch: { notes: 'Database edit' } };
+  writeResponse = null;
+  authFailure = false;
 }
 
 const queueDispatch = (lotId, expectedVersion) => enqueuePendingOperation({
@@ -98,4 +117,115 @@ test('role changes stop the remaining writes and stale versions remain queued', 
   assert.equal(result.replayed, 0);
   assert.match(result.errors[0].error, /changed since/);
   assert.equal(getPendingOperations().length, 1);
+});
+
+test('a lost response is acknowledged when the database already has the exact saved edit', async () => {
+  reset();
+  login('editor-a');
+  cloudRow.dispatch = { notes: 'Draft' };
+  queueDispatch('lot-a', 'stale');
+  const result = await replayPendingOperations();
+  assert.equal(result.replayed, 1);
+  assert.equal(getPendingOperations().length, 0);
+  assert.deepEqual(requests, [{ id: 'lot-a', row_version: 'stale' }]);
+});
+
+test('lost detail, boundary and delete responses are acknowledged without repeating their changes', async () => {
+  for (const operation of [
+    { type: 'UPDATE_DETAILS', payload: { planter: 'Planter A', areaHa: 2, millingDestination: 'HPCO' } },
+    { type: 'UPDATE_BOUNDARY', payload: { coordinates: [[10, 123], [10.1, 123], [10, 123.1]], areaHa: 2 } },
+    { type: 'DELETE_LOT' },
+  ]) {
+    reset();
+    login('editor-a');
+    writeResponse = (filters, patch) => {
+      if (filters.row_version !== 'v1') return { data: [], error: null };
+      cloudRow = operation.type === 'DELETE_LOT' ? null : { ...cloudRow, ...patch, row_version: 'v2' };
+      return { data: [{ row_version: 'v2' }], error: null };
+    };
+    enqueuePendingOperation({ ...operation, lotId: 'lot-a', expectedVersion: 'v1' });
+    assert.equal((await replayPendingOperations()).replayed, 1);
+    enqueuePendingOperation({ ...operation, lotId: 'lot-a', expectedVersion: 'stale' });
+    assert.equal((await replayPendingOperations()).replayed, 1);
+    assert.equal(getPendingOperations().length, 0);
+  }
+});
+
+test('overlapping retries share one replay and a network exception preserves the draft', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'v1');
+  const first = replayPendingOperations();
+  assert.equal(replayPendingOperations(), first);
+  assert.equal((await first).replayed, 1);
+  assert.equal(requests.length, 1);
+  queueDispatch('lot-b', 'v1');
+  authFailure = true;
+  assert.equal((await replayPendingOperations()).remaining, 1);
+  assert.equal(getPendingOperations()[0].lastError, 'Failed to fetch');
+  authFailure = false;
+  assert.equal((await replayPendingOperations()).replayed, 1);
+});
+
+test('a conflict blocks later writes on the same lot until its saved edit is reviewed', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'stale');
+  enqueuePendingOperation({ type: 'DELETE_LOT', lotId: 'lot-a', expectedVersion: 'v1' });
+  const result = await replayPendingOperations();
+  assert.equal(result.remaining, 2);
+  assert.equal(requests.length, 1);
+  assert.match(result.errors[0].error, /changed since/);
+  assert.match(result.errors[1].error, /Waiting for/);
+});
+
+test('review compares the saved values and retries against exactly the reviewed version', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'stale');
+  const review = await getPendingOperationReview(getPendingOperations()[0].opId);
+  assert.deepEqual(review.changes, [{ path: 'dispatch.notes', before: 'Database edit', after: 'Draft' }]);
+  assert.equal(requests.length, 0);
+  const next = approvePendingOperation(review);
+  assert.equal(next[0].expectedVersion, 'v2');
+  writeResponse = (filters, payload) => {
+    assert.equal(filters.row_version, 'v2');
+    assert.deepEqual(payload, { dispatch: { notes: 'Draft' } });
+    return { data: [{ ...cloudRow, ...payload, row_version: 'v3' }], error: null };
+  };
+  assert.equal((await replayPendingOperations()).replayed, 1);
+  assert.equal(getPendingOperations().length, 0);
+});
+
+test('review rejects changed drafts and preserves conflicts changed again after review', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'stale');
+  const review = await getPendingOperationReview(getPendingOperations()[0].opId);
+  queueDispatch('lot-a', 'stale');
+  assert.throws(() => approvePendingOperation(review), /saved edit changed/);
+  const refreshed = await getPendingOperationReview(getPendingOperations()[0].opId);
+  approvePendingOperation(refreshed);
+  cloudRow = { ...cloudRow, row_version: 'v3', dispatch: { notes: 'Newer database edit' } };
+  const result = await replayPendingOperations();
+  assert.equal(result.replayed, 0);
+  assert.equal(result.remaining, 1);
+  assert.match(result.errors[0].error, /changed since/);
+  login('editor-a', 'readonly');
+  assert.throws(() => approvePendingOperation(refreshed), /Account changed/);
+});
+
+test('version advances propagate through three different operations on the same lot', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'v1');
+  enqueuePendingOperation({ type: 'UPDATE_DETAILS', lotId: 'lot-a', expectedVersion: 'v1', payload: {} });
+  enqueuePendingOperation({ type: 'DELETE_LOT', lotId: 'lot-a', expectedVersion: 'v1' });
+  let version = 1;
+  writeResponse = (filters) => {
+    assert.equal(filters.row_version, 'v' + version);
+    return { data: [{ row_version: 'v' + ++version }], error: null };
+  };
+  assert.equal((await replayPendingOperations()).replayed, 3);
+  assert.equal(getPendingOperations().length, 0);
 });

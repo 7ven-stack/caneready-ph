@@ -36,6 +36,7 @@ import FilterToolbar from './components/FilterToolbar';
 import PlanterTableView from './components/PlanterTableView';
 import PlanterAnalytics from './components/PlanterAnalytics';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
+import PendingSyncDialog from './components/PendingSyncDialog.jsx';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
@@ -72,6 +73,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [isOnline, setIsOnline] = useState(false);
   const [isOfflineCopy, setIsOfflineCopy] = useState(false);
   const [pendingOps, setPendingOps] = useState(() => getPendingOperations());
+  const [isPendingReviewOpen, setIsPendingReviewOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const [isToastLeaving, setIsToastLeaving] = useState(false);
 
@@ -1236,7 +1238,7 @@ export default function App({ session, user, isReadOnly = false }) {
         onSelectLot={openLotDetails}
       />
 
-      {!isReadOnly && viewMode !== 'map' && (isOfflineCopy || pendingOps.length > 0) && (
+      {!isReadOnly && (isOfflineCopy || pendingOps.length > 0) && (
         <div className="bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800 px-3 sm:px-6 lg:px-8 py-2 text-xs">
           <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
@@ -1258,11 +1260,14 @@ export default function App({ session, user, isReadOnly = false }) {
                   : 'Database unreachable — displaying local offline copy.'}
                 {pendingOps.some((o) => o.lastError) && (
                   <span className="block mt-0.5 font-normal text-[11px] text-amber-800 dark:text-amber-300 break-words">
-                    Last error:{' '}
+                    Needs attention:{' '}
                     {Array.from(
                       new Set(pendingOps.map((o) => o.lastError).filter(Boolean))
                     )
                       .slice(0, 2)
+                      .map((error) => /failed to fetch|networkerror|load failed/i.test(error)
+                        ? 'Connection failed. Your changes are saved on this device. Reconnect and retry.'
+                        : error)
                       .join(' | ')}
                   </span>
                 )}
@@ -1273,13 +1278,21 @@ export default function App({ session, user, isReadOnly = false }) {
               <button
                 type="button"
                 onClick={syncLots}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-800 hover:bg-amber-900 text-white font-bold text-[11px]"
+                disabled={isLoading || isPendingReviewOpen}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-800 hover:bg-amber-900 text-white font-bold text-[11px] disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Retry Sync Now</span>
+                <span>{isLoading ? 'Syncing…' : 'Retry Sync Now'}</span>
               </button>
+              {pendingOps.some((op) => op.type !== 'CREATE_LOT') && (
+                <button type="button" onClick={() => setIsPendingReviewOpen(true)} disabled={isLoading}
+                  className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 disabled:opacity-50 dark:bg-slate-900 dark:text-amber-200">
+                  Review saved changes
+                </button>
+              )}
               <button
                 type="button"
+                disabled={isLoading || isPendingReviewOpen}
                 onClick={() => {
                   if (
                     !window.confirm(
@@ -1290,20 +1303,23 @@ export default function App({ session, user, isReadOnly = false }) {
                   }
                   clearPendingOperations();
                   setPendingOps([]);
-                  setRawLots((prev) =>
-                    prev.map((l) => ({ ...l, pendingSync: false }))
-                  );
-                  setDataSource('Supabase Cloud DB');
                   showToast('info', 'Pending Queue Cleared', 'Cleared stuck local queue items.');
+                  void syncLots();
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 hover:bg-amber-100 text-amber-900 dark:text-amber-200 font-semibold text-[11px]"
               >
                 <X className="w-3 h-3" />
-                <span>Dismiss Pending</span>
+                <span>Discard saved changes</span>
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {isPendingReviewOpen && !isReadOnly && (
+        <PendingSyncDialog operations={pendingOps.filter((op) => op.type !== 'CREATE_LOT')}
+          onClose={() => setIsPendingReviewOpen(false)}
+          onApplied={async (next) => { setPendingOps(next); await syncLots(); }} />
       )}
 
       {toast && (
