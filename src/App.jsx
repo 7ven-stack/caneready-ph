@@ -1,4 +1,4 @@
-﻿import { getLotStorageScope } from './services/lotStorage.js';
+import { getLotStorageScope } from './services/lotStorage.js';
 import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, RotateCcw, WifiOff, X } from 'lucide-react';
 import {
@@ -81,9 +81,8 @@ export default function App({ session, user, isReadOnly = false }) {
   const [associationFilter, setAssociationFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('harvestDate');
   const [viewMode, setViewMode] = useState('table');
-  const [projectMode, setProjectMode] = useState('harvest');
   const [density, setDensity] = useState('compact');
-  const [pageSize, setPageSize] = useState('ALL');
+  const [pageSize, setPageSize] = useState(null);
   const [isMergeMode, setIsMergeMode] = useState(false);
   const [isSplittingPlot, setIsSplittingPlot] = useState(false);
   const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
@@ -251,7 +250,24 @@ export default function App({ session, user, isReadOnly = false }) {
   }, [syncLots, showToast]);
 
   useEffect(() => {
-    if (storageScope === getLotStorageScope() && !isLoading && canCacheLots.current) saveCachedLots(rawLots, { includeGeometry: hasGeometry });
+    if (storageScope !== getLotStorageScope() || isLoading || !canCacheLots.current) return;
+
+    let saved = false;
+    const saveSnapshot = () => {
+      if (saved || storageScope !== getLotStorageScope()) return;
+      saved = true;
+      saveCachedLots(rawLots, { includeGeometry: hasGeometry });
+    };
+    const scheduleIdle = typeof window.requestIdleCallback === 'function';
+    const job = scheduleIdle
+      ? window.requestIdleCallback(saveSnapshot, { timeout: 1500 })
+      : window.setTimeout(saveSnapshot, 250);
+    window.addEventListener('pagehide', saveSnapshot);
+    return () => {
+      if (scheduleIdle) window.cancelIdleCallback(job);
+      else window.clearTimeout(job);
+      window.removeEventListener('pagehide', saveSnapshot);
+    };
   }, [rawLots, hasGeometry, isLoading, storageScope]);
 
   useEffect(() => {
@@ -276,7 +292,6 @@ export default function App({ session, user, isReadOnly = false }) {
 
     return lots
       .filter((lot) => !absorbedIds.has(String(lot.id)))
-      .filter((lot) => (lot.projectType || 'harvest') === projectMode)
       .map((lot) => {
         const normalizedAssoc =
           String(lot.association || '').toLowerCase() === 'independent'
@@ -307,7 +322,7 @@ export default function App({ session, user, isReadOnly = false }) {
           pendingSync: Boolean(lot.pendingSync || pendingLotIds.has(lot.id)),
         };
       });
-  }, [pendingLotIds, harvestDay, projectMode]);
+  }, [pendingLotIds, harvestDay]);
 
   const evaluatedLots = useMemo(() => evaluateLots(rawLots), [evaluateLots, rawLots]);
 
@@ -395,13 +410,12 @@ export default function App({ session, user, isReadOnly = false }) {
     [isReadOnly, notifyReadOnly]
   );
 
-  const handleAddLot = async (registration) => {
+  const handleAddLot = async (newLot) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
 
-    const newLot = { ...registration, projectType: projectMode };
     const tempId = newLot.id;
     if (Array.isArray(newLot.multiCoordinates) && newLot.multiCoordinates.length > 1) {
       saveMultiPolygonsForLot(tempId, newLot.multiCoordinates);
@@ -465,13 +479,12 @@ export default function App({ session, user, isReadOnly = false }) {
     return { ...res, id: finalId };
   };
 
-  const handleBatchAddLots = async (registrations = []) => {
+  const handleBatchAddLots = async (newLots = []) => {
     if (isReadOnly) {
       notifyReadOnly();
       return;
     }
-    if (!Array.isArray(registrations) || registrations.length === 0) return;
-    const newLots = registrations.map((lot) => ({ ...lot, projectType: projectMode }));
+    if (!Array.isArray(newLots) || newLots.length === 0) return;
 
     for (const lot of newLots) {
       if (Array.isArray(lot.multiCoordinates) && lot.multiCoordinates.length > 1) {
@@ -655,18 +668,6 @@ export default function App({ session, user, isReadOnly = false }) {
     setIsMergeMode(!isMergeMode);
   };
 
-  const handleProjectModeChange = (mode) => {
-    if (mode === projectMode) return;
-    openLotRequest.current += 1;
-    setSelectedLotId(null);
-    setMapFocusedLotId(null);
-    setScheduleModalLotId(null);
-    setIsMergeMode(false);
-    setMergeSelectedIds([]);
-    setMergePrimaryId('');
-    setProjectMode(mode);
-  };
-
   const handleViewModeChange = useCallback((mode) => {
     // Merge mode only makes sense on the map.
     if (mode !== 'map') {
@@ -684,7 +685,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setViewMode(mode);
   }, [ensureLotGeometry, isReadOnly]);
 
-  const openLotDetails = async (lot, edit = false) => {
+  const openLotDetails = useCallback(async (lot, edit = false) => {
     const request = ++openLotRequest.current;
     const result = await ensureLotGeometry();
     if (request !== openLotRequest.current) return;
@@ -695,9 +696,11 @@ export default function App({ session, user, isReadOnly = false }) {
     setOpenDrawerInEditMode(edit && !isReadOnly);
     setDrawerInitialTab('overview');
     setSelectedLotId(lot.id);
-  };
+  }, [ensureLotGeometry, showToast, isReadOnly]);
 
-  const handleSelectLotOrMerge = (lot) => {
+  const openLotDetailsForEdit = useCallback((lot) => openLotDetails(lot, true), [openLotDetails]);
+
+  const handleSelectLotOrMerge = useCallback((lot) => {
     if (!lot) {
       setSelectedLotId(null);
       return;
@@ -717,7 +720,12 @@ export default function App({ session, user, isReadOnly = false }) {
     }
 
     void openLotDetails(lot);
-  };
+  }, [isMergeMode, isReadOnly, mergeSelectedIds, mergePrimaryId, openLotDetails]);
+
+  const gisSelectLot = useCallback(
+    (lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot),
+    []
+  );
 
   // Returns true when the merge went through (so the caller can leave merge mode),
   // false when it was blocked or cancelled.
@@ -1223,9 +1231,6 @@ export default function App({ session, user, isReadOnly = false }) {
         onToggleDarkMode={toggleDarkMode}
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
-        projectMode={projectMode}
-        setProjectMode={handleProjectModeChange}
-        isProjectSwitchDisabled={isMerging || isSplittingPlot}
         lots={evaluatedLots}
         onQuickScheduleCut={handleQuickScheduleCut}
         onSelectLot={openLotDetails}
@@ -1614,7 +1619,7 @@ export default function App({ session, user, isReadOnly = false }) {
               lots={filteredLots}
               density={density}
               onSelectLot={openLotDetails}
-              onEditLot={(lot) => openLotDetails(lot, true)}
+              onEditLot={openLotDetailsForEdit}
               onQuickScheduleCut={handleQuickScheduleCut}
               onBulkScheduleHarvest={handleBulkScheduleHarvest}
             />
@@ -1681,7 +1686,7 @@ export default function App({ session, user, isReadOnly = false }) {
             isMergeMode={isMergeMode}
             onSplitModeChange={setIsSplittingPlot}
             onLotsUpdated={syncLots}
-            onSelectLot={(lot) => setSelectedLotId(lot && typeof lot === 'object' ? lot.id : lot)}
+            onSelectLot={gisSelectLot}
           />
         </Suspense>
       )}

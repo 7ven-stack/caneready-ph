@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   MapPin,
   Phone,
@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { getStatusStyles } from '../utils/caneCalculations';
 
-export default function LotCardGrid({
+export default React.memo(function LotCardGrid({
   lots = [],
   onSelectLot,
   onQuickScheduleCut,
@@ -184,4 +184,4 @@ export default function LotCardGrid({
       })}
     </div>
   );
-}
+})

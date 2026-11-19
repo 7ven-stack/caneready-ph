@@ -42,7 +42,7 @@ function subscribeToDesktopLayout(onChange) {
   return () => media.removeEventListener('change', onChange);
 }
 
-export default function PlanterTableView({
+export default React.memo(function PlanterTableView({
   lots = [],
   onSelectLot,
   onEditLot,
@@ -50,7 +50,7 @@ export default function PlanterTableView({
   onBulkScheduleHarvest,
   onMergeLots,
   density = 'compact',
-  pageSize = 'ALL',
+  pageSize: chosenPageSize,
   onPageSizeChange,
   isReadOnly = false,
 }) {
@@ -63,9 +63,15 @@ export default function PlanterTableView({
 
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
   const isDesktop = useSyncExternalStore(subscribeToDesktopLayout, getDesktopLayout, getServerLayout);
+  const pageSize = chosenPageSize ?? (isDesktop ? 30 : 'ALL');
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   useEffect(() => {
-    setSelectedIds((prev) => prev.filter((id) => lots.some((l) => l.id === id)));
+    const lotIds = new Set(lots.map((lot) => lot.id));
+    setSelectedIds((prev) => {
+      const remaining = prev.filter((id) => lotIds.has(id));
+      return remaining.length === prev.length ? prev : remaining;
+    });
   }, [lots]);
 
   useEffect(() => {
@@ -127,7 +133,7 @@ export default function PlanterTableView({
 
   const allVisibleSelected =
     visibleLots.length > 0 &&
-    visibleLots.every((l) => selectedIds.includes(l.id));
+    visibleLots.every((l) => selectedIdSet.has(l.id));
 
   const toggleSelectAllVisible = () => {
     if (isReadOnly) return;
@@ -195,7 +201,7 @@ export default function PlanterTableView({
 
   const renderCompactMobileCard = (lot) => {
     const styles = getStatusStyles(lot.status);
-    const isChecked = !isReadOnly && selectedIds.includes(lot.id);
+    const isChecked = !isReadOnly && selectedIdSet.has(lot.id);
     const hasContact =
       lot.contactNumber &&
       String(lot.contactNumber).trim() !== '' &&
@@ -243,7 +249,7 @@ export default function PlanterTableView({
                     type="checkbox"
                     checked={isChecked}
                     onChange={() => {}}
-                    aria-label={'Select ' + lot.id}
+                    aria-label={`Select lot ${lot.id}`}
                     className="block w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                   />
                 </div>
@@ -448,6 +454,7 @@ export default function PlanterTableView({
               <label className="flex items-center gap-2 font-semibold text-slate-600 dark:text-slate-300 select-none cursor-pointer">
                 <input
                   type="checkbox"
+                  aria-label="Select all lots"
                   checked={allVisibleSelected}
                   onChange={toggleSelectAllVisible}
                   className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -497,6 +504,7 @@ export default function PlanterTableView({
                   <th className={cellPad + ' w-9 text-center'}>
                     <input
                       type="checkbox"
+                      aria-label="Select all lots"
                       checked={allVisibleSelected}
                       onChange={toggleSelectAllVisible}
                       className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -593,7 +601,7 @@ export default function PlanterTableView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
               {visibleLots.map((lot) => {
                 const styles = getStatusStyles(lot.status);
-                const isChecked = !isReadOnly && selectedIds.includes(lot.id);
+                const isChecked = !isReadOnly && selectedIdSet.has(lot.id);
                 const hasContact =
                   lot.contactNumber &&
                   String(lot.contactNumber).trim() !== '' &&
@@ -625,6 +633,7 @@ export default function PlanterTableView({
                       >
                         <input
                           type="checkbox"
+                          aria-label={`Select lot ${lot.id}`}
                           checked={isChecked}
                           onChange={() => {}}
                           className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -848,4 +857,4 @@ export default function PlanterTableView({
       </div>
     </div>
   );
-}
+})

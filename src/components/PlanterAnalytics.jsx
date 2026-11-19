@@ -166,7 +166,7 @@ function HarvestAreaChart({ totalHa, cutHa }) {
   );
 }
 
-export default function PlanterAnalytics({
+export default React.memo(function PlanterAnalytics({
   lots: scopedLots,
   cities,
   associations,
@@ -442,4 +442,4 @@ export default function PlanterAnalytics({
       </div>
     </main>
   );
-}
+})

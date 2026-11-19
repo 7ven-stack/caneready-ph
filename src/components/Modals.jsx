@@ -78,58 +78,6 @@ function generateNextLotId(city = 'Silay City', existingLots = []) {
   return `${prefix}${num}`;
 }
 
-const PROJECT_OPTIONS = [
-  { mode: 'harvest', label: 'Harvest Profile', description: 'View registered lots, harvest schedules, and production.' },
-  { mode: 'monitoring', label: 'New Crop Monitoring', description: 'Map and manage lots in the crop monitoring workspace.' },
-];
-
-export function ProjectTypeModal({ projectMode, onSelect, onClose }) {
-  const dialogRef = useRef(null);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
-  const close = () => {
-    dialogRef.current.close();
-    onClose();
-  };
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="project-type-title"
-      onCancel={(event) => { event.preventDefault(); close(); }}
-      className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-    >
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 id="project-type-title" className="text-lg font-bold">Choose a workspace</h2>
-        <button type="button" aria-label="Close workspace selector" onClick={close} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-      <div className="grid gap-2">
-        {PROJECT_OPTIONS.map(({ mode, label, description }) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={projectMode === mode}
-            onClick={() => { close(); onSelect(mode); }}
-            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 aria-pressed:border-emerald-500 aria-pressed:bg-emerald-50 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950"
-          >
-            <span>
-              <span className="block text-sm font-semibold">{label}</span>
-              <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">{description}</span>
-            </span>
-            {projectMode === mode && <span aria-hidden="true" className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Active</span>}
-          </button>
-        ))}
-      </div>
-    </dialog>
-  );
-}
-
 export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
   const [plan, setPlan] = useState(() => harvestPickerFromLot(null));
   const [notes, setNotes] = useState('');
