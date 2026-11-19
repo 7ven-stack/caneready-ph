@@ -13,6 +13,7 @@ import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import { createFallbackApi, validateFallbackLots } from './fallbackApi.js';
 import { sameStoredValue, getPendingChanges, classifyPendingError } from '../utils/pendingSync.js';
+import { sendToTerminal } from '../utils/terminalLogger.js';
 
 const fetchWithTimeout = createFallbackApi({
   origin: globalThis.location?.origin,
@@ -1151,6 +1152,7 @@ async function replayQueue(scope) {
   for (const op of queue) {
     if (scope !== getLotStorageScope()) break;
     if (op.needsReview || (op.lastError && classifyPendingError(op.lastError) === 'review')) {
+      if (!op.needsReview) sendToTerminal('WARN', 'PendingSync', `${op.lotId}: ${op.lastError}`);
       failedLotIds.add(String(op.lotId));
       remainingOps.push({ ...op, needsReview: true });
       continue;
@@ -1220,6 +1222,7 @@ async function replayQueue(scope) {
       }
     } else {
       failedLotIds.add(String(op.lotId));
+      if (classifyPendingError(result.error) === 'review') sendToTerminal('WARN', 'PendingSync', `${op.lotId}: ${result.error}`);
       remainingOps.push({ ...op, lastError: result.error, needsReview: classifyPendingError(result.error) === 'review' });
       errors.push({ lotId: op.lotId, type: op.type, error: result.error });
     }
