@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -156,6 +156,12 @@ const LABEL_BOX_H = 34;
 const MAX_MIDPOINT_HANDLES = 150;
 const KML_FOLDER_AUTO_COLLAPSE = 40;
 const KML_PAGE_SIZE = 150;
+const NORTH_SNAP_DEGREES = 3;
+
+function snapBearingToNorth(bearing) {
+  const heading = ((bearing % 360) + 360) % 360;
+  return Math.min(heading, 360 - heading) <= NORTH_SNAP_DEGREES ? 0 : heading;
+}
 
 const BASEMAPS = {
   googleHybrid: {
@@ -1297,7 +1303,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
   );
 });
 
-export default function ParcelMapView({
+export default React.memo(function ParcelMapView({
   lots = [],
   onSelectLot,
   onPopupLotChange,
@@ -1425,9 +1431,11 @@ export default function ParcelMapView({
   const [hiddenKmlIds, setHiddenKmlIds] = useState([]);
 
   // 2D Map Rotation Only (Bearing 0-360°)
-  const [mapBearing, setMapBearing] = useState(0);
   const [isRotatingMap, setIsRotatingMap] = useState(false);
   const bearingRef = useRef(0);
+  const headingBadgeRef = useRef(null);
+  const headingValueRef = useRef(null);
+  const compassNeedleRef = useRef(null);
   const rotAnimFrameRef = useRef(0);
   const zoomTrackRafRef = useRef(0);
   const suppressContextMenuRef = useRef(false);
@@ -1503,7 +1511,7 @@ export default function ParcelMapView({
   const labelOverlayRef = useRef(null);
   const polygonsGroupRef = useRef(null);
   const kmlGroupRef = useRef(null);
-  const labelLayerRef = useRef(null);
+  const screenLabelsRef = useRef(null);
   const searchPinGroupRef = useRef(null);
   const editLayerGroupRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -1511,10 +1519,10 @@ export default function ParcelMapView({
   // Persistent layer & label registries
   const lotLayersRef = useRef(new Map());
   const kmlLayersRef = useRef(new Map());
-  // key -> { anchorMarker, screenEl, lat, lng }
-  const activeLabelMarkersRef = useRef(new Map());
+  const activeLabelsRef = useRef(new Map());
   const labelItemsRef = useRef({ lots: [], kml: [] });
   const labelTimerRef = useRef(0);
+  const labelZoomTargetRef = useRef(null);
 
   const isMergeModeRef = useRef(isMergeMode);
   const onSelectLotRef = useRef(onSelectLot);
@@ -1540,35 +1548,63 @@ export default function ParcelMapView({
   }, [activePopupLotId]);
 
   // Convert inner containerPoint to outer viewport (screen) pixel coordinates (pure 2D rotation)
-  const containerPtToViewportPt = useCallback((pt) => {
+  const getViewportProjection = useCallback(() => {
     const container = mapContainerRef.current;
     const viewport = mapViewportRef.current;
-    if (!container || !viewport) return pt;
+    if (!container || !viewport) return null;
 
     const w = container.clientWidth || 1800;
     const h = container.clientHeight || 1800;
     const vw = viewport.clientWidth || 1200;
     const vh = viewport.clientHeight || 800;
 
-    const dx = pt.x - w / 2;
-    const dy = pt.y - h / 2;
-    const deg = bearingRef.current || 0;
-    if (deg === 0) {
-      return {
-        x: vw / 2 + dx,
-        y: vh / 2 + dy,
-      };
-    }
-
-    const rad = (deg * Math.PI) / 180;
+    const rad = (bearingRef.current * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
+    const cx = container.offsetLeft + w / 2;
+    const cy = container.offsetTop + h / 2;
 
     return {
-      x: vw / 2 + (dx * cos - dy * sin),
-      y: vh / 2 + (dx * sin + dy * cos),
+      vw,
+      vh,
+      project: (pt) => {
+        const dx = pt.x - w / 2;
+        const dy = pt.y - h / 2;
+        return {
+          x: cx + dx * cos - dy * sin,
+          y: cy + dx * sin + dy * cos,
+        };
+      },
     };
   }, []);
+  const containerPtToViewportPt = useCallback(
+    (pt) => getViewportProjection()?.project(pt) ?? pt,
+    [getViewportProjection]
+  );
+
+  const syncLabelPositions = useCallback(() => {
+    const map = mapInstanceRef.current;
+    const labels = activeLabelsRef.current;
+    if (!map || !labels.size) return;
+
+    const projection = getViewportProjection();
+    if (!projection) return;
+    const target = labelZoomTargetRef.current;
+    const zoom = target?.zoom ?? map.getZoom();
+    const origin = target
+      ? map.project(target.center, zoom).subtract(map.getSize().divideBy(2)).round()
+      : map.getPixelOrigin().subtract(map.layerPointToContainerPoint([0, 0]));
+
+    for (const label of labels.values()) {
+      if (label.zoom !== zoom) {
+        label.worldPoint = map.project(label.latLng, zoom).round();
+        label.zoom = zoom;
+      }
+      const point = projection.project(label.worldPoint.subtract(origin));
+      const transform = `translate(${Math.round(point.x)}px, ${Math.round(point.y)}px)`;
+      if (label.element.style.transform !== transform) label.element.style.transform = transform;
+    }
+  }, [getViewportProjection]);
 
   // Fit any set of [lat, lng] points into the ACTUAL visible screen area
   // (accounts for oversized diagonal rotation canvas, open left side panel, and map rotation angle)
@@ -1696,27 +1732,51 @@ export default function ParcelMapView({
 
   React.useLayoutEffect(syncSearchPopupPosition, [isSearchPopupOpen, searchedPin, syncSearchPopupPosition]);
 
-  // Rotate the map and counter-rotate its label pills in the same frame.
+  // Rotate the map and reposition the viewport labels in the same frame.
   const applyLiveRotationDom = useCallback(
-    (nextBearing) => {
+    (nextBearing, { expandForGesture = true } = {}) => {
       const normBearing = ((nextBearing % 360) + 360) % 360;
       // Expand once before rotating, never resize the tile grid on every frame.
-      if (normBearing !== 0 && !rotationCanvasExpandedRef.current) {
+      if (expandForGesture && normBearing !== 0 && !rotationCanvasExpandedRef.current) {
         rotationCanvasExpandedRef.current = true;
         syncCanvasSizeRef.current?.();
       }
       bearingRef.current = normBearing;
+      syncLabelPositions();
 
       if (mapContainerRef.current) {
-        const angle = normBearing.toFixed(2);
-        const { style } = mapContainerRef.current;
-        style.transform = normBearing === 0 ? 'none' : `rotate(${angle}deg)`;
-        style.setProperty('--cane-label-counter-rotation', `${-angle}deg`);
+        mapContainerRef.current.style.transform = normBearing ? `rotate(${normBearing}deg)` : 'none';
       }
+      if (compassNeedleRef.current) compassNeedleRef.current.style.transform = `rotate(${normBearing}deg)`;
+
+      const heading = Math.round(normBearing) % 360;
+      const headingBadge = headingBadgeRef.current;
+      const headingValue = headingValueRef.current;
+      const text = `${heading}°`;
+      const display = heading === 0 ? 'none' : 'flex';
+      if (headingBadge && headingBadge.style.display !== display) headingBadge.style.display = display;
+      if (headingValue && headingValue.textContent !== text) headingValue.textContent = text;
       syncSearchPopupPosition();
     },
-    [syncSearchPopupPosition]
+    [syncLabelPositions, syncSearchPopupPosition]
   );
+
+  const cancelBearingAnimation = useCallback(() => {
+    if (rotAnimFrameRef.current) {
+      cancelAnimationFrame(rotAnimFrameRef.current);
+      rotAnimFrameRef.current = 0;
+    }
+  }, []);
+
+  const finishRotation = useCallback((nextBearing = bearingRef.current) => {
+    const heading = snapBearingToNorth(nextBearing);
+    if (heading !== bearingRef.current) {
+      applyLiveRotationDom(heading, { expandForGesture: false });
+    }
+    rotationCanvasExpandedRef.current = false;
+    setIsRotatingMap(false);
+    syncCanvasSizeRef.current?.();
+  }, [applyLiveRotationDom]);
 
   useEffect(() => {
     try {
@@ -2611,18 +2671,18 @@ export default function ParcelMapView({
     [containerPtToViewportPt]
   );
 
-  // Smooth shortest-path rotation animator (drives map & unrotated screen labels in 100% frame lockstep)
+  // Keep the map, compass, and upright labels in sync during the shortest-path rotation.
   const animateBearingTo = useCallback(
     (targetDeg) => {
-      if (rotAnimFrameRef.current) cancelAnimationFrame(rotAnimFrameRef.current);
+      cancelBearingAnimation();
       const startDeg = bearingRef.current || 0;
-      const normTarget = ((targetDeg % 360) + 360) % 360;
+      const normTarget = snapBearingToNorth(targetDeg);
       // Shortest angular distance in [-180, 180] so crossing 0°/360° NEVER spins the long way around
       const delta = ((((normTarget - startDeg) % 360) + 540) % 360) - 180;
 
       if (Math.abs(delta) < 0.2) {
-        applyLiveRotationDom(normTarget);
-        setMapBearing(Math.round(normTarget));
+        applyLiveRotationDom(normTarget, { expandForGesture: false });
+        finishRotation();
         return;
       }
 
@@ -2633,9 +2693,11 @@ export default function ParcelMapView({
       const step = (now) => {
         const t = Math.min(1, (now - startTime) / duration);
         const ease = 1 - Math.pow(1 - t, 3);
-        const cur = startDeg + delta * ease;
-        applyLiveRotationDom(cur);
-        setMapBearing(Math.round(bearingRef.current));
+        applyLiveRotationDom(t === 1 ? normTarget : startDeg + delta * ease);
+        if (t === 1) {
+          rotAnimFrameRef.current = 0;
+          finishRotation();
+        }
 
         if (activePopupLotIdRef.current) {
           const lotObj = lots.find((l) => l.id === activePopupLotIdRef.current);
@@ -2644,15 +2706,12 @@ export default function ParcelMapView({
 
         if (t < 1) {
           rotAnimFrameRef.current = requestAnimationFrame(step);
-        } else {
-          rotAnimFrameRef.current = 0;
-          setIsRotatingMap(false);
         }
       };
 
       rotAnimFrameRef.current = requestAnimationFrame(step);
     },
-    [applyLiveRotationDom, lots, updatePopupPixelPosition]
+    [applyLiveRotationDom, cancelBearingAnimation, finishRotation, lots, updatePopupPixelPosition]
   );
 
   const focusPolygonWithPopupOffset = useCallback(
@@ -2834,27 +2893,27 @@ export default function ParcelMapView({
     setHiddenKmlIds([]);
   }, []);
 
-  // ---- Leaflet labels with viewport-aligned text ---------------------------------
+  // ---- Screen-space parcel labels -----------------------------------------------
   const refreshLabels = useCallback(() => {
     const map = mapInstanceRef.current;
-    const labelLayer = labelLayerRef.current;
-    const viewport = mapViewportRef.current;
-    if (!map || !labelLayer || !viewport) return;
+    const labelLayer = screenLabelsRef.current;
+    if (!map || !labelLayer || labelZoomTargetRef.current) return;
 
     const zoom = map.getZoom();
-    map.getContainer().classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
-    const activeMarkers = activeLabelMarkersRef.current;
+    labelLayer.classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
+    const activeLabels = activeLabelsRef.current;
 
     if (zoom < LABEL_MIN_ZOOM_LOTS) {
-      if (activeMarkers.size > 0) {
-        labelLayer.clearLayers();
-        activeMarkers.clear();
+      if (activeLabels.size > 0) {
+        labelLayer.replaceChildren();
+        activeLabels.clear();
       }
       return;
     }
 
-    const vw = viewport.clientWidth || 1200;
-    const vh = viewport.clientHeight || 800;
+    const projection = getViewportProjection();
+    if (!projection) return;
+    const { vw, vh, project } = projection;
     const padPx = 90;
 
     const { lots: lotItems, kml: kmlItems } = labelItemsRef.current;
@@ -2866,7 +2925,7 @@ export default function ParcelMapView({
       const it = lotItems[i];
       if (hiddenLots.has(it.ref.id)) continue;
       const rawPt = map.latLngToContainerPoint([it.lat, it.lng]);
-      const pt = containerPtToViewportPt(rawPt);
+      const pt = project(rawPt);
       if (
         pt.x >= -padPx &&
         pt.x <= vw + padPx &&
@@ -2881,7 +2940,7 @@ export default function ParcelMapView({
         const it = kmlItems[i];
         if (hiddenKmls.has(it.ref.id)) continue;
         const rawPt = map.latLngToContainerPoint([it.lat, it.lng]);
-        const pt = containerPtToViewportPt(rawPt);
+        const pt = project(rawPt);
         if (
           pt.x >= -padPx &&
           pt.x <= vw + padPx &&
@@ -2932,29 +2991,30 @@ export default function ParcelMapView({
       const it = accepted[i];
       nextKeys.add(it.key);
 
-      if (!activeMarkers.has(it.key)) {
-        const marker = L.marker([it.lat, it.lng], {
-          pane: 'parcelLabels',
-          icon: L.divIcon({
-            className: 'cane-label-anchor',
-            html: `<div class="cane-screen-label">${it.html}</div>`,
-            iconSize: [0, 0],
-          }),
-          interactive: false,
-          keyboard: false,
-        }).addTo(labelLayer);
-        activeMarkers.set(it.key, marker);
+      let label = activeLabels.get(it.key);
+      if (!label) {
+        const element = document.createElement('div');
+        element.className = 'cane-screen-label';
+        label = { element };
+        activeLabels.set(it.key, label);
+        labelLayer.appendChild(element);
+      }
+      if (label.item !== it) {
+        label.item = it;
+        label.latLng = L.latLng(it.lat, it.lng);
+        label.zoom = null;
+        label.element.innerHTML = it.html;
       }
     }
 
-    activeMarkers.forEach((marker, key) => {
+    activeLabels.forEach(({ element }, key) => {
       if (!nextKeys.has(key)) {
-        labelLayer.removeLayer(marker);
-        activeMarkers.delete(key);
+        element.remove();
+        activeLabels.delete(key);
       }
     });
-
-  }, [containerPtToViewportPt]);
+    syncLabelPositions();
+  }, [getViewportProjection, syncLabelPositions]);
 
   const scheduleLabelRefresh = useCallback(() => {
     clearTimeout(labelTimerRef.current);
@@ -2963,7 +3023,8 @@ export default function ParcelMapView({
 
   // ---- Map creation + Viewport Sizing -------------------------------------------
   useEffect(() => {
-    if (!mapContainerRef.current || !mapViewportRef.current || mapInstanceRef.current)
+    const labelLayer = screenLabelsRef.current;
+    if (!mapContainerRef.current || !mapViewportRef.current || !labelLayer || mapInstanceRef.current)
       return;
 
     const map = L.map(mapContainerRef.current, {
@@ -2975,6 +3036,8 @@ export default function ParcelMapView({
       attributionControl: false,
       doubleClickZoom: false,
       boxZoom: false,
+      fadeAnimation: false,
+      trackResize: false, // The viewport ResizeObserver manages the map size.
       preferCanvas: true,
       renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
     });
@@ -3006,13 +3069,15 @@ export default function ParcelMapView({
 
     polygonsGroupRef.current = L.featureGroup().addTo(map);
     kmlGroupRef.current = L.featureGroup().addTo(map);
-    const labelPane = map.createPane('parcelLabels');
-    labelPane.style.zIndex = '590';
-    labelPane.style.pointerEvents = 'none';
-    labelLayerRef.current = L.layerGroup().addTo(map);
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     editLayerGroupRef.current = L.featureGroup().addTo(map);
     mapInstanceRef.current = map;
+
+    const animateLabelsZoom = ({ center, zoom }) => {
+      labelZoomTargetRef.current = { center, zoom };
+      labelLayer.classList.add('cane-labels-zooming');
+      syncLabelPositions();
+    };
 
     // Track the open search popup during Leaflet's CSS zoom transition.
     const startZoomTrackLoop = () => {
@@ -3026,6 +3091,9 @@ export default function ParcelMapView({
     };
 
     const stopZoomTrackLoop = () => {
+      labelZoomTargetRef.current = null;
+      labelLayer.classList.remove('cane-labels-zooming');
+      syncLabelPositions();
       if (zoomTrackRafRef.current) {
         cancelAnimationFrame(zoomTrackRafRef.current);
         zoomTrackRafRef.current = 0;
@@ -3035,11 +3103,13 @@ export default function ParcelMapView({
     };
 
     map.on('move zoom viewreset', syncSearchPopupPosition);
+    map.on('move viewreset', syncLabelPositions);
     map.on('zoomstart', startZoomTrackLoop);
+    map.on('zoomanim', animateLabelsZoom);
     map.on('zoomend', stopZoomTrackLoop);
     map.on('moveend', scheduleLabelRefresh);
 
-    // North-up needs only the visible rectangle. Rotation retains diagonal coverage.
+    // Cover all angles during rotation, then keep only the bounds needed at the settled heading.
     const syncCanvasSize = () => {
       const vp = mapViewportRef.current;
       const mc = mapContainerRef.current;
@@ -3051,8 +3121,12 @@ export default function ParcelMapView({
       const diag = rotationCanvasExpandedRef.current
         ? Math.ceil(Math.hypot(vw, vh)) + 48
         : 0;
-      const width = diag || vw;
-      const height = diag || vh;
+      const radians = (bearingRef.current * Math.PI) / 180;
+      const cos = Math.abs(Math.cos(radians));
+      const sin = Math.abs(Math.sin(radians));
+      const padding = bearingRef.current ? 8 : 0;
+      const width = diag || Math.ceil(vw * cos + vh * sin) + padding;
+      const height = diag || Math.ceil(vw * sin + vh * cos) + padding;
       const left = Math.round((vw - width) / 2);
       const top = Math.round((vh - height) / 2);
       if (
@@ -3074,6 +3148,7 @@ export default function ParcelMapView({
 
       // Keep the same geographic center when expanding or shrinking the canvas.
       map.invalidateSize({ pan: true, animate: false });
+      syncLabelPositions();
       syncSearchPopupPosition();
       scheduleLabelRefresh();
     };
@@ -3099,16 +3174,12 @@ export default function ParcelMapView({
       mapInstanceRef.current = null;
       lotLayersRef.current = new Map();
       kmlLayersRef.current = new Map();
-      activeLabelMarkersRef.current = new Map();
+      labelZoomTargetRef.current = null;
+      labelLayer.classList.remove('cane-labels-zooming');
+      labelLayer.replaceChildren();
+      activeLabelsRef.current.clear();
     };
-  }, [scheduleLabelRefresh, syncSearchPopupPosition]);
-
-  useEffect(() => {
-    if (isRotatingMap) return;
-    // Shrink only after a rotation finishes at north-up, avoiding mid-gesture jumps.
-    rotationCanvasExpandedRef.current = bearingRef.current !== 0;
-    syncCanvasSizeRef.current?.();
-  }, [isRotatingMap, mapBearing]);
+  }, [scheduleLabelRefresh, syncLabelPositions, syncSearchPopupPosition]);
 
   // ---- Right-Click + Drag (or Alt + Left-Drag) 2D Map Rotation -------------------
   const handleViewportMouseDown = useCallback(
@@ -3117,15 +3188,11 @@ export default function ParcelMapView({
       const isAltLeftClick = e.button === 0 && e.altKey;
       if (!isRightClick && !isAltLeftClick) return;
 
-      if (rotAnimFrameRef.current) {
-        cancelAnimationFrame(rotAnimFrameRef.current);
-        rotAnimFrameRef.current = 0;
-      }
-
       const startX = e.clientX;
       const startY = e.clientY;
-      const startBearing = bearingRef.current || 0;
+      let startBearing = bearingRef.current;
       let draggingRotation = false;
+      let nextBearing = startBearing;
       let raf = 0;
 
       const onMouseMove = (moveEvt) => {
@@ -3133,6 +3200,8 @@ export default function ParcelMapView({
         const dy = moveEvt.clientY - startY;
 
         if (!draggingRotation && Math.hypot(dx, dy) > 4) {
+          cancelBearingAnimation();
+          startBearing = bearingRef.current;
           draggingRotation = true;
           suppressContextMenuRef.current = true;
           setIsRotatingMap(true);
@@ -3140,13 +3209,12 @@ export default function ParcelMapView({
 
         if (!draggingRotation) return;
 
-        const nextBearing = (((startBearing + dx * 0.45) % 360) + 360) % 360;
-        applyLiveRotationDom(nextBearing);
+        nextBearing = (((startBearing + dx * 0.45) % 360) + 360) % 360;
 
         if (!raf) {
           raf = requestAnimationFrame(() => {
             raf = 0;
-            setMapBearing(Math.round(bearingRef.current));
+            applyLiveRotationDom(nextBearing);
             if (activePopupLotIdRef.current) {
               const lotObj = lots.find((l) => l.id === activePopupLotIdRef.current);
               if (lotObj) updatePopupPixelPosition(lotObj, { commit: false });
@@ -3161,8 +3229,7 @@ export default function ParcelMapView({
         window.removeEventListener('mouseup', onMouseUp);
 
         if (draggingRotation) {
-          setIsRotatingMap(false);
-          setMapBearing(Math.round(bearingRef.current));
+          finishRotation(nextBearing);
           scheduleLabelRefresh();
           if (activePopupLotIdRef.current) {
             const lotObj = lots.find((l) => l.id === activePopupLotIdRef.current);
@@ -3177,7 +3244,7 @@ export default function ParcelMapView({
       window.addEventListener('mousemove', onMouseMove);
       window.addEventListener('mouseup', onMouseUp);
     },
-    [applyLiveRotationDom, lots, updatePopupPixelPosition, scheduleLabelRefresh]
+    [applyLiveRotationDom, cancelBearingAnimation, finishRotation, lots, updatePopupPixelPosition, scheduleLabelRefresh]
   );
 
   // ---- Manual Compass Needle Drag & Click-to-Reset -------------------------------
@@ -3189,15 +3256,12 @@ export default function ParcelMapView({
       const { pointerId } = e;
       e.currentTarget.setPointerCapture(pointerId);
 
-      if (rotAnimFrameRef.current) {
-        cancelAnimationFrame(rotAnimFrameRef.current);
-        rotAnimFrameRef.current = 0;
-      }
-
       const startX = e.clientX;
       const startY = e.clientY;
-      const startBearing = bearingRef.current || 0;
+      let startBearing = bearingRef.current;
       let draggedCompass = false;
+      let nextBearing = startBearing;
+      let raf = 0;
 
       const btnRect = compassBtnRef.current?.getBoundingClientRect();
       const centerX = btnRect ? btnRect.left + btnRect.width / 2 : startX;
@@ -3210,6 +3274,8 @@ export default function ParcelMapView({
         const dx = moveEvt.clientX - startX;
         const dy = moveEvt.clientY - startY;
         if (!draggedCompass && Math.hypot(dx, dy) > 3) {
+          cancelBearingAnimation();
+          startBearing = bearingRef.current;
           draggedCompass = true;
           setIsRotatingMap(true);
         }
@@ -3219,7 +3285,6 @@ export default function ParcelMapView({
           moveEvt.clientX - centerX,
           moveEvt.clientY - centerY
         );
-        let nextBearing;
         if (distFromCenter > 14) {
           const curAngle =
             (Math.atan2(moveEvt.clientY - centerY, moveEvt.clientX - centerX) *
@@ -3231,20 +3296,25 @@ export default function ParcelMapView({
           nextBearing = (((startBearing + dx * 0.8) % 360) + 360) % 360;
         }
 
-        applyLiveRotationDom(nextBearing);
-        setMapBearing(Math.round(bearingRef.current));
+        if (!raf) {
+          raf = requestAnimationFrame(() => {
+            raf = 0;
+            applyLiveRotationDom(nextBearing);
+          });
+        }
       };
 
       const onEnd = (endEvt) => {
         if (endEvt.pointerId !== pointerId) return;
+        if (raf) cancelAnimationFrame(raf);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onEnd);
         window.removeEventListener('pointercancel', onEnd);
 
         if (!draggedCompass && endEvt.type === 'pointerup') {
           animateBearingTo(0);
-        } else {
-          setIsRotatingMap(false);
+        } else if (draggedCompass) {
+          finishRotation(nextBearing);
         }
         scheduleLabelRefresh();
         if (activePopupLotIdRef.current) {
@@ -3260,6 +3330,8 @@ export default function ParcelMapView({
     [
       applyLiveRotationDom,
       animateBearingTo,
+      cancelBearingAnimation,
+      finishRotation,
       lots,
       updatePopupPixelPosition,
       scheduleLabelRefresh,
@@ -3327,6 +3399,7 @@ export default function ParcelMapView({
     if (!map) return;
 
     const config = BASEMAPS[basemapKey] || BASEMAPS.googleSat;
+    const highDensityTiles = L.Browser.retina && !L.Browser.mobile;
 
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
@@ -3339,11 +3412,14 @@ export default function ParcelMapView({
     tileLayerRef.current = L.tileLayer(config.url, {
       attribution: config.attribution,
       subdomains: config.subdomains || 'abc',
-      maxNativeZoom: config.maxNativeZoom || 19,
-      maxZoom: config.maxZoom || 22,
-      updateWhenIdle: true,
+      detectRetina: highDensityTiles,
+      // Leaflet adds one to the URL zoom and lowers its layer max when using half-size tiles.
+      maxNativeZoom: config.maxNativeZoom - (highDensityTiles ? 1 : 0),
+      maxZoom: config.maxZoom + (highDensityTiles ? 1 : 0),
+      // Load the approaching desktop tiles during a drag; touch still waits for the gesture to end.
+      updateWhenIdle: L.Browser.mobile,
       updateWhenZooming: false,
-      keepBuffer: 4,
+      keepBuffer: 2,
     }).addTo(map);
 
     if (config.overlayUrl) {
@@ -3353,7 +3429,7 @@ export default function ParcelMapView({
         pane: 'overlayPane',
         updateWhenIdle: true,
         updateWhenZooming: false,
-        keepBuffer: 3,
+        keepBuffer: 2,
       }).addTo(map);
     }
   }, [basemapKey]);
@@ -3405,9 +3481,6 @@ export default function ParcelMapView({
     if (!map || !group) return;
 
     group.clearLayers();
-    labelLayerRef.current?.clearLayers();
-    activeLabelMarkersRef.current.clear();
-
     const layerMap = new Map();
     const labelItems = [];
     const holesMap = getSavedHolesMap();
@@ -4375,9 +4448,9 @@ export default function ParcelMapView({
       data-sheet-crowded={isPhone && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
     >
       <style>{
-        '.cane-label-anchor { background: transparent !important; border: none !important; box-shadow: none !important; pointer-events: none !important; }' +
-        '.cane-screen-label { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) rotate(var(--cane-label-counter-rotation, 0deg)); white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; }' +
-        '.cane-map-label-pill { padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48); }' +
+        '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; white-space: nowrap; text-align: center; line-height: 1.15; }' +
+        '.cane-labels-zooming .cane-screen-label { transition: transform 250ms cubic-bezier(0, 0, 0.25, 1); }' +
+        '.cane-map-label-pill { flex-shrink: 0; padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48); }' +
         '.cane-map-label-pill-kml { background: rgba(12, 74, 110, 0.82); border-color: rgba(56, 189, 248, 0.38); }' +
         '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; }' +
         '.cane-map-label-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 700; font-size: 11px; color: #cbd5e1; }' +
@@ -4587,7 +4660,7 @@ export default function ParcelMapView({
 
       {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
       {!isReadOnly && mapMode !== 'view' && (
-        <div className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-emerald-500/60 shadow-2xl backdrop-blur-md text-xs select-none">
+        <div className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-emerald-500/60 shadow-2xl text-xs select-none">
           <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px]">
             {mapMode === 'edit'
               ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
@@ -4823,10 +4896,12 @@ export default function ParcelMapView({
               left: `${canvasBox?.left ?? 0}px`,
               top: `${canvasBox?.top ?? 0}px`,
               transformOrigin: '50% 50%',
+              willChange: isRotatingMap ? 'transform' : undefined,
             }}
             className="z-0"
           />
 
+          <div ref={screenLabelsRef} className="pointer-events-none absolute inset-0 z-10" />
           {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
             day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
@@ -4859,24 +4934,23 @@ export default function ParcelMapView({
           )}
 
           {/* Live Heading HUD Pill (Appears when rotated) */}
-          {mapBearing !== 0 && (
-            <div
-              style={{ left: (isSidePanelOpen && isDesktop ? shownPanelWidth + 14 : 14) + 'px' }}
-              className="absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold flex items-center gap-2 shadow-lg transition-[left] duration-200"
+          <div
+            ref={headingBadgeRef}
+            style={{ display: 'none', left: (isSidePanelOpen && isDesktop ? shownPanelWidth + 14 : 14) + 'px' }}
+            className="absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold items-center gap-2 shadow-lg transition-[left] duration-200"
+          >
+            <span>Heading: <span ref={headingValueRef}>0°</span></span>
+            <button
+              type="button"
+              onClick={() => {
+                animateBearingTo(0);
+                setTimeout(scheduleLabelRefresh, 180);
+              }}
+              className="text-emerald-400 hover:underline font-sans text-[10px] cursor-pointer"
             >
-              <span>Heading: {mapBearing}°</span>
-              <button
-                type="button"
-                onClick={() => {
-                  animateBearingTo(0);
-                  setTimeout(scheduleLabelRefresh, 180);
-                }}
-                className="text-emerald-400 hover:underline font-sans text-[10px] cursor-pointer"
-              >
-                Reset North
-              </button>
-            </div>
-          )}
+              Reset North
+            </button>
+          </div>
 
           {/* UNIFIED BOTTOM-RIGHT MAP NAVIGATION DOCK (Rotate + Compass + Zoom) */}
           <div
@@ -4891,7 +4965,7 @@ export default function ParcelMapView({
                       sheetDragH != null ? 'none' : 'bottom 240ms cubic-bezier(0.16, 1, 0.3, 1)',
                   }
             }
-            className="cane-map-nav absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[460] flex items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
+            className="cane-map-nav absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[460] flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
           >
             <YieldHeatmapControls enabled={isYieldEnabled} onToggle={toggleYield} status={yieldStatus} />
             {/* Rotate Left (-15°) */}
@@ -4913,11 +4987,9 @@ export default function ParcelMapView({
               className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors"
             >
               <svg
+                ref={compassNeedleRef}
                 viewBox="0 0 24 24"
                 className="w-5 h-5"
-                style={{
-                  transform: `rotate(${mapBearing}deg)`,
-                }}
               >
                 <polygon points="12,2 15.2,12 8.8,12" fill="#ea4335" />
                 <polygon points="12,2 15.2,12 12,12" fill="#c5221f" />
@@ -5721,4 +5793,4 @@ export default function ParcelMapView({
       )}
     </div>
   );
-}
+})

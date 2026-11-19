@@ -137,8 +137,6 @@ html.dark *::-webkit-scrollbar-thumb:active {
   max-height: none !important;
 }
 .leaflet-container img.leaflet-tile {
-  width: 256px !important;
-  height: 256px !important;
   margin: 0 !important;
   outline: 1px solid transparent !important;
 }
