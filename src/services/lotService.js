@@ -12,7 +12,7 @@ import {
 import { LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY } from './lotCacheKeys.js';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import { createFallbackApi, validateFallbackLots } from './fallbackApi.js';
-import { sameStoredValue, getPendingChanges } from '../utils/pendingSync.js';
+import { sameStoredValue, getPendingChanges, classifyPendingError } from '../utils/pendingSync.js';
 
 const fetchWithTimeout = createFallbackApi({
   origin: globalThis.location?.origin,
@@ -502,7 +502,7 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
 
   for (const op of pendingOps) {
     const { type, lotId, payload } = op;
-    if (type === 'CREATE_LOT' && payload) {
+    if (['CREATE_LOT', 'RESTORE_LOT'].includes(type) && payload) {
       lotMap.set(lotId, { ...fromSqlRow(payload), pendingSync: true });
     } else if (type === 'DELETE_LOT') {
       lotMap.delete(lotId);
@@ -1150,6 +1150,11 @@ async function replayQueue(scope) {
 
   for (const op of queue) {
     if (scope !== getLotStorageScope()) break;
+    if (op.needsReview || (op.lastError && classifyPendingError(op.lastError) === 'review')) {
+      failedLotIds.add(String(op.lotId));
+      remainingOps.push({ ...op, needsReview: true });
+      continue;
+    }
     if (failedLotIds.has(String(op.lotId)) || (op.dependsOn && failedLotIds.has(String(op.dependsOn)))) {
       remainingOps.push(op);
       errors.push({
@@ -1163,7 +1168,7 @@ async function replayQueue(scope) {
     let result = { ok: false, error: 'Unknown operation' };
     const expectedVersion = versions.get(op.lotId)?.get(op.expectedVersion) ?? op.expectedVersion;
     try {
-      if (op.type !== 'CREATE_LOT' && !expectedVersion) {
+      if (!['CREATE_LOT', 'RESTORE_LOT'].includes(op.type) && !expectedVersion) {
         result = { ok: false, error: 'No saved lot version. Review this change before applying it.' };
       } else {
         const { data } = await supabase.auth.getSession();
@@ -1176,7 +1181,14 @@ async function replayQueue(scope) {
         });
         const write = { client, expectedVersion };
 
-        if (op.type === 'CREATE_LOT') {
+        if (op.type === 'RESTORE_LOT') {
+          const row = { ...buildLotDetailsRow(op.payload), id: op.lotId };
+          const { data, error } = await client.from('farm_lots').insert(row).select().single();
+          result = error?.code === '23505' ? await verifyQueuedWrite(client, op.lotId, row)
+            : error ? { ok: false, error: formatSupabaseError(error) }
+            : data?.id === op.lotId ? { ok: true, data }
+            : { ok: false, error: 'The database did not confirm the restored registration. Review it before retrying.' };
+        } else if (op.type === 'CREATE_LOT') {
           result = await createFarmLot(op.payload, client);
         } else if (op.type === 'UPDATE_DETAILS') {
           result = await updateLotDetails(op.lotId, op.payload, write);
@@ -1208,7 +1220,7 @@ async function replayQueue(scope) {
       }
     } else {
       failedLotIds.add(String(op.lotId));
-      remainingOps.push({ ...op, lastError: result.error });
+      remainingOps.push({ ...op, lastError: result.error, needsReview: classifyPendingError(result.error) === 'review' });
       errors.push({ lotId: op.lotId, type: op.type, error: result.error });
     }
   }
@@ -1232,10 +1244,19 @@ export async function getPendingOperationReview(opId, scope = getLotStorageScope
   const { data, error } = await supabase.from('farm_lots').select('*').eq('id', operation.lotId).maybeSingle();
   if (error) throw new Error(formatSupabaseError(error));
   if (scope !== getLotStorageScope()) throw new Error('Account changed. Reopen the review.');
-  if (!data?.row_version) throw new Error('Could not load the latest lot. Check your connection and edit access.');
+  if (!data) {
+    const cached = loadCachedLots().lots.find((lot) => String(lot.id) === String(operation.lotId));
+    const restored = ['UPDATE_DETAILS', 'RESTORE_LOT'].includes(operation.type) ? { ...cached, ...operation.payload } : cached;
+    if (operation.type === 'DELETE_LOT' || !restored?.planter || !restored?.hacienda || !(Number(restored.areaHa) > 0)) {
+      throw new Error(`${operation.lotId}: no visible database record and no complete local registration to restore. Check the lot ID and your access. Your saved edit is retained.`);
+    }
+    const restoreLot = mergeLotsWithPendingOps([{ ...restored, id: operation.lotId }], [operation])[0];
+    return { operation, restoreLot, version: null, changes: getPendingChanges({}, buildLotDetailsRow(restoreLot)), scope };
+  }
+  if (!data.row_version) throw new Error('The saved lot has no version. Ask an administrator to review it.');
   const payload = operation.payload;
   let patch;
-  if (operation.type === 'UPDATE_DETAILS') patch = buildLotDetailsRow(payload);
+  if (['UPDATE_DETAILS', 'RESTORE_LOT'].includes(operation.type)) patch = buildLotDetailsRow(payload);
   else if (operation.type === 'UPDATE_BOUNDARY') {
     patch = buildLotBoundaryRow(payload.coordinates, payload.areaHa, payload.latitude, payload.longitude, payload.existingLot);
   } else if (operation.type === 'UPDATE_DISPATCH') patch = { dispatch: payload.dispatch };
@@ -1245,8 +1266,8 @@ export async function getPendingOperationReview(opId, scope = getLotStorageScope
 }
 
 export function approvePendingOperation(review) {
-  const { scope, operation, version } = review;
-  if (scope !== getLotStorageScope() || !scope?.editable || !version) throw new Error('Account changed. Reopen the review.');
+  const { scope, operation, version, restoreLot } = review;
+  if (scope !== getLotStorageScope() || !scope?.editable || (!version && !restoreLot)) throw new Error('Account changed. Reopen the review.');
   const queue = getPendingOperations(scope);
   const current = queue.find((op) => op.opId === operation.opId);
   if (!current || !sameStoredValue(current, operation)) throw new Error('This saved edit changed. Reopen the review.');
@@ -1254,18 +1275,25 @@ export function approvePendingOperation(review) {
   if (earlier.some((op) => op.lotId === current.lotId || op.lotId === current.dependsOn)) {
     throw new Error('Review the earlier change for this lot first.');
   }
-  const next = queue.map((op) => op.opId === current.opId ? { ...op, expectedVersion: version, lastError: null } : op);
+  const next = queue.map((op) => op.opId === current.opId ? {
+    ...op, ...(restoreLot ? { type: 'RESTORE_LOT', payload: restoreLot } : {}),
+    expectedVersion: version, lastError: null, needsReview: false,
+  } : op);
   savePendingOperations(next, scope);
   return next;
 }
 
-export function clearPendingOperations(scope = getLotStorageScope()) {
+export function clearPendingOperations(scope = getLotStorageScope(), selectedIds = []) {
+  if (scope !== getLotStorageScope() || !scope?.editable) return getPendingOperations(scope);
+  const selected = new Set(selectedIds);
+  const remaining = getPendingOperations(scope).filter((op) => !selected.has(op.opId));
+  savePendingOperations(remaining, scope);
   try {
-    for (const key of [PENDING_OPS_KEY, LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY]) {
+    for (const key of [LOTS_CACHE_KEY, LOT_SUMMARIES_CACHE_KEY]) {
       removeLotStorageItem(key, scope);
     }
   } catch {}
-  return [];
+  return remaining;
 }
 
 export function getSavedMultiPolygonsMap() {

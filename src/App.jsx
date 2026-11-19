@@ -37,6 +37,7 @@ import PlanterTableView from './components/PlanterTableView';
 import PlanterAnalytics from './components/PlanterAnalytics';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
 import PendingSyncDialog from './components/PendingSyncDialog.jsx';
+import { pendingLotMessages } from './utils/pendingSync.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
@@ -48,7 +49,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [storageScope] = useState(getLotStorageScope);
   const getPendingOperations = useCallback(() => readPendingOperations(storageScope), [storageScope]);
   const savePendingOperations = (ops) => writePendingOperations(ops, storageScope);
-  const clearPendingOperations = () => discardPendingOperations(storageScope);
+  const clearPendingOperations = (ids) => discardPendingOperations(storageScope, ids);
   const [darkMode, setDarkMode] = useState(() => {
     try {
       return localStorage.getItem('caneready_theme') === 'dark';
@@ -74,6 +75,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [isOfflineCopy, setIsOfflineCopy] = useState(false);
   const [pendingOps, setPendingOps] = useState(() => getPendingOperations());
   const [isPendingReviewOpen, setIsPendingReviewOpen] = useState(false);
+  const [pendingDiscardIds, setPendingDiscardIds] = useState([]);
   const [toast, setToast] = useState(null);
   const [isToastLeaving, setIsToastLeaving] = useState(false);
 
@@ -1258,19 +1260,18 @@ export default function App({ session, user, isReadOnly = false }) {
                       .map((o) => o.lotId)
                       .join(', ')}).`
                   : 'Database unreachable — displaying local offline copy.'}
-                {pendingOps.some((o) => o.lastError) && (
-                  <span className="block mt-0.5 font-normal text-[11px] text-amber-800 dark:text-amber-300 break-words">
-                    Needs attention:{' '}
-                    {Array.from(
-                      new Set(pendingOps.map((o) => o.lastError).filter(Boolean))
-                    )
-                      .slice(0, 2)
-                      .map((error) => /failed to fetch|networkerror|load failed/i.test(error)
-                        ? 'Connection failed. Your changes are saved on this device. Reconnect and retry.'
-                        : error)
-                      .join(' | ')}
-                  </span>
-                )}
+                {pendingLotMessages(pendingOps).map(({ lotId, status, reason }) => (
+                  <label key={lotId} className="mt-1 flex items-start gap-2 text-[11px] font-normal">
+                    <input type="checkbox" aria-label={`Select saved changes for ${lotId} to discard`}
+                      disabled={isLoading || isPendingReviewOpen}
+                      checked={pendingOps.filter((op) => op.lotId === lotId).every((op) => pendingDiscardIds.includes(op.opId))}
+                      onChange={(event) => {
+                        const ids = pendingOps.filter((op) => op.lotId === lotId).map((op) => op.opId);
+                        setPendingDiscardIds((prev) => event.target.checked ? [...new Set([...prev, ...ids])] : prev.filter((id) => !ids.includes(id)));
+                      }} />
+                    <span><strong>{lotId} · {status === 'review' ? 'Needs review' : 'Waiting to retry'}</strong> — {reason}</span>
+                  </label>
+                ))}
               </span>
             </div>
 
@@ -1278,7 +1279,7 @@ export default function App({ session, user, isReadOnly = false }) {
               <button
                 type="button"
                 onClick={syncLots}
-                disabled={isLoading || isPendingReviewOpen}
+                disabled={isLoading || isPendingReviewOpen || !pendingOps.some((op) => !op.needsReview && (!op.lastError || pendingLotMessages([op])[0].status === 'retry'))}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-800 hover:bg-amber-900 text-white font-bold text-[11px] disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -1292,24 +1293,24 @@ export default function App({ session, user, isReadOnly = false }) {
               )}
               <button
                 type="button"
-                disabled={isLoading || isPendingReviewOpen}
+                disabled={isLoading || isPendingReviewOpen || !pendingOps.some((op) => pendingDiscardIds.includes(op.opId))}
                 onClick={() => {
                   if (
                     !window.confirm(
-                      `Discard ${pendingOps.length} unsynced change(s)? They will NOT be saved to the database.`
+                      `Discard the ${pendingOps.filter((op) => pendingDiscardIds.includes(op.opId)).length} selected saved change(s)? They will not be saved to the database.`
                     )
                   ) {
                     return;
                   }
-                  clearPendingOperations();
-                  setPendingOps([]);
+                  setPendingOps(clearPendingOperations(pendingDiscardIds));
+                  setPendingDiscardIds([]);
                   showToast('info', 'Pending Queue Cleared', 'Cleared stuck local queue items.');
                   void syncLots();
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 hover:bg-amber-100 text-amber-900 dark:text-amber-200 font-semibold text-[11px]"
               >
                 <X className="w-3 h-3" />
-                <span>Discard saved changes</span>
+                <span>Discard selected changes</span>
               </button>
             </div>
           </div>

@@ -76,6 +76,7 @@ export default function PendingSyncDialog({ operations, onClose, onApplied }) {
         {isLoading && <p role="status" className="py-6 text-sm text-slate-500">Loading the latest lot…</p>}
         {error && <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
         {review && review.changes === null && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Your saved action deletes {review.operation.lotId}. Applying it removes the latest database record.</p>}
+        {review?.restoreLot && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{review.operation.lotId} has no visible database record. You can try to restore the local registration under this exact ID. Your account must have permission to create it.</p>}
         {review?.changes?.length === 0 && <p className="py-4 text-sm text-emerald-700">The database already contains your saved values. Retry to confirm and clear this pending change.</p>}
         {review?.changes?.length > 0 && (
           <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
@@ -98,7 +99,7 @@ export default function PendingSyncDialog({ operations, onClose, onApplied }) {
         <button type="button" onClick={onClose} disabled={isApplying} className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-40">Keep for later</button>
         <button type="button" onClick={apply} disabled={!review || isApplying || isLoading}
           className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-40">
-          {isApplying ? 'Syncing…' : review?.changes === null ? 'Confirm deletion' :
+          {isApplying ? 'Syncing…' : review?.restoreLot ? 'Restore local registration' : review?.changes === null ? 'Confirm deletion' :
             review?.changes?.length === 0 ? 'Confirm saved values' : 'Apply saved edit'}
         </button>
       </footer>

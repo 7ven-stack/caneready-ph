@@ -22,6 +22,13 @@ function makeClient(token) { return {
     let payload;
     const query = {
       update: (value) => { payload = value; return query; },
+      insert: (value) => { payload = value; return query; },
+      single: async () => {
+        await token();
+        if (cloudRow) return { data: null, error: { code: '23505' } };
+        cloudRow = { ...payload, row_version: 'v1' };
+        return { data: cloudRow, error: null };
+      },
       delete: () => query,
       eq: (column, value) => { filters[column] = value; return query; },
       select: () => query,
@@ -52,7 +59,7 @@ let cloudRow;
 let writeResponse;
 let authFailure;
 const { enqueuePendingOperation, getPendingOperations, mergeLotsWithPendingOps, replayPendingOperations,
-  getPendingOperationReview, approvePendingOperation } =
+  getPendingOperationReview, approvePendingOperation, clearPendingOperations } =
   await import('../src/services/lotService.js');
 hooks.deregister();
 
@@ -227,5 +234,39 @@ test('version advances propagate through three different operations on the same 
     return { data: [{ row_version: 'v' + ++version }], error: null };
   };
   assert.equal((await replayPendingOperations()).replayed, 3);
+  assert.equal(getPendingOperations().length, 0);
+});
+
+test('permanent errors stop automatic replay and discard removes only explicitly selected operations', async () => {
+  reset();
+  login('editor-a');
+  queueDispatch('lot-a', 'stale');
+  await replayPendingOperations();
+  const blocked = getPendingOperations()[0];
+  assert.equal(blocked.needsReview, true);
+  await replayPendingOperations();
+  assert.equal(requests.length, 1);
+  queueDispatch('lot-b', 'v1');
+  assert.equal(clearPendingOperations().length, 2);
+  const remaining = clearPendingOperations(getLotStorageScope(), [blocked.opId]);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].lotId, 'lot-b');
+});
+
+test('a complete local registration can be explicitly reviewed for restoration under its original ID', async () => {
+  reset();
+  login('editor-a');
+  cloudRow = null;
+  enqueuePendingOperation({ type: 'UPDATE_DETAILS', lotId: 'LOT-FG105', expectedVersion: 'stale',
+    payload: { planter: 'Local planter', hacienda: 'Saved hacienda', areaHa: 2 } });
+  const review = await getPendingOperationReview(getPendingOperations()[0].opId);
+  assert.equal(review.restoreLot.id, 'LOT-FG105');
+  const next = approvePendingOperation(review);
+  assert.equal(next[0].type, 'RESTORE_LOT');
+  assert.equal(next[0].lotId, 'LOT-FG105');
+  assert.equal(next[0].needsReview, false);
+  assert.equal((await replayPendingOperations()).replayed, 1);
+  assert.equal(cloudRow.id, 'LOT-FG105');
+  assert.equal(cloudRow.planter, 'Local planter');
   assert.equal(getPendingOperations().length, 0);
 });

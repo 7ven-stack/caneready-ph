@@ -8,6 +8,25 @@ export function sameStoredValue(left, right) {
   );
 }
 
+export function classifyPendingError(error = '') {
+  const message = String(error);
+  if (/failed to fetch|networkerror|load failed|timeout|timed out|\b5\d\d\b/i.test(message)) return 'retry';
+  return 'review';
+}
+
+export function pendingLotMessages(operations) {
+  const lots = new Map();
+  for (const op of operations) {
+    const status = op.needsReview || (op.lastError && classifyPendingError(op.lastError) === 'review') ? 'review' : 'retry';
+    if (lots.get(op.lotId)?.status === 'review') continue;
+    const reason = status === 'retry'
+      ? 'Connection unavailable. Saved on this device; retry when connected.'
+      : op.lastError || 'Review this saved change before applying it.';
+    lots.set(op.lotId, { lotId: op.lotId, status, reason });
+  }
+  return [...lots.values()];
+}
+
 export function getPendingChanges(current, patch) {
   const changes = [];
   const compare = (before, after, path) => {
