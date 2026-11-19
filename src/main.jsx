@@ -1,7 +1,8 @@
-import React, { lazy, Suspense } from 'react';
+﻿import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import AuthGate from './AuthGate.jsx';
+import { Analytics } from '@vercel/analytics/react';
 import './index.css';
 
 const App = lazy(() => import('./App.jsx'));
@@ -67,5 +68,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         </AuthGate>
       </Suspense>
     </ErrorBoundary>
+    <Analytics />
   </React.StrictMode>
 );
