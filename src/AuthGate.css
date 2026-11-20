@@ -382,3 +382,8 @@
     display: none;
   }
 }
+
+/* >>> login dark-mode overrides (fix-login-dark.mjs) >>> */
+.dark .cr-login { background-color: #020617; }
+.dark .cr-input { background-color: #020617; }
+/* <<< login dark-mode overrides <<< */
