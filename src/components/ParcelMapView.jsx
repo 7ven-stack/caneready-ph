@@ -3401,15 +3401,12 @@ export default React.memo(function ParcelMapView({
     const config = BASEMAPS[basemapKey] || BASEMAPS.googleSat;
     const highDensityTiles = L.Browser.retina && !L.Browser.mobile;
 
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-    if (labelOverlayRef.current) {
-      map.removeLayer(labelOverlayRef.current);
-      labelOverlayRef.current = null;
-    }
+    // Keep the previous basemap on screen until the new one has painted, so the
+    // map never shows the empty container background during a switch.
+    const prevTile = tileLayerRef.current;
+    const prevOverlay = labelOverlayRef.current;
 
-    tileLayerRef.current = L.tileLayer(config.url, {
+    const nextTile = L.tileLayer(config.url, {
       attribution: config.attribution,
       subdomains: config.subdomains || 'abc',
       detectRetina: highDensityTiles,
@@ -3419,19 +3416,40 @@ export default React.memo(function ParcelMapView({
       // Load the approaching desktop tiles during a drag; touch still waits for the gesture to end.
       updateWhenIdle: L.Browser.mobile,
       updateWhenZooming: false,
-      keepBuffer: 2,
+      keepBuffer: 6,
     }).addTo(map);
 
+    let nextOverlay = null;
     if (config.overlayUrl) {
-      labelOverlayRef.current = L.tileLayer(config.overlayUrl, {
+      nextOverlay = L.tileLayer(config.overlayUrl, {
         maxNativeZoom: config.maxNativeZoom || 19,
         maxZoom: config.maxZoom || 22,
         pane: 'overlayPane',
         updateWhenIdle: true,
         updateWhenZooming: false,
-        keepBuffer: 2,
+        keepBuffer: 4,
       }).addTo(map);
     }
+
+    tileLayerRef.current = nextTile;
+    labelOverlayRef.current = nextOverlay;
+
+    let handoffDone = false;
+    let fallbackTimer = 0;
+    const finishHandoff = () => {
+      if (handoffDone) return;
+      handoffDone = true;
+      clearTimeout(fallbackTimer);
+      if (prevTile && map.hasLayer(prevTile)) map.removeLayer(prevTile);
+      if (prevOverlay && map.hasLayer(prevOverlay)) map.removeLayer(prevOverlay);
+    };
+    nextTile.once('load', finishHandoff);
+    fallbackTimer = setTimeout(finishHandoff, 1500);
+
+    // If the basemap changes again (or the map unmounts) mid-handoff, drop the stale layers now.
+    return () => {
+      finishHandoff();
+    };
   }, [basemapKey]);
 
   useEffect(() => {
@@ -4454,7 +4472,7 @@ export default React.memo(function ParcelMapView({
         '.cane-map-label-pill-kml { background: rgba(12, 74, 110, 0.82); border-color: rgba(56, 189, 248, 0.38); }' +
         '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; }' +
         '.cane-map-label-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 700; font-size: 11px; color: #cbd5e1; }' +
-        '.leaflet-container { background-color: #0f172a !important; cursor: ' +
+        '.leaflet-container { background-color: #1f2a1c !important; cursor: ' +
         (isRotatingMap ? 'grabbing' : mapMode === 'view' ? 'grab' : 'crosshair') +
         ' !important; }'
       }</style>
