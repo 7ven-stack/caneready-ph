@@ -140,6 +140,7 @@ html.dark *::-webkit-scrollbar-thumb:active {
   margin: 0 !important;
   outline: 1px solid transparent !important;
 }
+.leaflet-fade-anim .leaflet-tile { transition: none; }
 
 /* =========================================================
    COMPREHENSIVE DARK MODE THEME OVERRIDES (html.dark)
@@ -435,7 +436,7 @@ summary,
   }
 
   html.dark .cane-app-map {
-    --cane-map-surface: #0f172a;
+    --cane-map-surface: #1f2a1c;
     --cane-map-border: #334155;
     background: var(--cane-map-surface) !important;
   }
