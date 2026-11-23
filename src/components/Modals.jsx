@@ -6,6 +6,7 @@ import {
   getParcelInteriorPoint,
   harvestPickerFromLot,
   harvestPayloadFromPicker,
+  sanitizeContactNumber,
   PLANTER_ASSOCIATIONS as ASSOCIATION_NAMES,
 } from '../utils/caneCalculations';
 import { fetchSavedLotRegistration, getAllKnownLotIds, MILLING_DESTINATIONS } from '../services/lotService';
@@ -32,7 +33,7 @@ function locationBadge(match) {
   switch (match?.tier) {
     case 'exact': return ['✓ Exact GIS boundary match', 'green'];
     case 'consensus': return [`Nearby lots agree (closest ${distance} m)`, match.farthestNeighbor < 100 ? 'green' : 'teal'];
-    case 'nearest': return [`Auto-filled from nearest lot (${distance} m)`, 'teal'];
+    case 'nearest': return [`Nearest lot is ${distance} m away`, 'teal'];
     case 'border': return ['⚠ Near hacienda border — please verify', 'amber'];
     case 'external': return ['Looking up barangay and city…', 'neutral'];
     case 'geocoded': return ['Map address estimate — enter Hacienda', 'neutral'];
@@ -202,6 +203,177 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
 
 const EMPTY_REGISTRATION_LOTS = [];
 
+function planterSearchKey(name) {
+  return String(name ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+function getRegistrationPlanters(lots) {
+  const options = new Map();
+  for (const lot of lots) {
+    if (lot.pendingSync) continue;
+    const key = planterSearchKey(lot.planter);
+    if (!key) continue;
+    const date = Date.parse(lot.createdAt ?? '');
+    const createdAt = Number.isFinite(date) ? date : -Infinity;
+    const previous = options.get(key);
+    if (!previous || createdAt > previous.createdAt) options.set(key, { key, lot, createdAt });
+  }
+  return [...options.values()].sort((a, b) => b.createdAt - a.createdAt || a.key.localeCompare(b.key, 'en-PH'));
+}
+
+function similarPlanterName(query, name) {
+  if (query.length < 6 || Math.abs(query.length - name.length) > 1 || query === name) return false;
+  let index = 0;
+  while (index < Math.min(query.length, name.length) && query[index] === name[index]) index++;
+  const [first, second] = query.length >= name.length ? [query, name] : [name, query];
+  if (first.length !== second.length) return first.slice(index + 1) === second.slice(index);
+  return first.slice(index + 1) === second.slice(index + 1)
+    || (first[index] === second[index + 1] && first[index + 1] === second[index]
+      && first.slice(index + 2) === second.slice(index + 2));
+}
+
+function RegistrationPlanterCombobox({ value, options, onChange, onSelect }) {
+  const [open, setOpen] = useState(false);
+  const [activeKey, setActiveKey] = useState(null);
+  const list = useRef(null);
+  const query = planterSearchKey(value);
+  const matches = query ? options.filter(({ key }) => key.includes(query)).sort((a, b) =>
+    Number(b.key === query) - Number(a.key === query) ||
+    Number(b.key.startsWith(query)) - Number(a.key.startsWith(query))
+  ) : options;
+  const similar = matches.length === 0 && options.find(({ key }) => similarPlanterName(query, key));
+  const results = similar ? [similar] : matches.slice(0, query ? 5 : 3);
+  const active = results.findIndex(({ key }) => key === activeKey);
+  const expanded = open && results.length > 0;
+
+  useEffect(() => {
+    if (expanded && active >= 0) list.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+  }, [active, expanded]);
+
+  function close() {
+    setOpen(false);
+    setActiveKey(null);
+  }
+
+  function select(option) {
+    onSelect(option.lot);
+    close();
+  }
+
+  return (
+    <div>
+      <input
+        id="register-planter" type="text" role="combobox" aria-autocomplete="list"
+        aria-expanded={expanded} aria-controls={expanded ? 'register-planter-results' : undefined}
+        aria-activedescendant={expanded && active >= 0 ? 'register-planter-option-' + active : undefined}
+        autoComplete="off" autoFocus required value={value}
+        onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={close}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setActiveKey(null);
+          setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          } else if (results.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            const next = event.key === 'ArrowDown' ? active + 1 : active < 0 ? results.length - 1 : active - 1;
+            setActiveKey(results[Math.max(0, Math.min(results.length - 1, next))].key);
+            setOpen(true);
+          } else if (event.key === 'Enter' && expanded && active >= 0) {
+            event.preventDefault();
+            select(results[active]);
+          }
+        }}
+        placeholder="Search or enter a name" className={INPUT_CLASS}
+      />
+      {open && similar && <p role="status" className="mt-1.5 text-slate-600 dark:text-slate-300">Similar name found. Choose it or keep your name.</p>}
+      {expanded && (
+        <ul ref={list} id="register-planter-results" role="listbox" aria-label="Saved planters"
+          className={'mt-1.5 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 dark:border-slate-700 ' +
+            (query ? 'max-h-44' : 'max-h-24 sm:max-h-36')}>
+          {results.map(({ key, lot }, index) => (
+            <li key={key} id={'register-planter-option-' + index} role="option" aria-selected={active === index}
+              onPointerDown={(event) => { if (event.button === 0) event.preventDefault(); }}
+              onClick={() => select(results[index])}
+              className="flex min-h-11 cursor-pointer flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 break-words px-3 py-2 text-slate-900 hover:bg-slate-100 aria-selected:bg-emerald-50 dark:text-slate-100 dark:hover:bg-slate-800 dark:aria-selected:bg-emerald-950">
+              <span className="min-w-0 max-w-full font-semibold">{lot.planter.trim()}</span>
+              <span className="min-w-0 max-w-full text-slate-600 dark:text-slate-300">{lot.hacienda || 'Hacienda unavailable'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && results.length === 0 && (
+        <p role="status" className="mt-1.5 text-slate-600 dark:text-slate-300">
+          {query && options.length ? 'No match. You can register with this name.' : 'Enter the planter’s name to continue.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function registrationPhoneDigits(value) {
+  const digits = value.replace(/\D/g, '');
+  return /^639\d{9}$/.test(digits) ? '0' + digits.slice(2) : digits;
+}
+
+function validRegistrationPhone(value) {
+  return !value.trim() || /^\+?[\d\s().-]*\d[\d\s().-]*$/.test(value.trim());
+}
+
+function RegistrationContactInput({ value, onChange }) {
+  const [editing, setEditing] = useState(false);
+  const digits = registrationPhoneDigits(value);
+  const isValid = validRegistrationPhone(value);
+  const isMobile = /^09\d{9}$/.test(digits);
+  const warning = isValid ? /^09/.test(digits) && !isMobile ? 'Philippine mobile numbers beginning with 09 have 11 digits.' : ''
+    : 'Use one phone number, for example 0917 555 0123.';
+  const display = !editing && isValid && isMobile
+    ? digits.slice(0, 4) + ' ' + digits.slice(4, 7) + ' ' + digits.slice(7) : value;
+  return (
+    <>
+      <input id="register-contact" type="tel" autoComplete="tel" value={display} onFocus={() => setEditing(true)}
+        onBlur={() => setEditing(false)} onChange={onChange} placeholder="e.g. 0917 555 0123"
+        aria-invalid={!isValid || undefined} aria-describedby={warning ? 'register-contact-hint' : undefined} className={INPUT_CLASS} />
+      {warning && <p id="register-contact-hint" className="mt-1.5 text-slate-600 dark:text-slate-300">{warning}</p>}
+    </>
+  );
+}
+
+const REGISTRATION_LOCATION_FIELDS = ['hacienda', 'barangay', 'city'];
+
+function RegistrationChoice({ id, label, value, options, onChange, maxLength }) {
+  const [manual, setManual] = useState(false);
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <label htmlFor={id} className={LABEL_CLASS}>{label}</label>
+        <button type="button" aria-controls={id}
+          aria-label={manual ? 'Use the ' + label.toLowerCase() + ' list' : 'Enter ' + label.toLowerCase() + ' manually'}
+          onClick={() => setManual(!manual)}
+          className="min-h-8 rounded px-1 text-left font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline-emerald-600 dark:text-emerald-300">
+          {manual ? 'Use list' : 'Enter manually'}
+        </button>
+      </div>
+      {manual ? (
+        <input id={id} type="text" autoFocus required maxLength={maxLength} pattern={'.*\\S.*'}
+          title="Enter a name" value={value} onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => onChange(event.target.value)} className={INPUT_CLASS} />
+      ) : (
+        <select id={id} required value={value} onChange={(event) => onChange(event.target.value)}
+          className={INPUT_CLASS + ' font-semibold'}>
+          {!options.some((option) => option.value === value) && <option value={value}>{value || 'Choose an option'}</option>}
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
 export function RegisterLotModal({
   isOpen,
   onClose,
@@ -237,13 +409,19 @@ export function RegisterLotModal({
   const [submitError, setSubmitError] = useState('');
   const [showCoordinates, setShowCoordinates] = useState(false);
   const [candidateId, setCandidateId] = useState('');
+  const [selectedPlanter, setSelectedPlanter] = useState(null);
+  const [opener] = useState(() => typeof document === 'undefined' ? null : document.activeElement);
 
   const dirty = useRef(new Set());
+  const dialog = useRef(null);
+  const newLotSaving = useRef(false);
   const lookupRequest = useRef(null);
   const geoRequest = useRef(null);
   const savedId = savedLot?.id;
   const locationLocked = Boolean(savedId) || !isManualLocation;
+  const showLocationSummary = !savedId && !isManualLocation && hasAutoLocation;
   const linkedPlanter = lookup?.lot;
+  const planterOptions = useMemo(() => savedId ? [] : getRegistrationPlanters(existingLots), [existingLots, savedId]);
   const matches = useMemo(() => {
     if (savedId) return [];
     const point = initialLatitude != null && initialLongitude != null ? [Number(initialLatitude), Number(initialLongitude)] : null;
@@ -281,6 +459,28 @@ export function RegisterLotModal({
     }
   }
 
+  function selectReturningPlanter(lot) {
+    const name = lot.planter.trim();
+    setSelectedPlanter({ key: planterSearchKey(name), hacienda: lot.hacienda });
+    dirty.current.add('planter');
+    for (const field of ['contact', 'association', 'millingDestination']) dirty.current.delete(field);
+    setPlanter(name);
+    setContactNumber(sanitizeContactNumber(lot.contactNumber));
+    setAssociation(lot.association?.trim() || 'APSSI');
+    setMillingDestination(MILLING_DESTINATIONS.includes(lot.millingDestination) ? lot.millingDestination : 'HPCO');
+  }
+
+  function changeNewPlanter(value) {
+    dirty.current.add('planter');
+    if (selectedPlanter && selectedPlanter.key !== planterSearchKey(value)) {
+      setSelectedPlanter(null);
+      if (!dirty.current.has('contact')) setContactNumber('');
+      if (!dirty.current.has('association')) setAssociation('APSSI');
+      if (!dirty.current.has('millingDestination')) setMillingDestination('HPCO');
+    }
+    setPlanter(value);
+  }
+
   function selectSavedLot(lot) {
     geoRequest.current?.abort();
     lookupRequest.current?.abort();
@@ -308,14 +508,25 @@ export function RegisterLotModal({
     setLookup(null);
     setLookupError('');
     setSubmitError('');
+    setSelectedPlanter(null);
     fillPlanter(null);
     initializeNewLotLocation();
   }
 
   useEffect(() => {
+    if (!isOpen || initialSavedLot) return;
+    return () => {
+      // Wait for the dialog to unmount before moving focus back.
+      queueMicrotask(() => {
+        if (!dialog.current && opener?.isConnected) opener.focus({ preventScroll: true });
+      });
+    };
+  }, [isOpen, initialSavedLot, opener]);
+
+  useEffect(() => {
     if (!isOpen) return;
     if (initialSavedLot) selectSavedLot(initialSavedLot);
-    else initializeNewLotLocation();
+    else if (!REGISTRATION_LOCATION_FIELDS.some((field) => dirty.current.has(field))) initializeNewLotLocation();
     return () => geoRequest.current?.abort();
   }, [isOpen, initialSavedLot, initialLatitude, initialLongitude, initialAreaHa, interior]);
 
@@ -350,7 +561,7 @@ export function RegisterLotModal({
   }
 
   useEffect(() => {
-    if (!isOpen || savedId || isManualLocation || ['hacienda', 'barangay', 'city'].some((field) => dirty.current.has(field))) return;
+    if (!isOpen || savedId || isManualLocation || REGISTRATION_LOCATION_FIELDS.some((field) => dirty.current.has(field))) return;
     const point = [Number(latitude), Number(longitude)];
     if (!latitude || !longitude || !point.every(Number.isFinite) ||
       Math.abs(point[0]) > 90 || Math.abs(point[1]) > 180) return;
@@ -362,10 +573,7 @@ export function RegisterLotModal({
     const sample = interior ?? point;
     const match = matchParcelLocation(existingLots, boundary, sample);
     setLocationMatch(match);
-    if (match.candidates.length) {
-      applyLocation(match.candidates[0]);
-      return;
-    }
+    if (match.candidates.length) return;
     applyLocation({ hacienda: '', barangay: '', city: '' });
     if (match.tier !== 'external') return;
 
@@ -380,7 +588,8 @@ export function RegisterLotModal({
           { headers: { 'Accept-Language': 'en' }, signal: request.signal }
         );
         const address = response.ok ? (await response.json()).address : null;
-        if (request.signal.aborted) return;
+        if (request.signal.aborted || geoRequest.current !== request
+          || REGISTRATION_LOCATION_FIELDS.some((field) => dirty.current.has(field))) return;
         const city = address?.city || address?.town || address?.municipality || '';
         const barangay = address?.suburb || address?.village || address?.neighbourhood || address?.hamlet || '';
         applyLocation({ hacienda: '', city, barangay: barangay && !/^brgy\b/i.test(barangay) ? `Brgy. ${barangay}` : barangay });
@@ -448,7 +657,8 @@ export function RegisterLotModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isSubmitting || !planter.trim()) return;
+    if (isSubmitting || (!savedId && newLotSaving.current) || !planter.trim()) return;
+    if (!savedId) newLotSaving.current = true;
 
     setIsSubmitting(true);
     setSubmitError('');
@@ -469,7 +679,11 @@ export function RegisterLotModal({
         return;
       }
       if (!isManualLocation && !hasAutoLocation) {
-        setSubmitError('Choose a listed hacienda or select Enter manually to complete its location.');
+        setSubmitError('Choose a hacienda or enter its location manually.');
+        return;
+      }
+      if (!validRegistrationPhone(contactNumber)) {
+        setSubmitError('Enter one phone number or leave contact blank.');
         return;
       }
       if (![hacienda, barangay, city].every((value) => value.trim())) {
@@ -501,6 +715,8 @@ export function RegisterLotModal({
 
       const newLot = {
         ...planterDetails,
+        contactNumber: registrationPhoneDigits(contactNumber) || 'Not provided',
+        association: association.trim(),
         id: lotId.trim().toUpperCase() || generateNextLotId(city, existingLots),
         hacienda: hacienda.trim(),
         barangay: barangay.trim(),
@@ -526,13 +742,84 @@ export function RegisterLotModal({
     } catch {
       setSubmitError('The registration could not be saved. Please try again.');
     } finally {
+      if (!savedId) newLotSaving.current = false;
       setIsSubmitting(false);
     }
   };
 
+  const planterDetailsFields = (
+    <>
+      <div>
+        <label htmlFor="register-contact" className={LABEL_CLASS}>{savedId ? 'Contact Number' : 'Contact number (optional)'}</label>
+        {savedId ? <input
+          id="register-contact"
+          type="tel"
+          value={contactNumber}
+          onChange={(e) => { dirty.current.add('contact'); setContactNumber(e.target.value); }}
+          placeholder="e.g. 0917-552-8410"
+          className={INPUT_CLASS}
+        /> : <RegistrationContactInput value={contactNumber}
+          onChange={(event) => { dirty.current.add('contact'); setContactNumber(event.target.value); }} />}
+      </div>
+
+      {savedId ? <div>
+        <label htmlFor="register-association" className={LABEL_CLASS}>Planter&apos;s Association *</label>
+        <select
+          id="register-association"
+          value={association}
+          onChange={(e) => { dirty.current.add('association'); setAssociation(e.target.value); }}
+          className={`${INPUT_CLASS} font-semibold`}
+        >
+          {!PLANTER_ASSOCIATIONS.some((assoc) => assoc.value === association) && <option value={association}>{association}</option>}
+          {PLANTER_ASSOCIATIONS.map((assoc) => (
+            <option key={assoc.value} value={assoc.value}>
+              {assoc.label}
+            </option>
+          ))}
+        </select>
+      </div> : (
+        <RegistrationChoice id="register-association" label="Association" value={association}
+          options={PLANTER_ASSOCIATIONS} maxLength={160}
+          onChange={(value) => { dirty.current.add('association'); setAssociation(value); }} />
+      )}
+
+      {savedId ? <div>
+        <label htmlFor="register-milling-destination" className={LABEL_CLASS}>Milling Destination *</label>
+        <select id="register-milling-destination" required value={millingDestination}
+          onChange={(e) => { dirty.current.add('millingDestination'); setMillingDestination(e.target.value); }}
+          className={`${INPUT_CLASS} font-semibold`}>
+          {MILLING_DESTINATIONS.map((destination) => <option key={destination} value={destination}>{destination}</option>)}
+        </select>
+      </div> : (
+        <fieldset className="col-span-2 min-w-0 sm:col-span-1">
+          <legend className={LABEL_CLASS}>Milling destination</legend>
+          <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-950">
+            {MILLING_DESTINATIONS.map((destination) => (
+              <label key={destination} className="relative cursor-pointer">
+                <input type="radio" name="registration-mill" value={destination} checked={millingDestination === destination}
+                  onChange={() => { dirty.current.add('millingDestination'); setMillingDestination(destination); }}
+                  className="peer sr-only" />
+                <span className="inline-flex min-h-9 items-center rounded-md px-2.5 font-semibold text-slate-700 hover:bg-slate-100 peer-checked:bg-emerald-100 peer-checked:text-emerald-950 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:peer-checked:bg-emerald-950 dark:peer-checked:text-emerald-200">
+                  {destination}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </>
+  );
+
   return (
     <div className="fixed inset-0 z-[1250] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-xs sm:p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="register-lot-title" className="relative flex max-h-[calc(100dvh_-_1rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh_-_2rem)] dark:border-slate-800 dark:bg-slate-900">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="register-lot-title"
+        onKeyDown={savedId ? undefined : (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!isSubmitting && !newLotSaving.current) onClose();
+        }}
+        className="relative flex max-h-[calc(100dvh_-_1rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh_-_2rem)] dark:border-slate-800 dark:bg-slate-900">
         {/* Header */}
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6 dark:border-slate-800">
           <div>
@@ -585,8 +872,8 @@ export function RegisterLotModal({
             </div>
           )}
 
-          <section className={REGISTRATION_STEP}>
-          <h4 className={STEP_TITLE}>1. Planter Information</h4>
+           <section className={REGISTRATION_STEP + (savedId ? '' : ' max-sm:p-3')}>
+           <h4 className={STEP_TITLE}>{savedId ? '1. Planter Information' : 'Planter details'}</h4>
           {savedId && (lookupError ? (
             <p role="status" className="rounded-lg bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200">{lookupError} Review the details shown or enter the planter manually.</p>
           ) : !lookup ? (
@@ -596,10 +883,10 @@ export function RegisterLotModal({
               <p>Saved planter loaded. Please confirm or update the planter details.</p>
             </div>
           ))}
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="register-planter" className={LABEL_CLASS}>Planter Full Name *</label>
-              <input
+           <div className={savedId ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2' : undefined}>
+             <div className="min-w-0">
+              <label htmlFor="register-planter" className={LABEL_CLASS}>{savedId ? 'Planter Full Name *' : 'Planter name *'}</label>
+              {savedId ? <input
                 id="register-planter"
                 type="text"
                 required
@@ -607,57 +894,50 @@ export function RegisterLotModal({
                 onChange={(e) => { dirty.current.add('planter'); setPlanter(e.target.value); }}
                 placeholder="e.g. Roberto Villanueva"
                 className={INPUT_CLASS}
-              />
+              /> : <RegistrationPlanterCombobox value={planter} options={planterOptions}
+                onChange={changeNewPlanter} onSelect={selectReturningPlanter} />}
+               {!savedId && selectedPlanter?.hacienda && (
+                 <p className="mt-1.5 break-words text-slate-600 dark:text-slate-300">Details from {selectedPlanter.hacienda}</p>
+               )}
             </div>
 
-            <div>
-              <label htmlFor="register-contact" className={LABEL_CLASS}>Contact Number</label>
-              <input
-                id="register-contact"
-                type="tel"
-                value={contactNumber}
-                onChange={(e) => { dirty.current.add('contact'); setContactNumber(e.target.value); }}
-                placeholder="e.g. 0917-552-8410"
-                className={INPUT_CLASS}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="register-association" className={LABEL_CLASS}>Planter&apos;s Association *</label>
-              <select
-                id="register-association"
-                value={association}
-                onChange={(e) => { dirty.current.add('association'); setAssociation(e.target.value); }}
-                className={`${INPUT_CLASS} font-semibold`}
-              >
-                {!PLANTER_ASSOCIATIONS.some((assoc) => assoc.value === association) && <option value={association}>{association}</option>}
-                {PLANTER_ASSOCIATIONS.map((assoc) => (
-                  <option key={assoc.value} value={assoc.value}>
-                    {assoc.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="register-milling-destination" className={LABEL_CLASS}>Milling Destination *</label>
-              <select id="register-milling-destination" required value={millingDestination}
-                onChange={(e) => { dirty.current.add('millingDestination'); setMillingDestination(e.target.value); }}
-                className={`${INPUT_CLASS} font-semibold`}>
-                {MILLING_DESTINATIONS.map((destination) => <option key={destination} value={destination}>{destination}</option>)}
-              </select>
-            </div>
+             {savedId && planterDetailsFields}
           </div>
           </section>
 
           <section className={REGISTRATION_STEP}>
           <div className={`${STEP_TITLE} flex flex-wrap items-center justify-between gap-x-2 gap-y-1`}>
-            <h4>2. Field Location &amp; Lot ID</h4>
-            {!savedId && <button type="button" onClick={toggleManualLocation} aria-controls="register-location-fields"
+            <h4>{savedId ? '2. Field Location & Lot ID' : 'Field location & lot ID'}</h4>
+            {!savedId && !showLocationSummary && <button type="button" onClick={toggleManualLocation} aria-controls="register-location-fields"
               className="rounded-md px-1.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
               {isManualLocation ? 'Use hacienda list' : 'Enter manually'}
             </button>}
           </div>
+          {!savedId && !isManualLocation && Boolean(locationMatch?.candidates?.length) && (
+            <div className="space-y-1.5">
+              <p className="font-medium text-slate-700 dark:text-slate-200">
+                {locationMatch.tier === 'border' ? 'Confirm the hacienda near this boundary' : 'Suggested from nearby lots'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {locationMatch.candidates.map((candidate) => (
+                  <button
+                    key={candidate.key} type="button"
+                    aria-pressed={candidate.hacienda === hacienda && candidate.barangay === barangay && candidate.city === city}
+                    onClick={() => {
+                      geoRequest.current?.abort();
+                      for (const field of REGISTRATION_LOCATION_FIELDS) dirty.current.add(field);
+                      setSubmitError('');
+                      applyLocation(candidate);
+                    }}
+                    className="min-h-11 max-w-full break-words rounded-lg border border-emerald-300 px-3 py-1.5 text-left font-semibold text-emerald-900 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 aria-pressed:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-200 dark:hover:bg-emerald-950 dark:aria-pressed:bg-emerald-950"
+                  >
+                    Use {candidate.hacienda}
+                    {locationMatch.tier === 'border' && <span className="font-normal"> · {candidate.barangay} · {candidate.city}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div id="register-location-fields" className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             <div>
               <label htmlFor="register-hacienda" className={LABEL_CLASS}>Hacienda *</label>
@@ -678,6 +958,18 @@ export function RegisterLotModal({
               )}
             </div>
 
+            {showLocationSummary && (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-end text-slate-700 sm:col-span-2 sm:min-h-[38px] dark:text-slate-200">
+                <span className="min-w-0 break-words">{barangay}, {city}</span>
+                <button type="button" aria-label="Edit barangay and city" onClick={() => {
+                  toggleManualLocation();
+                  requestAnimationFrame(() => dialog.current?.querySelector('#register-barangay')?.focus());
+                }} className="min-h-8 rounded px-1 font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline-emerald-600 dark:text-emerald-300">
+                  Edit
+                </button>
+              </div>
+            )}
+            {(!locationLocked || savedId) && <>
             <div>
               <label htmlFor="register-barangay" className={LABEL_CLASS}>Barangay (Brgy.) *</label>
               <input
@@ -725,34 +1017,12 @@ export function RegisterLotModal({
                 <option value="Bacolod City" />
               </datalist>
             </div>
+            </>}
           </div>
 
-          {!savedId && !isManualLocation && <p className="text-xs text-slate-600 dark:text-slate-300">
-            Select a hacienda to fill in its barangay and city automatically.
+          {!savedId && !isManualLocation && !showLocationSummary && <p className="text-xs text-slate-600 dark:text-slate-300">
+            Choose a hacienda to fill its barangay and city.
           </p>}
-
-          {!savedId && !isManualLocation && locationMatch?.tier === 'border' && (
-            <div className="space-y-1.5">
-              <p className="font-semibold text-amber-800 dark:text-amber-200">Confirm the location using a nearby lot</p>
-              <div className="flex flex-wrap gap-2">
-                {locationMatch.candidates.map((candidate) => (
-                  <button
-                    key={candidate.key}
-                    type="button"
-                    aria-pressed={candidate.hacienda === hacienda && candidate.barangay === barangay && candidate.city === city}
-                    onClick={() => {
-                      for (const field of ['hacienda', 'barangay', 'city']) dirty.current.add(field);
-                      setSubmitError('');
-                      applyLocation(candidate);
-                    }}
-                    className="min-h-9 rounded-full border border-amber-200 px-3 py-1 text-left text-amber-900 hover:bg-amber-50 aria-pressed:bg-amber-100 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950 dark:aria-pressed:bg-amber-900"
-                  >
-                    {candidate.hacienda} · {candidate.barangay} · {candidate.city} ({Math.round(candidate.distance)} m)
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Row 3: Field Hectarage & Lot ID */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -813,6 +1083,13 @@ export function RegisterLotModal({
           )}
           </section>
 
+           {!savedId && (
+             <section className={REGISTRATION_STEP + ' max-sm:p-3'}>
+               <h4 className={STEP_TITLE}>Contact, association and mill</h4>
+               <div className="grid grid-cols-2 gap-3 sm:gap-3.5">{planterDetailsFields}</div>
+             </section>
+           )}
+
           </div>
 
           <footer className="shrink-0 space-y-2 border-t border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
@@ -831,7 +1108,7 @@ export function RegisterLotModal({
                 disabled={isSubmitting || Boolean(savedId && !lookup && !lookupError)}
                 className="min-h-10 rounded-lg bg-emerald-700 px-5 py-2 font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
               >
-                {isSubmitting ? 'Saving…' : savedId ? 'Save lot details' : 'Register Planter Lot'}
+                {isSubmitting ? 'Saving…' : savedId ? 'Save lot details' : 'Register lot'}
               </button>
             </div>
           </footer>

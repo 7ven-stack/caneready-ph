@@ -1185,9 +1185,10 @@ async function replayQueue(scope) {
 
         if (op.type === 'RESTORE_LOT') {
           const row = { ...buildLotDetailsRow(op.payload), id: op.lotId };
-          const { data, error } = await client.from('farm_lots').insert(row).select().single();
+          const { data, error } = await client.from('farm_lots').insert(row).select().maybeSingle();
           result = error?.code === '23505' ? await verifyQueuedWrite(client, op.lotId, row)
             : error ? { ok: false, error: formatSupabaseError(error) }
+            : !data ? { ok: false, error: 'Insert blocked by RLS or returned no data.' }
             : data?.id === op.lotId ? { ok: true, data }
             : { ok: false, error: 'The database did not confirm the restored registration. Review it before retrying.' };
         } else if (op.type === 'CREATE_LOT') {
@@ -1525,6 +1526,7 @@ export async function unmergeFarmLot(lot, existingLots = []) {
 }
 
 export async function cutHoleInFarmLot(lot, holeRing) {
+  if (!getLotStorageScope()?.editable) return { ok: false, error: 'Your account cannot edit lots.' };
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
   const { applyCutHoleToLot } = await import('../utils/cutHoleEngine.js');
   const current = withSavedCut(lot);
@@ -1535,6 +1537,7 @@ export async function cutHoleInFarmLot(lot, holeRing) {
 }
 
 export async function fixBorderSliversInFarmLot(lot) {
+  if (!getLotStorageScope()?.editable) return { ok: false, error: 'Your account cannot edit lots.' };
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
   const { getOriginalLotGeometry, snapExistingHolesToOuterEdge } = await import('../utils/cutHoleEngine.js');
   const current = withSavedCut(lot);
@@ -1557,6 +1560,7 @@ export async function fixBorderSliversInFarmLot(lot) {
 }
 
 export async function clearHolesInFarmLot(lot) {
+  if (!getLotStorageScope()?.editable) return { ok: false, error: 'Your account cannot edit lots.' };
   if (!lot?.id) return { ok: false, error: 'No lot selected.' };
   const { restoreLotFromHoles } = await import('../utils/cutHoleEngine.js');
   const restored = restoreLotFromHoles(withSavedCut(lot), getSavedMultiPolygonsMap());

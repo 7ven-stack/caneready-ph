@@ -1,71 +1,49 @@
-﻿import React, { useMemo, useState } from 'react';
-import { getCanonicalStatusBucket } from '../utils/caneCalculations';
+import React, { useMemo, useState } from 'react';
+import { getCanonicalStatusBucket, isPartiallyHarvested } from '../utils/caneCalculations';
 
 const STATUS_CATEGORIES = [
   {
     key: 'Partially Harvested',
-    label: 'Partially Harvested',
-    shortLabel: 'Partial Cut',
-    dotClass: 'bg-amber-500',
-    barClass: 'bg-gradient-to-r from-emerald-500 to-amber-500',
-    accentBorder: 'border-amber-500/80 dark:border-amber-500',
-    activeBg: 'bg-amber-50/60 dark:bg-amber-950/35',
-    badgeClass: 'bg-amber-100/80 dark:bg-amber-950 text-amber-800 dark:text-amber-300',
-    numColor: 'text-amber-700 dark:text-amber-400',
+    label: 'Partially harvested',
+    shortLabel: 'Partial cut',
+    dotClass: 'bg-orange-600 dark:bg-orange-400',
   },
   {
     key: 'Harvest Due',
-    mobileLabel: 'Due ≤7d',
-    label: 'Harvest Due (≤ 7D)',
+    label: 'Harvest due (≤7d)',
     shortLabel: 'Due ≤7d',
-    dotClass: 'bg-emerald-500',
-    barClass: 'bg-emerald-500 hover:bg-emerald-600',
-    accentBorder: 'border-emerald-500/80 dark:border-emerald-500',
-    activeBg: 'bg-emerald-50/50 dark:bg-emerald-950/30',
-    badgeClass:
-      'bg-emerald-100/80 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300',
-    numColor: 'text-emerald-700 dark:text-emerald-400',
+    dotClass: 'bg-emerald-600 dark:bg-emerald-400',
   },
   {
     key: 'Upcoming',
-    mobileLabel: 'Upcoming',
-    label: 'Upcoming (8–30D)',
+    label: 'Upcoming (8–30d)',
     shortLabel: 'Upcoming',
-    dotClass: 'bg-amber-500',
-    barClass: 'bg-amber-500 hover:bg-amber-600',
-    accentBorder: 'border-amber-500/80 dark:border-amber-500',
-    activeBg: 'bg-amber-50/50 dark:bg-amber-950/30',
-    badgeClass:
-      'bg-amber-100/80 dark:bg-amber-950 text-amber-800 dark:text-amber-300',
-    numColor: 'text-amber-700 dark:text-amber-400',
+    dotClass: 'bg-amber-500 dark:bg-amber-400',
   },
   {
     key: 'Planned Later',
-    mobileLabel: 'Later',
-    label: 'Planned Later (> 30D)',
-    shortLabel: 'Planned Later',
-    dotClass: 'bg-sky-500',
-    barClass: 'bg-sky-500 hover:bg-sky-600',
-    accentBorder: 'border-sky-500/80 dark:border-sky-500',
-    activeBg: 'bg-sky-50/50 dark:bg-sky-950/30',
-    badgeClass:
-      'bg-sky-100/80 dark:bg-sky-950 text-sky-800 dark:text-sky-300',
-    numColor: 'text-sky-700 dark:text-sky-400',
+    label: 'Planned later (>30d)',
+    shortLabel: 'Planned later',
+    dotClass: 'bg-sky-600 dark:bg-sky-400',
   },
   {
-    key: 'No Date Set',
-    mobileLabel: 'No date',
-    label: 'No Date Set',
-    shortLabel: 'Unscheduled',
-    dotClass: 'bg-slate-400 dark:bg-slate-500',
-    barClass: 'bg-slate-400 dark:bg-slate-500 hover:bg-slate-500',
-    accentBorder: 'border-slate-500 dark:border-slate-400',
-    activeBg: 'bg-slate-100/70 dark:bg-slate-800/60',
-    badgeClass:
-      'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
-    numColor: 'text-slate-800 dark:text-slate-200',
+    key: 'Fully Harvested',
+    label: 'Fully harvested',
+    shortLabel: 'Fully harvested',
+    dotClass: 'bg-slate-500 dark:bg-slate-400',
   },
 ];
+
+const LOT_FORMAT = new Intl.NumberFormat('en-PH');
+const AREA_FORMAT = new Intl.NumberFormat('en-PH', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const FILTER_FOCUS = 'focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700 dark:focus-visible:outline-emerald-400';
+
+function formatShare(pct) {
+  return pct > 0 && pct < 1 ? '<1%' : Math.round(pct) + '%';
+}
 
 export default function KpiStrip({
   lots = [],
@@ -81,8 +59,10 @@ export default function KpiStrip({
       lots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
     );
     const byStatus = STATUS_CATEGORIES.map((cat) => {
-      const matched = lots.filter(
-        (l) => getCanonicalStatusBucket(l) === cat.key
+      const matched = lots.filter((lot) =>
+        cat.key === 'Partially Harvested'
+          ? isPartiallyHarvested(lot)
+          : getCanonicalStatusBucket(lot) === cat.key
       );
       const ha = Number(
         matched.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
@@ -104,11 +84,6 @@ export default function KpiStrip({
     };
   }, [lots]);
 
-  const hoveredSegment = useMemo(
-    () => metrics.byStatus.find((s) => s.key === hoveredKey) || null,
-    [metrics.byStatus, hoveredKey]
-  );
-
   // Mouse-only hover: on touch screens a tap would otherwise leave the tooltip stuck open
   const hoverProps = (key) => ({
     onPointerEnter: (e) => {
@@ -126,217 +101,133 @@ export default function KpiStrip({
     }
   };
 
+  const isInitialLoading = isLoading && lots.length === 0;
+  const canSelectStatus = Boolean(onSelectStatus) && !isInitialLoading;
+  const summaries = [
+    { key: 'ALL', label: 'All planter lots', count: metrics.totalLots, ha: metrics.totalHa },
+    ...metrics.byStatus,
+  ];
+
   return (
-    <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-2.5 sm:p-3 shadow-2xs space-y-2 sm:space-y-2.5 select-none">
-      {/* Top 5 Executive KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
-        {/* Card 1: ALL PLANTER LOTS */}
-        {(() => {
-          const isActive = statusFilter === 'ALL';
-          return (
-            <button
-              type="button"
-              onClick={() => handleCardClick('ALL')}
-              className={
-                'col-span-2 sm:col-span-1 relative text-left rounded-xl p-2.5 sm:p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
-                (isActive
-                  ? 'bg-slate-900 dark:bg-slate-800 text-white border-slate-900 dark:border-emerald-500/70 shadow-xs'
-                  : 'bg-slate-50/60 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800 text-slate-900 dark:text-white border-slate-200/80 dark:border-slate-700/80')
-              }
-            >
-              <div className="flex items-center justify-between gap-2 w-full">
-                <span
-                  className={
-                    'text-[10px] font-bold uppercase tracking-wider truncate ' +
-                    (isActive
-                      ? 'text-slate-300'
-                      : 'text-slate-500 dark:text-slate-400')
-                  }
-                >
-                  All Planter Lots
-                </span>
-                <span
-                  className={
-                    'text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded ' +
-                    (isActive
-                      ? 'bg-white/15 text-white'
-                      : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300')
-                  }
-                >
-                  100%
-                </span>
-              </div>
-
-              <div className="mt-2 flex items-baseline justify-between gap-2 w-full tabular-nums">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-2xl font-extrabold tracking-tight leading-none">
-                    {isLoading ? '—' : metrics.totalLots}
-                  </span>
-                  <span
-                    className={
-                      'text-[11px] font-medium ' +
-                      (isActive ? 'text-slate-300' : 'text-slate-400')
-                    }
-                  >
-                    lots
-                  </span>
-                </div>
-
-                <div className="text-right">
-                  <div
-                    className={
-                      'text-xs font-bold leading-tight ' +
-                      (isActive
-                        ? 'text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-200')
-                    }
-                  >
-                    {metrics.totalHa.toFixed(2)} ha
-                  </div>
-                </div>
-              </div>
-            </button>
-          );
-        })()}
-
-        {/* Cards 2–5: Status Breakdown Cards */}
-        {metrics.byStatus.map((stat) => {
-          const isActive = statusFilter === stat.key;
-          const isZero = stat.count === 0;
+    <section
+      aria-label="Planter lot summary"
+      aria-busy={isLoading}
+      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+    >
+      <div className="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-3 lg:grid-cols-6 dark:bg-slate-700">
+        {summaries.map((stat) => {
+          const isTotal = stat.key === 'ALL';
+          const isSelected = statusFilter === stat.key;
+          const compactLabel = stat.shortLabel && stat.shortLabel !== stat.label;
 
           return (
             <button
               key={stat.key}
               type="button"
+              aria-pressed={isSelected}
+              disabled={!canSelectStatus}
               onClick={() => handleCardClick(stat.key)}
-              {...hoverProps(stat.key)}
+              {...(!isTotal && hoverProps(stat.key))}
               className={
-                'relative text-left rounded-xl p-2.5 sm:p-3 border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ' +
-                (isActive
-                  ? `${stat.activeBg} ${stat.accentBorder} ring-2 ring-emerald-500/15 shadow-2xs`
-                  : isZero
-                  ? 'bg-slate-50/40 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800/70 opacity-60 hover:opacity-90'
-                  : 'bg-white dark:bg-slate-900 hover:bg-slate-50/80 dark:hover:bg-slate-800/50 border-slate-200/80 dark:border-slate-800')
+                'relative flex min-h-[4.75rem] min-w-0 flex-col justify-between gap-2 border-b-2 px-3 pb-2.5 pt-3 text-left motion-safe:transition-colors sm:px-3.5 ' +
+                'enabled:cursor-pointer disabled:cursor-default ' + FILTER_FOCUS + ' ' +
+                (isSelected
+                  ? 'border-emerald-600 bg-emerald-50 dark:border-emerald-400 dark:bg-emerald-950'
+                  : 'border-transparent bg-slate-50 enabled:hover:bg-slate-100 dark:bg-slate-900 dark:enabled:hover:bg-slate-800')
               }
             >
-              <div className="flex items-center justify-between gap-1.5 w-full">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={'w-2 h-2 rounded-full shrink-0 ' + stat.dotClass}
-                  />
-                  <span className="text-[10px] font-bold uppercase tracking-wide sm:tracking-wider text-slate-600 dark:text-slate-300 truncate">
-                    <span className="sm:hidden">{stat.mobileLabel}</span>
-                    <span className="hidden sm:inline">{stat.label}</span>
-                  </span>
-                </div>
-
-                <span
-                  className={
-                    'text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded shrink-0 tabular-nums ' +
-                    stat.badgeClass
-                  }
-                >
-                  {stat.pct > 0 && stat.pct < 1
-                    ? '<1%'
-                    : `${Math.round(stat.pct)}%`}
+              <div className="flex items-start justify-between gap-1.5 text-xs leading-tight">
+                <span className="flex min-w-0 items-start gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                  {stat.dotClass && <span aria-hidden="true" className={'mt-[0.3rem] size-1.5 shrink-0 rounded-full ' + stat.dotClass} />}
+                  {compactLabel ? (
+                    <>
+                      <span aria-hidden="true" className="sm:hidden lg:inline xl:hidden">{stat.shortLabel}</span>
+                      <span className="sr-only sm:not-sr-only lg:sr-only xl:not-sr-only">{stat.label}</span>
+                    </>
+                  ) : stat.label}
                 </span>
+                {!isTotal && (
+                  <span className="shrink-0 font-medium tabular-nums text-slate-600 dark:text-slate-300">
+                    {isInitialLoading ? '—' : formatShare(stat.pct)}
+                    <span className="sr-only"> of field area</span>
+                  </span>
+                )}
               </div>
-
-              <div className="mt-2 flex items-baseline justify-between gap-2 w-full tabular-nums">
-                <div className="flex items-baseline gap-1">
-                  <span
-                    className={
-                      'text-2xl font-extrabold tracking-tight leading-none ' +
-                      (isZero
-                        ? 'text-slate-400 dark:text-slate-600'
-                        : stat.numColor)
-                    }
-                  >
-                    {isLoading ? '—' : stat.count}
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 tabular-nums">
+                <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                  <span className="text-2xl font-semibold leading-none tracking-tight text-slate-900 dark:text-slate-100">
+                    {isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}
                   </span>
-                  <span className="text-[11px] font-medium text-slate-400">
-                    {stat.count === 1 ? 'lot' : 'lots'}
-                  </span>
-                </div>
-
-                <div className="text-right">
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 leading-tight">
-                    {stat.ha.toFixed(2)} ha
-                  </div>
-                </div>
+                  <span className="text-xs text-slate-600 dark:text-slate-300">{stat.count === 1 ? 'lot' : 'lots'}</span>
+                </span>
+                <span className="whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {isInitialLoading ? '—' : AREA_FORMAT.format(stat.ha)} ha
+                </span>
               </div>
             </button>
           );
         })}
       </div>
 
-      {/* Hectarage distribution bar */}
-      <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="hidden sm:flex items-center gap-2 shrink-0">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Total Field Hectarage Mix:
+      <div className="grid items-center gap-x-4 gap-y-1.5 border-t border-slate-200 px-3 py-2 text-xs sm:px-3.5 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(7rem,1fr)_auto] dark:border-slate-700">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="font-medium text-slate-600 dark:text-slate-300" title="The unfilled track represents lots outside the status filters shown.">
+            Field area by status
           </span>
-          <span className="rounded-md bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 px-2 py-0.5 text-[11px] tabular-nums font-bold text-slate-900 dark:text-white">
-            {metrics.totalHa.toFixed(2)} ha
+          <span className="whitespace-nowrap font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+            {isInitialLoading ? '—' : AREA_FORMAT.format(metrics.totalHa)} ha
           </span>
         </div>
 
-        <div className="flex-1 min-w-[160px] sm:min-w-[200px] h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex p-0.5 gap-0.5 border border-slate-200/60 dark:border-slate-700/60">
+        <div role="group" aria-label="Share of field area by status" className="flex h-3.5 min-w-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
           {metrics.byStatus.map((stat) => {
             if (stat.ha <= 0) return null;
-            const isSelected = statusFilter === stat.key;
+            const details = stat.label + ', ' + AREA_FORMAT.format(stat.ha) + ' ha, ' + formatShare(stat.pct) + ' of field area';
             return (
               <button
                 key={stat.key}
                 type="button"
+                aria-label={details}
+                aria-pressed={statusFilter === stat.key}
+                disabled={!canSelectStatus}
                 onClick={() => handleCardClick(stat.key)}
                 {...hoverProps(stat.key)}
-                style={{ width: `${Math.max(stat.pct, 2)}%` }}
-                title={`${stat.label}: ${stat.count} lot(s) • ${stat.ha.toFixed(2)} ha (${stat.pct.toFixed(1)}%)`}
+                style={{ width: stat.pct + '%' }}
+                title={details}
                 className={
-                  'h-full first:rounded-l-full last:rounded-r-full transition-all cursor-pointer ' +
-                  stat.barClass +
-                  (isSelected ? ' ring-1 ring-offset-1 ring-slate-900' : '')
+                  'relative h-full min-w-0 enabled:cursor-pointer ' + FILTER_FOCUS + ' ' + stat.dotClass +
+                  (hoveredKey === stat.key || statusFilter === stat.key ? ' ring-1 ring-inset ring-slate-900/70 dark:ring-slate-100/80' : '')
                 }
               />
             );
           })}
         </div>
 
-        <div className="w-full lg:w-auto lg:shrink-0 lg:min-w-[230px] flex items-center lg:justify-end text-[11px] tabular-nums">
-          {hoveredSegment ? (
-            <div className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-800 text-white font-medium animate-drawer-item">
-              <span
-                className={'w-2 h-2 rounded-full ' + hoveredSegment.dotClass}
-              />
-              <span className="font-bold">{hoveredSegment.shortLabel}:</span>
-              <span>{hoveredSegment.count} lots</span>
-              <span>•</span>
-              <span className="text-emerald-300 font-bold">
-                {hoveredSegment.ha.toFixed(2)} ha
+        <div className="flex flex-wrap items-center gap-x-0.5 md:col-span-2 lg:col-span-1">
+          {metrics.byStatus.map((stat) => (
+            <button
+              key={stat.key}
+              type="button"
+              aria-pressed={statusFilter === stat.key}
+              disabled={!canSelectStatus}
+              onClick={() => handleCardClick(stat.key)}
+              {...hoverProps(stat.key)}
+              className={
+                'relative inline-flex min-h-7 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] font-medium enabled:cursor-pointer motion-safe:transition-colors ' +
+                FILTER_FOCUS + ' ' +
+                (statusFilter === stat.key
+                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
+                  : 'text-slate-600 enabled:hover:bg-slate-100 dark:text-slate-300 dark:enabled:hover:bg-slate-800')
+              }
+            >
+              <span aria-hidden="true" className={'size-1.5 shrink-0 rounded-full ' + stat.dotClass} />
+              {stat.shortLabel}
+              <span className="tabular-nums">
+                {isInitialLoading ? '—' : formatShare(stat.pct)}
+                <span className="sr-only"> of field area</span>
               </span>
-            </div>
-          ) : (
-            <div className="w-full grid grid-cols-2 gap-x-3 gap-y-0.5 sm:flex sm:flex-wrap sm:items-center sm:gap-y-1 sm:w-auto text-slate-500 dark:text-slate-400">
-              {metrics.byStatus.map((stat) => (
-                <button
-                  key={stat.key}
-                  type="button"
-                  onClick={() => handleCardClick(stat.key)}
-                  {...hoverProps(stat.key)}
-                  className="inline-flex items-center gap-1 py-1.5 sm:py-0 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                >
-                  <span
-                    className={'w-2 h-2 rounded-full ' + stat.dotClass}
-                  />
-                  <span className="font-medium">{stat.shortLabel}</span>
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({Math.round(stat.pct)}%)
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+            </button>
+          ))}
         </div>
       </div>
     </section>

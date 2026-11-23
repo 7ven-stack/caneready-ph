@@ -2,27 +2,30 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 
-export default function AnalyticsSelect({ label, value, options, onChange, className = '' }) {
+export default function AnalyticsSelect({ label, value, options, onChange, overlayRef, className = '', disabled = false }) {
   const id = useId();
   const trigger = useRef(null);
   const list = useRef(null);
   const [position, setPosition] = useState(null);
-  const isOpen = position !== null;
+  const isOpen = position !== null && !disabled;
   const selected = options.find((option) => option.value === value);
 
   const open = () => {
+    const overlay = overlayRef.current?.getBoundingClientRect();
+    if (!overlay) return;
     const bounds = trigger.current.getBoundingClientRect();
     const edge = 8;
     const gap = 6;
-    const width = Math.min(Math.max(160, bounds.width), window.innerWidth - 2 * edge);
-    const below = window.innerHeight - bounds.bottom - gap - edge;
-    const above = bounds.top - gap - edge;
+    const width = Math.max(bounds.width, Math.min(160, overlay.width - 2 * edge));
+    const below = overlay.bottom - bounds.bottom - gap - edge;
+    const above = bounds.top - overlay.top - gap - edge;
     const opensUp = below < Math.min(248, options.length * 44 + 8) && above > below;
     setPosition({
       width,
-      left: Math.max(edge, Math.min(bounds.left, window.innerWidth - width - edge)),
-      maxHeight: Math.min(248, opensUp ? above : below),
-      ...(opensUp ? { bottom: window.innerHeight - bounds.top + gap } : { top: bounds.bottom + gap }),
+      minWidth: bounds.width,
+      left: Math.max(0, Math.min(bounds.left - overlay.left, overlay.width - width - edge)),
+      maxHeight: Math.max(0, Math.min(248, opensUp ? above : below)),
+      ...(opensUp ? { bottom: overlay.bottom - bounds.top + gap } : { top: bounds.bottom - overlay.top + gap }),
     });
   };
 
@@ -30,6 +33,10 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
     setPosition(null);
     trigger.current?.focus({ preventScroll: true });
   };
+
+  useEffect(() => {
+    if (disabled) setPosition(null);
+  }, [disabled]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,8 +87,13 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
     else return;
 
     event.preventDefault();
-    items[nextIndex]?.focus({ preventScroll: true });
-    items[nextIndex]?.scrollIntoView({ block: 'nearest' });
+    const option = items[nextIndex];
+    if (!option) return;
+    option.focus({ preventScroll: true });
+    const optionBounds = option.getBoundingClientRect();
+    const popupBounds = list.current.getBoundingClientRect();
+    if (optionBounds.top < popupBounds.top) list.current.scrollTop += optionBounds.top - popupBounds.top;
+    if (optionBounds.bottom > popupBounds.bottom) list.current.scrollTop += optionBounds.bottom - popupBounds.bottom;
   };
 
   return (
@@ -89,6 +101,8 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
       <button
         ref={trigger}
         type="button"
+        disabled={disabled}
+        title={selected?.label}
         aria-label={label + ': ' + (selected?.label ?? '')}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
@@ -100,10 +114,10 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
             open();
           }
         }}
-        className={'inline-flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-3 text-left text-sm font-medium text-slate-800 hover:border-emerald-500/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 aria-expanded:border-emerald-600 aria-expanded:ring-2 aria-expanded:ring-emerald-600/15 sm:min-h-9 sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ' + className}
+        className={'planter-analytics-select planter-analytics-control planter-analytics-focus inline-flex min-h-11 min-w-0 items-center justify-between gap-2 border px-3 text-left font-medium sm:min-h-9 ' + className}
       >
-        <span className="truncate">{selected?.label}</span>
-        <ChevronDown aria-hidden="true" className={'h-4 w-4 shrink-0 text-slate-500 ' + (isOpen ? 'rotate-180' : '')} />
+        <span className="min-w-0 truncate">{selected?.label}</span>
+        <ChevronDown aria-hidden="true" className={'h-4 w-4 shrink-0 planter-analytics-muted ' + (isOpen ? 'rotate-180' : '')} />
       </button>
       {isOpen && createPortal(
         <div
@@ -113,7 +127,7 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
           aria-label={label}
           style={position}
           onKeyDown={handleListKeyDown}
-          className="fixed z-[100] overflow-y-auto overscroll-contain rounded-xl border border-stone-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          className="planter-analytics-popup absolute overflow-y-auto overscroll-contain border shadow-lg"
         >
           {options.map((option) => {
             const active = option.value === value;
@@ -128,9 +142,9 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
                   onChange(option.value);
                   closeAndFocus();
                 }}
-                className={'flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 sm:text-xs ' + (active
-                  ? 'bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                  : 'text-slate-700 hover:bg-stone-100 dark:text-slate-200 dark:hover:bg-slate-800')}
+                className={'planter-analytics-option planter-analytics-focus flex min-h-11 w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-sm sm:min-h-10 ' + (active
+                  ? 'planter-analytics-selected planter-analytics-accent font-semibold'
+                  : 'planter-analytics-hover')}
               >
                 <span className="min-w-0 break-words">{option.label}</span>
                 {active && <Check aria-hidden="true" className="h-4 w-4 shrink-0" />}
@@ -138,7 +152,7 @@ export default function AnalyticsSelect({ label, value, options, onChange, class
             );
           })}
         </div>,
-        document.body
+        overlayRef.current
       )}
     </>
   );

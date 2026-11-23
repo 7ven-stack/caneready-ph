@@ -32,7 +32,7 @@ function boundaryXml(ring, isHole = false) {
     const [nextLng, nextLat] = coordinates[(index + 1) % coordinates.length];
     return area + (lng - firstLng) * (nextLat - firstLat) - (nextLng - firstLng) * (lat - firstLat);
   }, 0);
-  if (signedArea === 0) throw new Error('A parcel boundary has no area.');
+  if (Math.abs(signedArea) < 1e-20) throw new Error('A parcel boundary has no area.');
   if ((signedArea > 0) === isHole) coordinates.reverse();
 
   const tuples = [...coordinates, coordinates[0]].map((point) => point.join(',')).join(' ');

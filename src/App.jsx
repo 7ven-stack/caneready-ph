@@ -7,6 +7,7 @@ import {
   computeCentroidLatLng,
   describeHarvestPlan,
   getHarvestDay,
+  isPartiallyHarvested,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -29,6 +30,7 @@ import {
   mergeFarmLotsWithCuts,
 } from './services/lotService';
 import Navbar from './components/Navbar';
+import ErrorBoundary from './components/ErrorBoundary';
 import KpiStrip from './components/KpiStrip';
 import NeedsAttentionPanel from './components/NeedsAttentionPanel';
 import FilterToolbar from './components/FilterToolbar';
@@ -43,6 +45,33 @@ const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
 const GisAdvancedTools = lazy(loadGisTools);
 const EMPTY_MAP_LOTS = [];
+
+function MapLoadBoundary({ children, toolsOnly = false }) {
+  return (
+    <ErrorBoundary fallback={
+      <div
+        role="alert"
+        className={
+          'flex flex-wrap items-center justify-center gap-3 border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ' +
+          (toolsOnly ? 'border-t' : 'm-auto rounded-xl border')
+        }
+      >
+        <p>{toolsOnly ? 'The advanced map tools couldn’t load.' : 'The map couldn’t load.'}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="min-h-11 rounded-md bg-emerald-700 px-3 py-2 font-semibold text-emerald-50 hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+        >
+          Reload app
+        </button>
+      </div>
+    }>
+      <Suspense fallback={toolsOnly ? null : <div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
+        {children}
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 
 export default function App({ session, user, isReadOnly = false }) {
   const [storageScope] = useState(getLotStorageScope);
@@ -349,8 +378,8 @@ export default function App({ session, user, isReadOnly = false }) {
     const q = searchQuery.toLowerCase();
     return lots
       .filter((lot) => {
-        const matchesStatus =
-          statusFilter === 'ALL' || lot.status === statusFilter;
+        const matchesStatus = statusFilter === 'ALL' ||
+          (statusFilter === 'Partially Harvested' ? isPartiallyHarvested(lot) : lot.status === statusFilter);
         const matchesCity = cityFilter === 'ALL' || lot.city === cityFilter;
         const matchesAssoc =
           associationFilter === 'ALL' || lot.association === associationFilter;
@@ -1475,7 +1504,7 @@ export default function App({ session, user, isReadOnly = false }) {
             );
           })()}
 
-          <Suspense fallback={<div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
+          <MapLoadBoundary>
             <ParcelMapView
               isActive={viewMode === 'map'}
               lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
@@ -1506,7 +1535,7 @@ export default function App({ session, user, isReadOnly = false }) {
               onQuickAddLot={handleAddLot}
               onBatchAddLots={handleBatchAddLots}
             />
-          </Suspense>
+          </MapLoadBoundary>
         </main>
       )}
 
@@ -1617,7 +1646,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
       
       {!isReadOnly && viewMode === 'map' && hasGeometry && (
-        <Suspense fallback={null}>
+        <MapLoadBoundary toolsOnly>
           <GisAdvancedTools
             lots={evaluatedLots}
             selectedLot={gisSelectedLot}
@@ -1626,7 +1655,7 @@ export default function App({ session, user, isReadOnly = false }) {
             onLotsUpdated={syncLots}
             onSelectLot={gisSelectLot}
           />
-        </Suspense>
+        </MapLoadBoundary>
       )}
       {!isReadOnly && isNewLotModalOpen && <RegisterLotModal
         isOpen

@@ -1885,8 +1885,9 @@ export default React.memo(function ParcelMapView({
   const todayHighlight = mappingHighlight?.day === mappingDay ? mappingHighlight : null;
   const highlightedLots = useMemo(() => {
     if (!todayHighlight) return null;
-    if (todayHighlight.planterKey === null) return todaysMapping.mappedLots;
-    return todaysMapping.planters.find(({ key }) => key === todayHighlight.planterKey)?.mappedLots ?? null;
+    if (todayHighlight.lotId === null) return todaysMapping.mappedLots;
+    const lot = todaysMapping.mappedLots.find(({ id }) => id === todayHighlight.lotId);
+    return lot ? [lot] : null;
   }, [todayHighlight, todaysMapping]);
   const canUseTodayMapping = isActive && !boundaryStatus && !isMergeMode && !isSplittingPlot && !isPickingReportPlots && mapMode === 'view';
   selectionRef.current = {
@@ -4209,9 +4210,9 @@ export default React.memo(function ParcelMapView({
     todayMappingButtonRef.current?.focus({ preventScroll: true });
   };
 
-  const highlightTodayMapping = (planterKey, mappedLots) => {
+  const highlightTodayMapping = (lotId, mappedLots) => {
     if (!mappedLots.length) return;
-    setMappingHighlight({ day: mappingDay, planterKey });
+    setMappingHighlight({ day: mappingDay, lotId });
     const panelWidth = todayMappingPanelRef.current?.offsetWidth ?? 0;
     const availableWidth = (mapViewportRef.current?.clientWidth ?? 0) - (leftInsetRef.current || 0) - panelWidth;
     const keepPanelOpen = isDesktop && availableWidth >= 270;

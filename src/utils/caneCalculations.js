@@ -1,4 +1,4 @@
-﻿export const DEFAULT_YIELD_TC_HA = 75;
+export const DEFAULT_YIELD_TC_HA = 75;
 
 export const PLANTER_ASSOCIATIONS = [
   'AHSSI',
@@ -580,6 +580,14 @@ export function getCanonicalStatusBucket(
   return 'No Date Set';
 }
 
+export function isPartiallyHarvested(lot) {
+  const progress = Number(lot.harvestProgress);
+  if (lot.status === 'Fully Harvested' || lot.harvestTracker?.state === 'completed' || progress >= 100) {
+    return false;
+  }
+  return progress > 0 || lot.status === 'Partially Harvested';
+}
+
 export function computeCentroidLatLng(lotOrCoords) {
   const coords = Array.isArray(lotOrCoords)
     ? lotOrCoords
@@ -625,6 +633,7 @@ export function getParcelInteriorPoint(ring) {
 
   // A scanline between vertex latitudes avoids vertices and horizontal edges.
   const latitudes = [...new Set(ring.map(([lat]) => lat))].sort((a, b) => a - b);
+  if (latitudes.length < 2) return null;
   const mid = Math.floor(latitudes.length / 2);
   const latitude = (latitudes[mid - 1] + latitudes[mid]) / 2;
   const crossings = [];
@@ -692,7 +701,10 @@ export function sumParcelAreaHa(parcels) {
 
 export function computeCropAgeMonths(plantingDate, fallbackMonths = 11) {
   if (!plantingDate) return Number(fallbackMonths) || 11;
-  const start = new Date(plantingDate);
+  const parts = String(plantingDate).split('-').map(Number);
+  const start = parts.length === 3 && parts.every(Number.isFinite)
+    ? new Date(parts[0], parts[1] - 1, parts[2])
+    : new Date(plantingDate);
   if (Number.isNaN(start.getTime())) return Number(fallbackMonths) || 11;
   const now = new Date();
   const diffMonths =
