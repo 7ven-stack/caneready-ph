@@ -14,6 +14,9 @@ import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import { createFallbackApi, validateFallbackLots } from './fallbackApi.js';
 import { sameStoredValue, getPendingChanges, classifyPendingError } from '../utils/pendingSync.js';
 import { sendToTerminal } from '../utils/terminalLogger.js';
+import { DEFAULT_MILLING_DESTINATION, normalizeMillingDestination } from '../utils/millingDestination.js';
+
+export { MILLING_DESTINATIONS } from '../utils/millingDestination.js';
 
 const fetchWithTimeout = createFallbackApi({
   origin: globalThis.location?.origin,
@@ -28,7 +31,6 @@ const HOLES_KEY = 'caneready_holes_v1';
 const ORIG_COORDS_KEY = 'caneready_orig_coords_v1';
 const ABSORBED_IDS_KEY = 'caneready_absorbed_lot_ids_v1';
 const KNOWN_DB_IDS_KEY = 'caneready_known_db_ids_v1';
-export const MILLING_DESTINATIONS = ['HPCO', 'VMC', 'First Farmers'];
 const LOT_SUMMARY_COLUMNS = [
   'id', 'hacienda', 'planter', 'sector', 'variety', 'crop_class', 'area_ha',
   'expected_tc_ha', 'planting_date', 'crop_age_months', 'label_pos', 'dispatch', 'harvest_entries', 'row_version', 'created_at',
@@ -666,10 +668,19 @@ export async function fetchSavedLotRegistration(id, signal) {
   };
 }
 
+export function getFarmLotCreateMetadata(lot) {
+  const raw = lot.label_pos ?? lot.labelPos;
+  const parsed = typeof raw === 'string' ? safeJsonParse(raw, null) : raw;
+  const labelPos = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  const name = normalizeMillingDestination(lot.millingDestination ?? labelPos.milling_destination);
+  return { labelPos, millingDestination: name === '' ? DEFAULT_MILLING_DESTINATION : name };
+}
+
 export async function createFarmLot(newLot, client = supabase) {
   const scope = getLotStorageScope();
-  const { millingDestination, projectType: currentProjectMode, ...registration } = newLot;
-  const destination = MILLING_DESTINATIONS.includes(millingDestination) ? millingDestination : 'HPCO';
+  const { millingDestination, labelPos, label_pos, projectType: currentProjectMode, ...registration } = newLot;
+  const { labelPos: existingLabelPos, millingDestination: destination } = getFarmLotCreateMetadata(newLot);
+  if (destination === null) return { ok: false, error: 'Enter a milling destination of 60 characters or fewer.' };
   let supabaseError = null;
   const todayIso = new Date().toISOString().split('T')[0];
   let finalId = nextAvailableLotId(newLot.id);
@@ -683,13 +694,14 @@ export async function createFarmLot(newLot, client = supabase) {
     contactNumber: newLot.contactNumber || '',
     association: newLot.association || 'APSSI',
     project_type: currentProjectMode || 'harvest',
-    milling_destination: destination,
     barangay: newLot.barangay || '',
     city: newLot.city || 'Silay City',
     tonsNetCane: toOptionalNumber(newLot.tonsNetCane),
     lkgTc: toOptionalNumber(newLot.lkgTc),
     harvestEntries: normalizedEntries,
     ...(normalizedMulti ? { multiCoordinates: normalizedMulti } : {}),
+    ...existingLabelPos,
+    milling_destination: destination,
   };
 
   const dispatchPayload = {
@@ -790,7 +802,7 @@ export async function createFarmLot(newLot, client = supabase) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...registration, id: finalId,
-        labelPos: { ...registration.labelPos, milling_destination: destination } }),
+        labelPos: { ...existingLabelPos, milling_destination: destination } }),
     });
     if (res.ok) {
       if (scope === getLotStorageScope()) saveKnownDbLotIds([finalId]);

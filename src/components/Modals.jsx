@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { ChevronDown, X, MapPin, Lock, LoaderCircle } from 'lucide-react';
+import { Check, ChevronDown, X, MapPin, Lock, LoaderCircle } from 'lucide-react';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HaciendaCombobox from './HaciendaCombobox.jsx';
 import {
@@ -9,9 +9,12 @@ import {
   sanitizeContactNumber,
   PLANTER_ASSOCIATIONS as ASSOCIATION_NAMES,
 } from '../utils/caneCalculations';
-import { fetchSavedLotRegistration, getAllKnownLotIds, MILLING_DESTINATIONS } from '../services/lotService';
+import { fetchSavedLotRegistration, getAllKnownLotIds } from '../services/lotService';
 import { findSavedLotMatches } from '../utils/savedLotMatches.js';
 import { buildHaciendaDirectory, haciendaKey, matchParcelLocation } from '../utils/parcelLocation.js';
+import {
+  DEFAULT_MILLING_DESTINATION, MILLING_DESTINATIONS, MILLING_DESTINATION_MAX_LENGTH, normalizeMillingDestination,
+} from '../utils/millingDestination.js';
 
 // Built from the single list in caneCalculations.js so both stay in sync.
 export const PLANTER_ASSOCIATIONS = ASSOCIATION_NAMES.map((name) => ({
@@ -263,6 +266,8 @@ function RegistrationPlanterCombobox({ value, options, onChange, onSelect }) {
   const active = results.findIndex(({ key }) => key === activeKey);
   const hasResults = open && results.length > 0;
   const expanded = Boolean(hasResults && position);
+  const feedback = similar ? 'Similar name found. Choose it or keep your name.' :
+    query && !results.length ? 'No match. You can register with this name.' : '';
 
   useLayoutEffect(() => {
     if (!hasResults) return;
@@ -335,6 +340,7 @@ function RegistrationPlanterCombobox({ value, options, onChange, onSelect }) {
         id="register-planter" type="text" role="combobox" aria-autocomplete="list"
         aria-expanded={expanded} aria-controls={expanded ? 'register-planter-results' : undefined}
         aria-activedescendant={expanded && active >= 0 ? 'register-planter-option-' + active : undefined}
+        aria-describedby={feedback ? 'register-planter-feedback' : undefined}
         autoComplete="off" autoFocus required value={value} title={value || undefined}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={close}
         onChange={(event) => {
@@ -360,7 +366,9 @@ function RegistrationPlanterCombobox({ value, options, onChange, onSelect }) {
         }}
         placeholder="Search or enter a name" className={REGISTRATION_CONTROL}
       />
-      {similar && <p role="status" className="mt-1.5 text-slate-600 dark:text-slate-300">Similar name found. Choose it or keep your name.</p>}
+      <p id="register-planter-feedback" aria-live="polite" className={feedback ? 'mt-1.5 text-sm text-slate-600 dark:text-slate-300' : 'sr-only'}>
+        {feedback}
+      </p>
       {expanded && (
         <ul ref={list} id="register-planter-results" role="listbox" aria-label="Saved planters"
           style={{ maxHeight: position.maxHeight }}
@@ -376,11 +384,6 @@ function RegistrationPlanterCombobox({ value, options, onChange, onSelect }) {
             </li>
           ))}
         </ul>
-      )}
-      {(open || query) && results.length === 0 && (
-        <p role="status" className="mt-1.5 text-slate-600 dark:text-slate-300">
-          {query && options.length ? 'No match. You can register with this name.' : 'Enter the planter’s name to continue.'}
-        </p>
       )}
     </div>
   );
@@ -417,28 +420,23 @@ function RegistrationContactInput({ value, onChange }) {
 const REGISTRATION_LOCATION_FIELDS = ['hacienda', 'barangay', 'city'];
 const REGISTRATION_CONTROL = INPUT_CLASS + ' min-h-11 text-base sm:text-sm';
 const REGISTRATION_HEADING = 'text-base font-bold text-slate-900 dark:text-slate-100';
-const REGISTRATION_LINK = 'inline-flex min-h-11 items-center rounded px-1 text-left font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-300';
+const REGISTRATION_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:focus-visible:outline-emerald-300';
+const REGISTRATION_ACTION = 'inline-flex min-h-11 max-w-full items-center rounded-lg px-3 text-left text-sm font-semibold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950 ' + REGISTRATION_FOCUS;
+const REGISTRATION_DIVIDER = 'space-y-3 border-t border-slate-200 pt-4 dark:border-slate-700';
 
 function RegistrationChoice({ id, label, value, options, onChange, maxLength }) {
   const [manual, setManual] = useState(false);
+  const field = useRef(null);
   return (
     <div className="min-w-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <label htmlFor={id} className={LABEL_CLASS}>{label}</label>
-        <button type="button" aria-controls={id}
-          aria-label={manual ? 'Use the ' + label.toLowerCase() + ' list' : 'Enter ' + label.toLowerCase() + ' manually'}
-          onClick={() => setManual(!manual)}
-          className={REGISTRATION_LINK}>
-          {manual ? 'Use list' : 'Enter manually'}
-        </button>
-      </div>
+      <label htmlFor={id} className={LABEL_CLASS}>{label} *</label>
       {manual ? (
-        <input id={id} type="text" autoFocus required maxLength={maxLength} pattern={'.*\\S.*'}
+        <input ref={field} id={id} type="text" required maxLength={maxLength} pattern={'.*\\S.*'}
           title="Enter a name" value={value} onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => onChange(event.target.value)} className={REGISTRATION_CONTROL} />
       ) : (
         <div className="relative">
-          <select id={id} required value={value} onChange={(event) => onChange(event.target.value)}
+          <select ref={field} id={id} required value={value} onChange={(event) => onChange(event.target.value)}
             className={REGISTRATION_CONTROL + ' appearance-none pr-8 font-semibold'}>
             {!options.some((option) => option.value === value) && <option value={value}>{value || 'Choose an option'}</option>}
             {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -446,6 +444,14 @@ function RegistrationChoice({ id, label, value, options, onChange, maxLength }) 
           <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
         </div>
       )}
+      <button type="button" aria-controls={id}
+        onClick={() => {
+          setManual(!manual);
+          requestAnimationFrame(() => field.current?.focus());
+        }}
+        className={REGISTRATION_ACTION + ' mt-0.5'}>
+        {manual ? 'Use association list' : 'Not listed? Enter manually'}
+      </button>
     </div>
   );
 }
@@ -466,7 +472,8 @@ export function RegisterLotModal({
   const [planter, setPlanter] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [association, setAssociation] = useState('APSSI');
-  const [millingDestination, setMillingDestination] = useState('HPCO');
+  const [millingDestination, setMillingDestination] = useState(DEFAULT_MILLING_DESTINATION);
+  const [manualMillName, setManualMillName] = useState(null);
   const [hacienda, setHacienda] = useState('');
   const [barangay, setBarangay] = useState('');
   const [city, setCity] = useState('');
@@ -477,6 +484,8 @@ export function RegisterLotModal({
   const [isManualLocation, setIsManualLocation] = useState(false);
   const [hasAutoLocation, setHasAutoLocation] = useState(false);
   const [locationMatch, setLocationMatch] = useState(null);
+  const [locationLookupError, setLocationLookupError] = useState(false);
+  const [locationRetry, setLocationRetry] = useState(0);
   const badge = locationBadge(locationMatch);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [savedLot, setSavedLot] = useState(initialSavedLot);
@@ -502,25 +511,32 @@ export function RegisterLotModal({
   const locationLocked = Boolean(savedId) || !isManualLocation;
   const showLocationSummary = !savedId && !isManualLocation && hasAutoLocation;
   const candidates = locationMatch?.candidates ?? [];
-  const showHaciendaField = savedId || isManualLocation || showHaciendaSearch || candidates.length === 0;
+  const showHaciendaField = savedId || isManualLocation || showHaciendaSearch || (!showLocationSummary && candidates.length === 0);
   const validCoordinates = Boolean(latitude && longitude) && Number.isFinite(Number(latitude))
     && Number.isFinite(Number(longitude)) && Math.abs(Number(latitude)) <= 90 && Math.abs(Number(longitude)) <= 180;
   const validArea = Number.isFinite(Number(areaHa)) && Number(areaHa) >= 0.1;
   const contactDigits = registrationPhoneDigits(contactNumber);
   const contactIsMobile = /^09\d{9}$/.test(contactDigits);
-  const invalidDetails = !validRegistrationPhone(contactNumber) || !association.trim()
-    || !MILLING_DESTINATIONS.includes(millingDestination);
+  const normalizedMill = normalizeMillingDestination(manualMillName ?? millingDestination);
+  const millError = normalizedMill === ''
+    ? 'Enter a milling destination.'
+    : normalizedMill === null ? `Use ${MILLING_DESTINATION_MAX_LENGTH} characters or fewer for the milling destination.` : '';
+  const invalidDetails = !validRegistrationPhone(contactNumber) || !association.trim();
   const detailsNeedAttention = invalidDetails || (/^09/.test(contactDigits) && !contactIsMobile);
   const detailsVisible = !selectedPlanter || showDetails || detailsNeedAttention;
   const coordinateFieldsVisible = showCoordinates || !validCoordinates;
   const disabledReason = savedId || isSubmitting ? '' :
     !planter.trim() ? 'Enter a planter name to continue.' :
-    (!isManualLocation && !hasAutoLocation) || ![hacienda, barangay, city].every((value) => value.trim())
-      ? 'Choose a hacienda or complete the location.' :
+    !isManualLocation && (!hasAutoLocation || ![hacienda, barangay, city].every((value) => value.trim()))
+      ? 'Select a hacienda to continue.' :
+    !hacienda.trim() ? 'Enter the hacienda name.' :
+    !barangay.trim() || !city.trim() ? 'Enter ' + [!barangay.trim() && 'the barangay', !city.trim() && 'the city or municipality'].filter(Boolean).join(' and ') + '.' :
     !validCoordinates ? 'Enter valid coordinates to continue.' :
     !validArea ? 'Enter an area of at least 0.1 ha.' :
     !lotId.trim() ? 'Enter a lot ID to continue.' :
-    invalidDetails ? 'Review the planter details to continue.' : '';
+    !validRegistrationPhone(contactNumber) ? 'Enter one contact number or leave it blank.' :
+    !association.trim() ? 'Enter or select an association.' :
+    millError;
   const linkedPlanter = lookup?.lot;
   const planterOptions = useMemo(() => savedId ? [] : getRegistrationPlanters(existingLots), [existingLots, savedId]);
   const matches = useMemo(() => {
@@ -548,6 +564,7 @@ export function RegisterLotModal({
     setHasAutoLocation(false);
     setLotId(generateNextLotId('', existingLots));
     setLocationMatch(null);
+    setLocationLookupError(false);
     setShowCoordinates(initialLatitude == null && !interior);
     setShowPlotFields(false);
     setShowHaciendaSearch(false);
@@ -558,7 +575,8 @@ export function RegisterLotModal({
     if (!dirty.current.has('contact')) setContactNumber(source?.contactNumber === 'Not provided' ? '' : source?.contactNumber ?? '');
     if (!dirty.current.has('association')) setAssociation(source?.association || 'APSSI');
     if (!dirty.current.has('millingDestination')) {
-      setMillingDestination(MILLING_DESTINATIONS.includes(source?.millingDestination) ? source.millingDestination : 'HPCO');
+      setMillingDestination(source?.millingDestination || DEFAULT_MILLING_DESTINATION);
+      setManualMillName(null);
     }
   }
 
@@ -571,7 +589,14 @@ export function RegisterLotModal({
     setPlanter(name);
     setContactNumber(sanitizeContactNumber(lot.contactNumber));
     setAssociation(lot.association?.trim() || 'APSSI');
-    setMillingDestination(MILLING_DESTINATIONS.includes(lot.millingDestination) ? lot.millingDestination : 'HPCO');
+    const mill = normalizeMillingDestination(lot.millingDestination);
+    const destination = mill === '' ? DEFAULT_MILLING_DESTINATION : mill;
+    if (MILLING_DESTINATIONS.includes(destination)) {
+      setMillingDestination(destination);
+      setManualMillName(null);
+    } else {
+      setManualMillName(destination ?? lot.millingDestination);
+    }
   }
 
   useEffect(() => {
@@ -620,7 +645,10 @@ export function RegisterLotModal({
       setSelectedPlanter(null);
       if (!dirty.current.has('contact')) setContactNumber('');
       if (!dirty.current.has('association')) setAssociation('APSSI');
-      if (!dirty.current.has('millingDestination')) setMillingDestination('HPCO');
+      if (!dirty.current.has('millingDestination')) {
+        setMillingDestination(DEFAULT_MILLING_DESTINATION);
+        setManualMillName(null);
+      }
     }
     setPlanter(value);
   }
@@ -702,6 +730,7 @@ export function RegisterLotModal({
   function stopLocationLookup() {
     geoRequest.current?.abort();
     setLocationMatch(null);
+    setLocationLookupError(false);
   }
 
   useEffect(() => {
@@ -709,6 +738,7 @@ export function RegisterLotModal({
     const point = [Number(latitude), Number(longitude)];
     if (!latitude || !longitude || !point.every(Number.isFinite) ||
       Math.abs(point[0]) > 90 || Math.abs(point[1]) > 180) return;
+    setLocationLookupError(false);
     if (!hasLotGeometry || (boundary && !interior)) {
       setLocationMatch({ tier: 'unverified' });
       return;
@@ -737,16 +767,20 @@ export function RegisterLotModal({
         const city = address?.city || address?.town || address?.municipality || '';
         const barangay = address?.suburb || address?.village || address?.neighbourhood || address?.hamlet || '';
         applyLocation({ hacienda: '', city, barangay: barangay && !/^brgy\b/i.test(barangay) ? `Brgy. ${barangay}` : barangay });
+        setLocationLookupError(!response.ok);
         setLocationMatch({ tier: city || barangay ? 'geocoded' : 'unverified' });
       } catch {
-        if (!request.signal.aborted) setLocationMatch({ tier: 'unverified' });
+        if (!request.signal.aborted) {
+          setLocationLookupError(true);
+          setLocationMatch({ tier: 'unverified' });
+        }
       }
     }, 500);
     return () => {
       clearTimeout(timer);
       request.abort();
     };
-  }, [isOpen, savedId, isManualLocation, latitude, longitude, boundary, interior, existingLots, hasLotGeometry]);
+  }, [isOpen, savedId, isManualLocation, latitude, longitude, boundary, interior, existingLots, hasLotGeometry, locationRetry]);
 
   const handleCoordChange = (newLat, newLng) => {
     stopLocationLookup();
@@ -797,11 +831,40 @@ export function RegisterLotModal({
     setCity(value);
     if (!dirty.current.has('lotId')) setLotId(generateNextLotId(value, existingLots));
   };
+
+  function focusRegistrationField(id, fallbackId) {
+    requestAnimationFrame(() => {
+      const target = dialog.current?.querySelector('#' + id)
+        ?? (fallbackId && dialog.current?.querySelector('#' + fallbackId));
+      target?.focus();
+    });
+  }
+
+  function handleRegistrationKeyDown(event) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isSubmitting && !newLotSaving.current) onClose();
+    }
+    if (event.key !== 'Tab') return;
+
+    const tabbable = [...event.currentTarget.querySelectorAll('button, input, select, a[href], [tabindex]')]
+      .filter((element) => element.tabIndex >= 0 && !element.matches(':disabled')
+        && (element.type !== 'radio' || element.checked) && element.getClientRects().length > 0);
+    const target = event.shiftKey ? tabbable.at(-1) : tabbable[0];
+    const edge = event.shiftKey ? tabbable[0] : tabbable.at(-1);
+    if (target && (document.activeElement === edge || document.activeElement === event.currentTarget)) {
+      event.preventDefault();
+      target.focus();
+    }
+  }
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isSubmitting || (!savedId && newLotSaving.current) || !planter.trim()) return;
+    if (isSubmitting || (!savedId && (newLotSaving.current || millError)) || !planter.trim()) return;
     if (!savedId) newLotSaving.current = true;
 
     setIsSubmitting(true);
@@ -811,7 +874,7 @@ export function RegisterLotModal({
         planter: planter.trim(),
         contactNumber: contactNumber.trim() || 'Not provided',
         association,
-        millingDestination,
+        millingDestination: savedId ? millingDestination : normalizedMill,
       };
       if (savedId) {
         const result = await onSaveSavedLot(savedId, planterDetails);
@@ -926,32 +989,61 @@ export function RegisterLotModal({
           options={PLANTER_ASSOCIATIONS} maxLength={160}
           onChange={(value) => { dirty.current.add('association'); setAssociation(value); }} />
       )}
-
-      {savedId ? <div>
+    </>
+  );
+  const millingField = savedId ? (
+    <div>
         <label htmlFor="register-milling-destination" className={LABEL_CLASS}>Milling Destination *</label>
         <select id="register-milling-destination" required value={millingDestination}
           onChange={(e) => { dirty.current.add('millingDestination'); setMillingDestination(e.target.value); }}
           className={`${INPUT_CLASS} font-semibold`}>
+          {!MILLING_DESTINATIONS.includes(millingDestination) && (
+            <option value={millingDestination}>{millingDestination}</option>
+          )}
           {MILLING_DESTINATIONS.map((destination) => <option key={destination} value={destination}>{destination}</option>)}
         </select>
-      </div> : (
-        <fieldset className="min-w-0 sm:col-span-2">
-          <legend className={LABEL_CLASS}>Milling destination</legend>
+      </div>
+  ) : (
+    <div className="min-w-0">
+      {manualMillName !== null ? (
+        <>
+          <label htmlFor="register-milling-destination" className={LABEL_CLASS}>Milling destination *</label>
+          <input id="register-milling-destination" type="text" required autoComplete="off" value={manualMillName}
+            placeholder="Enter mill name" className={REGISTRATION_CONTROL}
+            aria-invalid={Boolean(millError)} aria-describedby={millError ? 'register-mill-error' : undefined}
+            onChange={(event) => {
+              dirty.current.add('millingDestination');
+              setManualMillName(event.target.value);
+            }} />
+          {millError && <p id="register-mill-error" className="mt-1.5 text-sm text-rose-800 dark:text-rose-200">{millError}</p>}
+        </>
+      ) : (
+        <fieldset role="radiogroup" aria-labelledby="register-mill-label" aria-required="true" className="min-w-0">
+          <legend id="register-mill-label" className={LABEL_CLASS}>Milling destination *</legend>
           <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-950">
             {MILLING_DESTINATIONS.map((destination) => (
               <label key={destination} className="relative cursor-pointer">
-                <input type="radio" name="registration-mill" value={destination} checked={millingDestination === destination}
+                <input id={millingDestination === destination ? 'register-milling-destination' : undefined}
+                  type="radio" name="registration-mill" value={destination} checked={millingDestination === destination}
                   onChange={() => { dirty.current.add('millingDestination'); setMillingDestination(destination); }}
                   className="peer sr-only" />
-                <span className="flex min-h-11 items-center justify-center rounded-md px-1 text-center text-xs font-semibold text-slate-700 hover:bg-slate-100 peer-checked:bg-emerald-100 peer-checked:text-emerald-950 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:peer-checked:bg-emerald-950 dark:peer-checked:text-emerald-200 sm:px-2.5 sm:text-sm">
-                  {destination}
+                <span className="flex min-h-11 items-center justify-center gap-1 rounded-md px-1 text-center text-xs font-semibold text-slate-700 hover:bg-slate-100 peer-checked:bg-emerald-100 peer-checked:text-emerald-950 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-emerald-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:peer-checked:bg-emerald-950 dark:peer-checked:text-emerald-200 dark:peer-focus-visible:outline-emerald-300 sm:px-2.5 sm:text-sm">
+                  <Check aria-hidden="true" className={'size-3.5 shrink-0 ' + (millingDestination === destination ? '' : 'invisible')} />
+                  <span>{destination}</span>
                 </span>
               </label>
             ))}
           </div>
         </fieldset>
       )}
-    </>
+      <button type="button" aria-controls="register-milling-destination" className={REGISTRATION_ACTION + ' mt-0.5'}
+        onClick={() => {
+          setManualMillName(manualMillName === null ? '' : null);
+          focusRegistrationField('register-milling-destination');
+        }}>
+        {manualMillName === null ? 'Not listed? Enter manually' : 'Back to list'}
+      </button>
+    </div>
   );
 
   return (
@@ -959,21 +1051,16 @@ export function RegisterLotModal({
       (savedId ? 'items-center p-2 backdrop-blur-xs sm:p-4' :
         'items-end max-sm:bottom-auto max-sm:top-[var(--registration-top,0px)] max-sm:h-[var(--registration-height,100dvh)] sm:items-center sm:p-4')}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="register-lot-title"
-        onKeyDown={savedId ? undefined : (event) => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!isSubmitting && !newLotSaving.current) onClose();
-        }}
-        className={'relative flex w-full flex-col overflow-hidden border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ' +
-          (savedId ? 'max-h-[calc(100dvh_-_1rem)] max-w-2xl rounded-2xl border shadow-2xl sm:max-h-[calc(100dvh_-_2rem)]' :
-            'h-full sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] sm:max-w-[720px] sm:rounded-2xl sm:border')}>
+        tabIndex={savedId ? undefined : -1} onKeyDown={savedId ? undefined : handleRegistrationKeyDown}
+        className={'relative flex w-full flex-col overflow-hidden border-slate-200 dark:border-slate-800 dark:bg-slate-900 ' +
+          (savedId ? 'max-h-[calc(100dvh_-_1rem)] max-w-2xl rounded-2xl border bg-white shadow-2xl sm:max-h-[calc(100dvh_-_2rem)]' :
+            'h-full bg-slate-50 sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] sm:max-w-[720px] sm:rounded-2xl sm:border')}>
         {/* Header */}
         <div className={'flex shrink-0 justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 dark:border-slate-800 ' +
           (savedId ? 'items-start py-4' : 'items-center pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:py-3')}>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 id="register-lot-title" className="text-lg font-extrabold text-slate-900 dark:text-white">
+              <h3 id="register-lot-title" className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 Register Planter Sugarcane Lot
               </h3>
               {savedId && badge && <span role="status" className={`rounded-full px-2 py-0.5 text-xs font-semibold ${LOCATION_BADGE_STYLES[badge[1]]}`}>{badge[0]}</span>}
@@ -985,15 +1072,16 @@ export function RegisterLotModal({
             disabled={isSubmitting}
             aria-label="Close registration"
             className={savedId ? 'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100' :
-              'grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800'}
+              'grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 ' + REGISTRATION_FOCUS}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className={'flex min-h-0 flex-col ' + (savedId ? 'text-xs' : 'flex-1 text-sm')}>
+        <form onSubmit={handleSubmit} aria-busy={!savedId && isSubmitting || undefined}
+          className={'flex min-h-0 flex-col ' + (savedId ? 'text-xs' : 'flex-1 text-sm')}>
           <div ref={registrationBody} className={'min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 ' +
-            (savedId ? '' : 'flex-1 overflow-x-hidden [scroll-padding-block:0.5rem]')}>
+            (savedId ? '' : 'flex-1 overflow-x-hidden [scroll-padding-block:1rem]')}>
           {savedId ? (
             <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
               <p className="font-bold">Reusing saved lot {savedId}</p>
@@ -1049,55 +1137,120 @@ export function RegisterLotModal({
                 onChange={changeNewPlanter} onSelect={selectReturningPlanter} />}
             </div>
 
-             {savedId && planterDetailsFields}
+              {savedId && <>{planterDetailsFields}{millingField}</>}
           </div>
+          {!savedId && (
+            <>
+              {selectedPlanter?.hacienda && (
+                <p className="break-words text-sm text-slate-600 dark:text-slate-300">Details from {selectedPlanter.hacienda}</p>
+              )}
+              {!detailsVisible && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <dl className="grid min-w-0 flex-1 grid-cols-2 gap-3 break-words text-sm text-slate-800 dark:text-slate-200">
+                    <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Contact</dt><dd>{contactNumber.trim() || 'Not provided'}</dd></div>
+                    <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Association</dt><dd>{association}</dd></div>
+                  </dl>
+                  <button id="register-edit-details" type="button" className={REGISTRATION_ACTION} aria-controls="register-planter-details" aria-expanded="false"
+                    onClick={() => { setShowDetails(true); focusRegistrationField('register-contact'); }}>
+                    Edit details
+                  </button>
+                </div>
+              )}
+              <div id="register-planter-details" hidden={!detailsVisible}
+                className={detailsVisible ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : 'hidden'}>{planterDetailsFields}</div>
+              {detailsVisible && selectedPlanter && !detailsNeedAttention && (
+                <button type="button" className={REGISTRATION_ACTION} aria-controls="register-planter-details" aria-expanded="true"
+                  onClick={() => { setShowDetails(false); focusRegistrationField('register-edit-details'); }}>
+                  Hide details
+                </button>
+              )}
+            </>
+          )}
           </section>
 
-           <section className={savedId ? REGISTRATION_STEP : 'space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800'}>
+           <section className={savedId ? REGISTRATION_STEP : REGISTRATION_DIVIDER}>
            <div className={(savedId ? STEP_TITLE : '') +
              ' flex flex-wrap items-center justify-between gap-x-2 gap-y-1'}>
-            <h4 className={savedId ? undefined : REGISTRATION_HEADING}>{savedId ? '2. Field Location & Lot ID' : 'Location'}</h4>
-            {!savedId && !showLocationSummary && showHaciendaField && <button type="button" onClick={toggleManualLocation} aria-controls="register-location-fields"
-              className={REGISTRATION_LINK}>
-              {isManualLocation ? 'Use hacienda list' : 'Enter manually'}
-            </button>}
+            <h4 id={savedId ? undefined : 'register-location-heading'} tabIndex={savedId ? undefined : -1}
+              className={savedId ? undefined : REGISTRATION_HEADING}>{savedId ? '2. Field Location & Lot ID' : 'Location'}</h4>
           </div>
-          {!savedId && <div role="status" aria-live="polite" aria-atomic="true">
+          {!savedId && <div role="status" aria-live="polite" aria-atomic="true" className="empty:sr-only">
+            {locationMatch?.tier === 'external' && (
+              <p className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                <LoaderCircle className="size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                Looking up barangay and city…
+              </p>
+            )}
+            {locationLookupError && (
+              <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Location lookup failed. Search the hacienda list or enter the location manually.</p>
+            )}
+            {locationMatch?.tier === 'geocoded' && !locationLookupError && !showLocationSummary && (
+              <p className="text-sm text-slate-600 dark:text-slate-300">Address estimate available. Enter the hacienda to confirm the location.</p>
+            )}
+            {locationMatch?.tier === 'unverified' && !locationLookupError && !isManualLocation && (
+              <p className="text-sm text-slate-600 dark:text-slate-300">No hacienda suggestion. Search the list or enter the location manually.</p>
+            )}
             {locationMatch?.tier === 'border' && !showLocationSummary && (
               <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                 This plot is near a hacienda boundary. Confirm the correct location.
               </p>
             )}
           </div>}
-          {!showHaciendaField && (
-            <div className="space-y-1">
+          {!savedId && locationLookupError && (
+            <button type="button" className={REGISTRATION_ACTION} onClick={() => {
+              focusRegistrationField('register-location-heading');
+              setLocationRetry((attempt) => attempt + 1);
+            }}>Retry location lookup</button>
+          )}
+          {showLocationSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-lg bg-emerald-50 px-3 py-1 dark:bg-emerald-950">
+              <div className="flex min-w-0 flex-1 items-start gap-2 py-2">
+                <Check className="mt-0.5 size-5 shrink-0 text-emerald-800 dark:text-emerald-300" aria-hidden="true" />
+                <div className="min-w-0 break-words">
+                  <p id="register-hacienda-confirmed" className="font-semibold text-emerald-900 dark:text-emerald-100">Hacienda: {hacienda}</p>
+                  <p className="text-sm text-emerald-800 dark:text-emerald-200">{barangay}, {city}</p>
+                </div>
+              </div>
+              {!showHaciendaSearch && (
+                <button id="register-change-hacienda" type="button" className={REGISTRATION_ACTION}
+                  aria-label="Change hacienda" aria-describedby="register-hacienda-confirmed" aria-controls="register-location-fields" onClick={() => {
+                    setShowHaciendaSearch(true);
+                    focusRegistrationField('register-hacienda');
+                  }}>Change</button>
+              )}
+            </div>
+          )}
+          {!showLocationSummary && !showHaciendaField && (
+            <div className="grid gap-2">
+              <p className="font-semibold text-slate-700 dark:text-slate-200">{candidates.length === 1 ? 'Suggested hacienda' : 'Suggested haciendas'}</p>
               <div className="grid gap-2">
                 {candidates.map((candidate) => (
                   <button
                     key={candidate.key} type="button"
-                    aria-pressed={candidate.hacienda === hacienda && candidate.barangay === barangay && candidate.city === city}
                     onClick={() => {
                       geoRequest.current?.abort();
                       for (const field of REGISTRATION_LOCATION_FIELDS) dirty.current.add(field);
                       setSubmitError('');
                       applyLocation(candidate);
+                      if (candidate.hacienda && candidate.barangay && candidate.city) focusRegistrationField('register-change-hacienda');
                     }}
-                    className="min-h-11 w-full break-words rounded-lg border border-emerald-300 px-3 py-2 text-left font-semibold text-emerald-900 hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 aria-pressed:bg-emerald-100 dark:border-emerald-800 dark:text-emerald-200 dark:hover:bg-emerald-950 dark:aria-pressed:bg-emerald-950"
+                    className={'min-h-11 w-full break-words rounded-lg border border-slate-300 px-3 py-2 text-left font-semibold text-slate-800 hover:bg-emerald-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-emerald-950 ' + REGISTRATION_FOCUS}
                   >
                     <span className="block">Use {candidate.hacienda}</span>
                     {locationMatch.tier === 'border' && <span className="block text-sm font-normal">{candidate.barangay}, {candidate.city}</span>}
                   </button>
                 ))}
               </div>
-              <button type="button" className={REGISTRATION_LINK} onClick={() => {
+              <button type="button" className={REGISTRATION_ACTION + ' justify-self-start'} onClick={() => {
                 setShowHaciendaSearch(true);
-                requestAnimationFrame(() => dialog.current?.querySelector('#register-hacienda')?.focus());
+                focusRegistrationField('register-hacienda');
               }}>
                 Pick another hacienda
               </button>
             </div>
           )}
-          <div id="register-location-fields" className={savedId ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-3' : 'grid gap-3 sm:grid-cols-2'}>
+          <div id="register-location-fields" hidden={!showHaciendaField && locationLocked}
+            className={savedId ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-3' : showHaciendaField ? 'grid gap-3 sm:grid-cols-2' : 'hidden'}>
             {showHaciendaField && <div className={savedId ? undefined : 'min-w-0 sm:col-span-2'}>
               <label htmlFor="register-hacienda" className={LABEL_CLASS}>Hacienda *</label>
               {savedId || isManualLocation ? (
@@ -1113,21 +1266,24 @@ export function RegisterLotModal({
                 />
               ) : (
                 <HaciendaCombobox id="register-hacienda" value={hacienda} options={haciendaOptions}
-                  onChange={handleHaciendaChange} className={REGISTRATION_CONTROL} />
+                  aria-describedby="register-hacienda-hint" onChange={handleHaciendaChange} onSelect={(choice) => {
+                    if (!choice.barangay || !choice.city) return;
+                    setShowHaciendaSearch(false);
+                    focusRegistrationField('register-change-hacienda');
+                  }} className={REGISTRATION_CONTROL} />
+              )}
+              {!savedId && !isManualLocation && (
+                <p id="register-hacienda-hint" className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">Select a hacienda to fill in its barangay and city.</p>
+              )}
+              {!savedId && (
+                <button type="button" onClick={() => {
+                  toggleManualLocation();
+                  focusRegistrationField(isManualLocation || !hacienda.trim() ? 'register-hacienda' : 'register-barangay', 'register-change-hacienda');
+                }} aria-controls="register-location-fields" className={REGISTRATION_ACTION}>
+                  {isManualLocation ? 'Use hacienda list' : 'Enter location manually'}
+                </button>
               )}
             </div>}
-
-             {showLocationSummary && (
-               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-end text-slate-700 sm:col-span-2 dark:text-slate-200">
-                <span className="min-w-0 break-words">{barangay}, {city}</span>
-                <button type="button" aria-label="Edit barangay and city" onClick={() => {
-                  toggleManualLocation();
-                  requestAnimationFrame(() => dialog.current?.querySelector('#register-barangay')?.focus());
-                }} className={REGISTRATION_LINK}>
-                  Edit
-                </button>
-              </div>
-            )}
             {(!locationLocked || savedId) && <>
             <div>
               <label htmlFor="register-barangay" className={LABEL_CLASS}>Barangay (Brgy.) *</label>
@@ -1179,31 +1335,41 @@ export function RegisterLotModal({
             </>}
           </div>
 
-          {!savedId && showHaciendaField && !isManualLocation && !showLocationSummary && <p className="text-xs text-slate-600 dark:text-slate-300">
-            Choose a hacienda to fill its barangay and city.
-          </p>}
-
           {!savedId && (
-            <div className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800">
-              <dl className="flex flex-wrap gap-x-4 gap-y-2 break-words text-sm text-slate-700 dark:text-slate-200">
+            <div className="grid gap-x-4 gap-y-1 rounded-lg bg-slate-100 px-3 py-2 sm:grid-cols-2 dark:bg-slate-800">
+              <div className="min-w-0">
+              <dl className="grid grid-cols-2 gap-2 break-words text-sm font-medium text-slate-800 dark:text-slate-200">
                 <div><dt className="text-xs text-slate-600 dark:text-slate-300">Area</dt><dd>{areaHa ? areaHa + ' ha' : 'Incomplete'}</dd></div>
                 <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Lot ID</dt><dd>{lotId || 'Incomplete'}</dd></div>
-                <div><dt className="text-xs text-slate-600 dark:text-slate-300">Coordinates</dt><dd className="tabular-nums">
+              </dl>
+              {(validArea && lotId.trim()) && (
+                <button type="button" className={REGISTRATION_ACTION} aria-controls={showPlotFields ? 'register-plot-fields' : undefined}
+                  aria-expanded={showPlotFields} onClick={() => {
+                    setShowPlotFields(!showPlotFields);
+                    if (!showPlotFields) focusRegistrationField('register-area');
+                  }}>
+                  {showPlotFields ? 'Hide area and lot ID' : 'Edit area and lot ID'}
+                </button>
+              )}
+              </div>
+              <div className="min-w-0">
+              <dl className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                <div><dt className="text-xs text-slate-600 dark:text-slate-300">Coordinates</dt><dd className="break-words tabular-nums">
                   {validCoordinates
                     ? Math.abs(Number(latitude)).toFixed(5) + '° ' + (Number(latitude) < 0 ? 'S' : 'N') +
                       ', ' + Math.abs(Number(longitude)).toFixed(5) + '° ' + (Number(longitude) < 0 ? 'W' : 'E')
                     : 'Incomplete'}
                 </dd></div>
               </dl>
-              <div className="flex flex-wrap gap-x-3">
-                <button type="button" className={REGISTRATION_LINK} aria-controls="register-plot-fields"
-                  aria-expanded={showPlotFields || !validArea || !lotId.trim()} onClick={() => setShowPlotFields(!showPlotFields)}>
-                  {showPlotFields && validArea && lotId.trim() ? 'Hide area and lot ID' : 'Edit area or lot ID'}
+              {validCoordinates && (
+                <button type="button" className={REGISTRATION_ACTION} aria-controls={coordinateFieldsVisible ? 'register-coordinate-fields' : undefined}
+                  aria-expanded={coordinateFieldsVisible} onClick={() => {
+                    setShowCoordinates(!showCoordinates);
+                    if (!showCoordinates) focusRegistrationField('register-latitude');
+                  }}>
+                  {coordinateFieldsVisible ? 'Hide coordinates' : 'Edit coordinates'}
                 </button>
-                <button type="button" className={REGISTRATION_LINK} aria-controls="register-coordinate-fields"
-                  aria-expanded={coordinateFieldsVisible} onClick={() => setShowCoordinates(!showCoordinates)}>
-                  {showCoordinates && validCoordinates ? 'Hide coordinates' : 'Edit coordinates'}
-                </button>
+              )}
               </div>
             </div>
           )}
@@ -1250,38 +1416,13 @@ export function RegisterLotModal({
           </div>}
           {!savedId && coordinateFieldsVisible && (
             <div id="register-coordinate-fields" className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 dark:border-slate-700 dark:bg-slate-800/50">
-              <label><span className={LABEL_CLASS}>Latitude</span><input type="number" step="any" min="-90" max="90" required value={latitude} onFocus={() => setShowCoordinates(true)} onChange={(event) => handleCoordChange(event.target.value, longitude)} className={REGISTRATION_CONTROL} /></label>
+              <label><span className={LABEL_CLASS}>Latitude</span><input id="register-latitude" type="number" step="any" min="-90" max="90" required value={latitude} onFocus={() => setShowCoordinates(true)} onChange={(event) => handleCoordChange(event.target.value, longitude)} className={REGISTRATION_CONTROL} /></label>
               <label><span className={LABEL_CLASS}>Longitude</span><input type="number" step="any" min="-180" max="180" required value={longitude} onFocus={() => setShowCoordinates(true)} onChange={(event) => handleCoordChange(latitude, event.target.value)} className={REGISTRATION_CONTROL} /></label>
             </div>
           )}
           </section>
 
-           {!savedId && (
-             <section className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-               <div className="flex flex-wrap items-center justify-between gap-x-2">
-                 <h4 className={REGISTRATION_HEADING}>Planter details</h4>
-                 {selectedPlanter && !detailsNeedAttention && (
-                   <button type="button" className={REGISTRATION_LINK} aria-controls="register-planter-details"
-                     aria-expanded={detailsVisible} onClick={() => setShowDetails(!showDetails)}>
-                     {detailsVisible ? 'Hide details' : 'Edit details'}
-                   </button>
-                 )}
-               </div>
-               {!detailsVisible && (
-                 <dl className="grid grid-cols-2 gap-x-3 gap-y-2 break-words text-sm text-slate-700 sm:grid-cols-4 dark:text-slate-200">
-                   <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Contact</dt><dd>{contactNumber.trim() || 'Not provided'}</dd></div>
-                   <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Association</dt><dd>{association}</dd></div>
-                   <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Mill</dt><dd>{millingDestination}</dd></div>
-                   <div className="min-w-0"><dt className="text-xs text-slate-600 dark:text-slate-300">Source hacienda</dt><dd>{selectedPlanter?.hacienda || 'Unavailable'}</dd></div>
-                 </dl>
-               )}
-               {detailsVisible && selectedPlanter?.hacienda && (
-                 <p className="break-words text-xs text-slate-600 dark:text-slate-300">Details from {selectedPlanter.hacienda}</p>
-               )}
-               <div id="register-planter-details" hidden={!detailsVisible}
-                 className={detailsVisible ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : 'hidden'}>{planterDetailsFields}</div>
-             </section>
-           )}
+           {!savedId && <div className={REGISTRATION_DIVIDER}>{millingField}</div>}
 
           </div>
 
@@ -1289,22 +1430,25 @@ export function RegisterLotModal({
             (savedId ? 'py-3' : 'pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:py-3')}>
             {submitError && <p role="alert" className="rounded-lg bg-rose-50 p-3 font-medium text-rose-800 dark:bg-rose-950 dark:text-rose-200">{submitError}</p>}
             {!savedId && <p id="register-disabled-reason" aria-live="polite" aria-atomic="true"
-              className="text-xs text-slate-600 dark:text-slate-300">{disabledReason}</p>}
-            <div className={savedId ? 'flex items-center justify-end gap-2.5' : 'grid gap-2 sm:flex sm:items-center sm:justify-end'}>
+              className={disabledReason ? 'text-sm font-medium text-slate-800 dark:text-slate-200' : 'sr-only'}>{disabledReason}</p>}
+            <div className={savedId ? 'flex items-center justify-end gap-2.5' : 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end'}>
               <button
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className={(savedId ? 'min-h-10' : 'min-h-11 focus-visible:outline-emerald-600') + ' rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}
+                className={(savedId ? 'min-h-10' : 'min-h-11 ' + REGISTRATION_FOCUS) + ' rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting || Boolean(savedId && !lookup && !lookupError) || Boolean(disabledReason)}
+                aria-disabled={savedId ? undefined : isSubmitting || Boolean(disabledReason)}
                 aria-describedby={disabledReason ? 'register-disabled-reason' : undefined}
-                className={(savedId ? 'min-h-10' : 'min-h-11 focus-visible:outline-emerald-600') + ' rounded-lg bg-emerald-700 px-5 py-2 font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50'}
+                className={savedId ? 'min-h-10 rounded-lg bg-emerald-700 px-5 py-2 font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50' :
+                  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-800 px-4 py-2 font-bold text-emerald-50 enabled:hover:bg-emerald-900 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700 dark:bg-emerald-300 dark:text-emerald-950 dark:enabled:hover:bg-emerald-200 dark:disabled:bg-slate-800 dark:disabled:text-slate-300 ' + REGISTRATION_FOCUS}
               >
+                {!savedId && isSubmitting && <LoaderCircle className="size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
                 {isSubmitting ? 'Saving…' : savedId ? 'Save lot details' : 'Register lot'}
               </button>
             </div>

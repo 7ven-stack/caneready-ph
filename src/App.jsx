@@ -12,6 +12,7 @@ import {
 import {
   fetchAllLots,
   createFarmLot,
+  getFarmLotCreateMetadata,
   updateLotDetails,
   deleteFarmLot,
   updateLotBoundary,
@@ -453,13 +454,16 @@ export default function App({ session, user, isReadOnly = false }) {
       return { ok: false, error: 'Read-only account' };
     }
 
+    const { millingDestination } = getFarmLotCreateMetadata(newLot);
+    if (millingDestination === null) return { ok: false, error: 'Enter a milling destination of 60 characters or fewer.' };
+    const lotToSave = { ...newLot, millingDestination };
     const tempId = newLot.id;
     if (Array.isArray(newLot.multiCoordinates) && newLot.multiCoordinates.length > 1) {
       saveMultiPolygonsForLot(tempId, newLot.multiCoordinates);
     }
-    setRawLots((prev) => [{ ...newLot, pendingSync: true }, ...prev]);
+    setRawLots((prev) => [{ ...lotToSave, pendingSync: true }, ...prev]);
 
-    const res = await createFarmLot(newLot);
+    const res = await createFarmLot(lotToSave);
     if (storageScope !== getLotStorageScope()) return res;
     const finalId = res.id || tempId;
 
@@ -479,7 +483,7 @@ export default function App({ session, user, isReadOnly = false }) {
         return res;
       }
 
-      const lotToQueue = { ...newLot, id: finalId };
+      const lotToQueue = { ...lotToSave, id: finalId };
       setRawLots((prev) =>
         prev.map((l) =>
           l.id === tempId ? { ...lotToQueue, pendingSync: true } : l

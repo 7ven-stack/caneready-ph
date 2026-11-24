@@ -53,13 +53,29 @@ const dispatchFields = {
 };
 const dispatch = (value) => validShape(value, dispatchFields, ['scheduledDate']) &&
   (value.precision === 'week' ? Boolean(value.scheduledDate) && [1, 2, 3, 4].includes(value.week) : value.week == null);
+
+// Keep in sync with src/utils/millingDestination.js.
+const MILLING_DESTINATIONS = ['HPCO', 'VMC', 'First Farmers'];
+const MILLING_DESTINATION_MAX_LENGTH = 60;
+
+function normalizeMillingDestination(value) {
+  if (value == null) return '';
+  if (typeof value !== 'string') return null;
+
+  const name = value.replace(/\p{Cc}/gu, (character) => /\s/u.test(character) ? ' ' : '')
+    .replace(/\s+/gu, ' ').trim();
+  if (name.length > MILLING_DESTINATION_MAX_LENGTH) return null;
+
+  return MILLING_DESTINATIONS.find((preset) => preset.toLowerCase() === name.toLowerCase()) ?? name;
+}
+
 const labelPos = nullable((value) => validShape(value, {
   lat, lng, ...contactFields, tonsNetCane: measure, lkgTc: measure, harvestEntries: entries, multiCoordinates,
-  milling_destination: (value) => ['HPCO', 'VMC', 'First Farmers'].includes(value),
+  milling_destination: (value) => Boolean(normalizeMillingDestination(value)),
 }));
 
 export function parseNewLot(body) {
-  return parseShape(body, {
+  const lot = parseShape(body, {
     id: validLotId, planter: string(120, true), hacienda: string(120, true), sector: string(160, true),
     ...contactFields, variety: string(80), cropClass: string(40), cropType: string(40),
     areaHa: area, expectedTcHa: measure, tonsNetCane: measure, lkgTc: measure,
@@ -69,6 +85,13 @@ export function parseNewLot(body) {
     topBrix: brix, bottomBrix: brix, lastSampled: nullable(date), soilMoisture: nullable(string(60)),
     svgPoints: nullable(string(500000)), labelPos, dispatch: nullable(dispatch),
   }, ['id', 'planter', 'hacienda', 'sector', 'areaHa']);
+  if (lot.labelPos && Object.hasOwn(lot.labelPos, 'milling_destination')) {
+    lot.labelPos = {
+      ...lot.labelPos,
+      milling_destination: normalizeMillingDestination(lot.labelPos.milling_destination),
+    };
+  }
+  return lot;
 }
 
 export function parseBrix(body) {

@@ -7,7 +7,7 @@ const MENU_GAP = 4;
 const MENU_HEIGHT = 256;
 const MODAL_INSET = 8;
 
-export default function HaciendaCombobox({ id, value, options, onChange, className }) {
+export default function HaciendaCombobox({ id, value, options, onChange, onSelect, className, 'aria-describedby': describedBy }) {
   const [open, setOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [active, setActive] = useState(-1);
@@ -27,6 +27,7 @@ export default function HaciendaCombobox({ id, value, options, onChange, classNa
     onChange(option.hacienda);
     setSearching(false);
     close();
+    onSelect?.(option);
   }
 
   useLayoutEffect(() => {
@@ -111,6 +112,7 @@ export default function HaciendaCombobox({ id, value, options, onChange, classNa
         id={id}
         role="combobox"
         aria-autocomplete="list"
+        aria-describedby={describedBy}
         aria-expanded={expanded}
         aria-controls={expanded ? listId : undefined}
         aria-activedescendant={expanded && matches[active] ? `${listId}-${active}` : undefined}
