@@ -10,6 +10,7 @@ const HEADER_WIDTH = WIDTH - 48;
 const IMAGERY_CREDIT = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 const MAX_VIEW_ZOOM = 19;
 export const REPORT_SIZE = { width: WIDTH, height: HEIGHT };
+export const MAP_REPORT_SCALE = { min: 0.5, max: 2 };
 export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.55 };
 
 export const MAP_REPORT_RESOLUTIONS = [1, 1.5, 2, 2.5].map((scale) => ({
@@ -325,6 +326,11 @@ function transformPoint(point, box, transform, inverse = false) {
   const dx = (point.x - x) * scale;
   const dy = (point.y - y) * scale;
   return { x: x + dx * Math.cos(angle) - dy * Math.sin(angle), y: y + dx * Math.sin(angle) + dy * Math.cos(angle) };
+}
+
+export function scaleMapReportPoint(point, scale) {
+  if (scale === 1) return point;
+  return { x: 0.5 + (point.x - 0.5) * scale, y: 0.5 + (point.y - 0.5) * scale };
 }
 
 function anchorArrow(arrow, photo, transform) {
@@ -673,8 +679,10 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
 
     const layouts = images.map((image, index) => layoutPhoto(image, { slot: index }, title.headerOffset));
     const defaultArrows = layouts.map((layout, index) => defaultArrow(layout, index, view));
-    const getLayout = ({ text = defaults, placements = [], legendCenter, legendSize, arrows, headerSize,
+    const getLayout = ({ text = defaults, placements = [], legendCenter, legendSize, arrows, headerSize, mapScale = 1,
       appearance = DEFAULT_PLOT_APPEARANCE, plotIds, plotStyles = {}, plotOrder = [], transforms = {} } = {}) => {
+      const mapBox = { x: WIDTH * (1 - mapScale) / 2, y: HEIGHT * (1 - mapScale) / 2,
+        width: WIDTH * mapScale, height: HEIGHT * mapScale };
       const layers = plots.filter(({ id }) => !plotIds || plotIds.includes(id))
         .sort((a, b) => plotOrder.indexOf(a.id) - plotOrder.indexOf(b.id));
       const currentParcels = layers.map(({ parcel }) => parcel);
@@ -687,19 +695,25 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       const photoBoxes = images.map((image, index) =>
         layoutPhoto(image, placements[index] ?? { slot: index }, labels.headerOffset));
       const callouts = defaultArrows.map((fallback, index) => {
-        const arrow = arrows?.[index] ?? { ...fallback, attachToPhoto: true };
+        const stored = arrows?.[index] ?? { ...fallback, attachToPhoto: true };
+        const arrow = { ...stored, end: scaleMapReportPoint(stored.end, mapScale) };
         return arrow.attachToPhoto ? anchorArrow(arrow, photoBoxes[index], transforms[`photo:${index}`]) : arrow;
       });
-      return { ...labels, photoBoxes, arrows: callouts, appearance, transforms, legendContent, notes,
+      return { ...labels, mapScale, mapBox, photoBoxes, arrows: callouts, appearance, transforms, legendContent, notes,
         plotLayers: layers.map((plot) => ({ ...plot, appearance: { ...appearance, ...plotStyles[plot.id] },
+          displayBox: { x: mapBox.x + plot.box.x * mapScale, y: mapBox.y + plot.box.y * mapScale,
+            width: plot.box.width * mapScale, height: plot.box.height * mapScale },
           override: plotStyles[plot.id], transform: transforms[`plot:${plot.id}`] })) };
     };
 
     function hitPlot(layout, point) {
+      const { mapBox, mapScale } = layout;
+      const mapPoint = { x: (point.x - mapBox.x) / mapScale, y: (point.y - mapBox.y) / mapScale };
+      if (mapPoint.x < 0 || mapPoint.x > WIDTH || mapPoint.y < 0 || mapPoint.y > HEIGHT) return;
       ctx.save();
       ctx.resetTransform();
       const plot = layout.plotLayers.findLast(({ path, box, transform }) => {
-        const { x, y } = transformPoint(point, box, transform, true);
+        const { x, y } = transformPoint(mapPoint, box, transform, true);
         return ctx.isPointInPath(path, x, y, 'evenodd');
       });
       ctx.restore();
@@ -742,8 +756,20 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
         previewAssets.appearance = layout.appearance;
         previewAssets.layers = layout.plotLayers;
       }
+      const { mapBox, mapScale } = layout;
+      if (mapScale < 1) {
+        out.fillStyle = '#e2e8f0';
+        out.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+      out.save();
+      out.translate(mapBox.x, mapBox.y);
+      out.scale(mapScale, mapScale);
+      out.beginPath();
+      out.rect(0, 0, WIDTH, HEIGHT);
+      out.clip();
       out.drawImage(interactive ? previewAssets.map : base, 0, 0, WIDTH, HEIGHT);
       if (!interactive) drawPlots(out, layout.plotLayers);
+      out.restore();
       layout.arrows.forEach((arrow) => drawArrow(out, arrow));
       (interactive ? previewAssets.photos : images).forEach((image, index) =>
         drawTransformed(out, layout.photoBoxes[index], layout.transforms[`photo:${index}`],

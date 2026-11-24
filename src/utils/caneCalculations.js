@@ -48,14 +48,14 @@ function toOptionalNum(val) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-const tableTonsFormat = new Intl.NumberFormat('en-PH', { useGrouping: false, maximumFractionDigits: 2 });
+const twoDecimalNumberFormat = new Intl.NumberFormat('en-PH', { useGrouping: false, maximumFractionDigits: 2 });
 const tableLkgFormat = new Intl.NumberFormat('en-PH', { useGrouping: false, maximumFractionDigits: 3 });
 
 export function getTableLotProduction(lot) {
   const tons = toOptionalNum(lot.tonsNetCane ?? lot.tons_net_cane);
   const rate = toOptionalNum(lot.lkgTc ?? lot.lkg_tc);
   return {
-    tonsNetCane: tons === null ? null : Number(tableTonsFormat.format(tons)),
+    tonsNetCane: tons === null ? null : Number(twoDecimalNumberFormat.format(tons)),
     lkgTc: rate === null ? null : Number(tableLkgFormat.format(rate)),
   };
 }
@@ -236,17 +236,68 @@ export function getHarvestDay(date = new Date()) {
   return harvestDayFormatter.format(date);
 }
 
-export function getHarvestSeasonPacing(harvestedHa, remainingHa, referenceDate = new Date()) {
+export function getHarvestSeasonPacing(lots, remainingHa, referenceDate = new Date()) {
   const day = getHarvestDay(referenceDate);
   const year = Number(day.slice(0, 4));
   const seasonYear = Number(day.slice(5, 7)) < 9 ? year - 1 : year;
+  const seasonStart = seasonYear + '-09-01';
   const today = Date.parse(day);
-  const elapsedDays = (today - Date.UTC(seasonYear, 8, 1)) / MS_PER_DAY;
+  const elapsedDays = (today - Date.parse(seasonStart)) / MS_PER_DAY;
+  let harvestedHa = 0;
+  for (const lot of lots) {
+    const area = knownFieldAreaHa(lot);
+    if (!area || !Array.isArray(lot.harvestEntries)) continue;
+    let seasonCutHa = 0;
+    for (const entry of lot.harvestEntries) {
+      if (isHarvestDay(entry?.date) && entry.date >= seasonStart && entry.date <= day &&
+        Number.isFinite(entry.areaHa) && entry.areaHa > 0) seasonCutHa += entry.areaHa;
+    }
+    harvestedHa += Math.min(area, seasonCutHa);
+  }
   const dailyHa = harvestedHa > 0 && elapsedDays > 0 ? harvestedHa / elapsedDays : null;
   const completionDay = dailyHa && remainingHa > 0
     ? new Date(today + Math.ceil(remainingHa / dailyHa) * MS_PER_DAY).toISOString().slice(0, 10)
     : null;
   return { dailyHa, completionDay };
+}
+
+export function groupLoggedHarvestDays(lots, range, referenceDate = new Date()) {
+  const today = getHarvestDay(referenceDate);
+  const days = new Map();
+  let latest = -Infinity;
+  for (const lot of lots) {
+    if (!Array.isArray(lot.harvestEntries)) continue;
+    for (const entry of lot.harvestEntries) {
+      if (!isHarvestDay(entry?.date) || entry.date > today) continue;
+      const time = Date.parse(entry.date);
+      latest = Math.max(latest, time);
+      if (!days.has(time)) days.set(time, { tons: null, hectares: null });
+      const day = days.get(time);
+      if (Number.isFinite(entry.tonsNetCane) && entry.tonsNetCane >= 0) day.tons = (day.tons ?? 0) + entry.tonsNetCane;
+      if (Number.isFinite(entry.areaHa) && entry.areaHa > 0) day.hectares = (day.hectares ?? 0) + entry.areaHa;
+    }
+  }
+
+  return Number.isFinite(latest)
+    ? Array.from({ length: range }, (_, index) => {
+        const time = latest - (range - index - 1) * MS_PER_DAY;
+        return { time, tons: null, hectares: null, ...days.get(time) };
+      })
+    : [];
+}
+
+export function groupChartWeeks(days, field) {
+  const weeks = [];
+  for (const day of days) {
+    const monday = day.time - ((new Date(day.time).getUTCDay() + 6) % 7) * MS_PER_DAY;
+    if (weeks.at(-1)?.monday !== monday) {
+      weeks.push({ monday, time: day.time, end: day.time, [field]: null });
+    }
+    const week = weeks.at(-1);
+    week.end = day.time;
+    if (day[field] !== null) week[field] = (week[field] ?? 0) + day[field];
+  }
+  return weeks;
 }
 
 export function getHarvestWeeklyTrends(lots, referenceDate = new Date()) {
@@ -691,12 +742,45 @@ export function computePolygonAreaHa(coords = []) {
 
 export const calculatePolygonAreaHa = computePolygonAreaHa;
 
-export function sumParcelAreaHa(parcels) {
-  const total = parcels.reduce((sum, parcel) => {
-    const area = Number(parcel.areaHa);
-    return Number.isFinite(area) && area > 0 ? sum + area : sum;
-  }, 0);
-  return Number(total.toFixed(2));
+function knownFieldAreaHa(lot) {
+  const area = Number(lot.areaHa);
+  return Number.isFinite(area) && area > 0 ? area : 0;
+}
+
+export function sumParcelAreaHa(parcels, { round = true } = {}) {
+  const total = parcels.reduce((sum, parcel) => sum + knownFieldAreaHa(parcel), 0);
+  return round ? Number(total.toFixed(2)) : total;
+}
+
+export function summarizeKnownHarvestArea(lots) {
+  let totalHa = 0;
+  let cutHa = 0;
+  let remainingInStarted = 0;
+  let lotsWithArea = 0;
+  for (const lot of lots) {
+    const area = knownFieldAreaHa(lot);
+    if (!area) continue;
+    totalHa += area;
+    lotsWithArea += 1;
+    const cut = Math.min(area, Math.max(0, Number(lot.harvestedAreaHa) || 0));
+    cutHa += cut;
+    if (cut > 0) remainingInStarted += area - cut;
+  }
+
+  const remainingHa = Math.max(0, totalHa - cutHa);
+  const startedHa = Math.min(remainingHa, remainingInStarted);
+  const percent = totalHa > 0 ? Math.min(100, 100 * cutHa / totalHa) : 0;
+  const startedPercent = totalHa > 0 ? Math.min(100 - percent, 100 * startedHa / totalHa) : 0;
+  const displayCents = (area) => Math.round(Number(twoDecimalNumberFormat.format(area)) * 100);
+  const remainingCents = displayCents(remainingHa);
+  const startedCents = Math.min(remainingCents, displayCents(startedHa));
+  // Assign the rounding residual to the last segment so the displayed amounts add up.
+  return {
+    totalHa, cutHa, remainingHa, lotsWithArea, percent, startedPercent,
+    partlyCutRemainingHa: startedCents / 100,
+    noCutRemainingHa: (remainingCents - startedCents) / 100,
+    noCutPercent: 100 - percent - startedPercent,
+  };
 }
 
 export function computeCropAgeMonths(plantingDate, fallbackMonths = 11) {

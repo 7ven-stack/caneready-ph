@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, MoveDiagonal, RotateCw } from 'lucide-react';
-import { REPORT_SIZE } from '../utils/parcelMapReport.js';
+import { MAP_REPORT_SCALE, REPORT_SIZE } from '../utils/parcelMapReport.js';
 
 const headerFields = [
   ['kicker', 'Kicker'],
@@ -225,7 +225,20 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
   }
 
   function resizeHandle(index, box, label) {
+    const isMap = index === 'map';
+    const right = 100 * (box.x + box.width) / REPORT_SIZE.width;
+    const bottom = 100 * (box.y + box.height) / REPORT_SIZE.height;
     function change(from, dx, dy) {
+      if (isMap) {
+        if (!dx && !dy) return null;
+        const scaleX = 2 * dx / REPORT_SIZE.width;
+        const scaleY = 2 * dy / REPORT_SIZE.height;
+        const delta = Math.abs(scaleX) >= Math.abs(scaleY) ? scaleX : scaleY;
+        const current = from.width / REPORT_SIZE.width;
+        const scale = Math.max(MAP_REPORT_SCALE.min, Math.min(MAP_REPORT_SCALE.max,
+          Math.round((current + delta) * 100) / 100));
+        return scale === current ? null : { index, scale };
+      }
       if (index === 'header') {
         if (!dx && !dy) return null;
         return { index, size: { ...(dx && { width: from.width + dx }), ...(dy && { height: from.height + dy }) } };
@@ -248,10 +261,13 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
     return (
       <button
         type="button"
-        aria-label={`${label}. Drag or use the arrow keys.`}
-        title={label}
-        className="absolute z-20 grid h-7 w-7 -translate-x-1/2 -translate-y-1/2 touch-none cursor-nwse-resize place-items-center rounded-md border border-emerald-600 bg-white text-emerald-800 shadow-sm hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-600"
-        style={{ left: `${100 * (box.x + box.width) / REPORT_SIZE.width}%`, top: `${100 * (box.y + box.height) / REPORT_SIZE.height}%` }}
+        aria-label={`${label}${isMap ? `, ${Math.round(layout.mapScale * 100)}%` : ''}. Drag or use the arrow keys.`}
+        title={isMap ? `${label} (${Math.round(layout.mapScale * 100)}%)` : label}
+        className={`absolute z-20 grid touch-none cursor-nwse-resize place-items-center rounded-md border border-emerald-600 shadow-sm focus-visible:outline-2 focus-visible:outline-emerald-600 ${isMap
+          ? 'size-11 -translate-x-full -translate-y-full bg-slate-50 text-emerald-800 hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-200 dark:hover:bg-slate-800'
+          : 'h-7 w-7 -translate-x-1/2 -translate-y-1/2 bg-white text-emerald-800 hover:bg-emerald-50'}`}
+        style={isMap ? { left: `min(${right}%, calc(100% - 4px))`, top: `min(${bottom}%, calc(100% - 4px))` }
+          : { left: `${right}%`, top: `${bottom}%` }}
         onPointerDown={(event) => {
           if (event.button !== 0 || resizeDrag.current) return;
           resizeDrag.current = { pointerId: event.pointerId, origin: pointAt(event), box };
@@ -352,7 +368,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
 
   const editArea = editingField && (layout.textAreas.find(({ field }) => field === editingField) ?? editAnchor.current);
   const selectable = new Map([
-    ...layout.plotLayers.map(({ id, box }) => [`plot:${id}`, box]),
+    ...layout.plotLayers.map(({ id, displayBox }) => [`plot:${id}`, displayBox]),
     ...layout.photoBoxes.map((box, index) => [`photo:${index}`, box]),
     ...layout.textAreas.map((box) => [`text:${box.field}`, box]),
   ]);
@@ -420,6 +436,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
           </div>}
           {resizeHandle('header', layout.headerBox, 'Resize report banner')}
           {layout.legendBox && resizeHandle('legend-size', layout.legendBox, 'Resize map legend')}
+          {resizeHandle('map', layout.mapBox, 'Resize map image')}
           {editArea && (
             <div
               className="absolute z-30 w-64 max-w-[94%] rounded-lg border border-emerald-500 bg-white p-2 shadow-lg dark:bg-slate-900"

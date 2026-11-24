@@ -1609,6 +1609,7 @@ export default function App({ session, user, isReadOnly = false }) {
           onAssociationChange={(value) => setAssociationFilter(value || 'ALL')}
           hasTableSearchOrStatus={Boolean(searchQuery || statusFilter !== 'ALL')}
           isLoading={isLoading}
+          chartLoadError={dataSource === 'Sync failed'}
           onSelectLot={openLotDetails}
         />
       )}

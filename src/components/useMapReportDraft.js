@@ -4,7 +4,7 @@ import { getLotStorageScope } from '../services/lotStorage.js';
 const EMPTY_DRAFT = {
   photos: [], excludedPlots: new Set(), dirtyTextFields: {}, photoPlacements: new Map(),
   plotAppearance: null, legendCenter: null, legendSize: null, headerSize: null, width: 3200, dpi: 300,
-  arrows: {}, transforms: {}, plotStyles: {}, plotOrder: [], comment: '', snapping: true,
+  mapScale: 1, arrows: {}, transforms: {}, plotStyles: {}, plotOrder: [], comment: '', snapping: true,
 };
 
 function openDraftDatabase() {

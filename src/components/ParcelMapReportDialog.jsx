@@ -5,7 +5,7 @@ import {
   Plus, RefreshCw, RotateCcw, Sparkles, X, Undo2, Redo2, MessageSquare, Share2,
   SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2,
 } from 'lucide-react';
-import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport } from '../utils/parcelMapReport.js';
+import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport, scaleMapReportPoint } from '../utils/parcelMapReport.js';
 import { ReportPreviewCanvas, ReportTextSettings } from './ParcelMapReportEditing.jsx';
 import PlotAppearanceSettings, { ColorPicker } from './PlotAppearanceSettings.jsx';
 import { useMapReportDraft } from './useMapReportDraft.js';
@@ -174,7 +174,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const shareButtonRef = useRef(null);
   const { draft, update, ready, status: draftStatus, travel, canUndo, canRedo } = useMapReportDraft(report);
   const { photos, excludedPlots, dirtyTextFields, photoPlacements, legendCenter, legendSize, headerSize, width, dpi,
-    arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
+    mapScale, arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
   const plotAppearance = draft.plotAppearance ?? DEFAULT_PLOT_APPEARANCE;
   const [thumbnails, setThumbnails] = useState([]);
   const [preview, setPreview] = useState(null);
@@ -230,7 +230,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   }, []);
 
   useEffect(() => setSavedAs(''), [preview, dirtyTextFields, excludedPlots, arrows, photoPlacements,
-    legendCenter, legendSize, headerSize, plotAppearance, plotStyles, plotOrder, transforms]);
+    legendCenter, legendSize, headerSize, mapScale, plotAppearance, plotStyles, plotOrder, transforms]);
 
   useEffect(() => {
     const urls = photos.map((file) => ({ file, url: URL.createObjectURL(file) }));
@@ -304,7 +304,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
 
   function moveArrow(index, arrow) {
     setLayoutDraft(null);
-    update((current) => ({ arrows: { ...current.arrows, [index]: arrow } }), `arrow:${index}`);
+    update((current) => ({ arrows: { ...current.arrows,
+      [index]: { ...arrow, end: scaleMapReportPoint(arrow.end, 1 / current.mapScale) } } }), `arrow:${index}`);
   }
 
   // Opens the system "Save as" dialog so the user picks the folder and file name.
@@ -416,14 +417,16 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
 
   function resetLayout() {
     update({ photoPlacements: new Map(photos.map((file, slot) => [file, { slot }])),
-      legendCenter: null, legendSize: null, headerSize: null, arrows: {}, transforms: {}, plotOrder: [] });
+      legendCenter: null, legendSize: null, headerSize: null, mapScale: 1, arrows: {}, transforms: {}, plotOrder: [] });
     setLayoutDraft(null);
     setSwapSource(null);
   }
 
-  function resizeReportBox({ index, size, center }) {
+  function resizeReportBox({ index, size, center, scale }) {
     setLayoutDraft(null);
-    if (index === 'legend-size') {
+    if (index === 'map') {
+      update({ mapScale: scale }, 'map-scale');
+    } else if (index === 'legend-size') {
       update({ legendSize: size, legendCenter: center });
     } else {
       update((current) => ({ headerSize: { ...current.headerSize, ...size } }));
@@ -534,6 +537,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     text: reportCustomText,
     appearance: plotAppearance,
     plotIds, plotStyles, plotOrder,
+    mapScale: layoutDraft?.index === 'map' ? layoutDraft.scale : mapScale,
     transforms: layoutDraft?.index === 'transform'
       ? { ...transforms, [layoutDraft.id]: layoutDraft.transform } : transforms,
     headerSize: layoutDraft?.index === 'header' ? { ...headerSize, ...layoutDraft.size } : headerSize,
@@ -544,11 +548,14 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     }),
     legendCenter: layoutDraft?.index === 'legend' || layoutDraft?.index === 'legend-size' ? layoutDraft.center : legendCenter,
     arrows: preview.photos.map((_, index) => {
-      if (layoutDraft?.index === 'arrow' && layoutDraft.position === index) return layoutDraft.arrow;
+      if (layoutDraft?.index === 'arrow' && layoutDraft.position === index) {
+        const arrow = layoutDraft.arrow;
+        return { ...arrow, end: scaleMapReportPoint(arrow.end, 1 / mapScale) };
+      }
       const arrow = arrows[index];
       return arrow && (layoutDraft?.index === index ? { ...arrow, attachToPhoto: true } : arrow);
     }),
-  }), [preview, reportCustomText, photoPlacements, legendCenter, legendSize, headerSize, layoutDraft, arrows, plotAppearance, plotIds, plotStyles, plotOrder, transforms]);
+  }), [preview, reportCustomText, photoPlacements, legendCenter, legendSize, headerSize, mapScale, layoutDraft, arrows, plotAppearance, plotIds, plotStyles, plotOrder, transforms]);
   const reportTitle = getMapReportTitle(selectedParcels);
   const fileTitle = [reportCustomText.title, reportCustomText.subtitle].join(' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 100);
   const downloadName = fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png';
@@ -930,7 +937,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 <div className="pointer-events-none flex shrink-0 justify-center px-2 pb-2">
                   <p className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-900/80 px-3.5 py-1.5 text-xs text-white shadow-lg backdrop-blur-sm">
                     <Mouse className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Select text to edit. Drag callouts to move them. Shift-click to select multiple items.</span>
+                    <span>Drag the map’s bottom-right handle to resize it. Select text to edit.</span>
                   </p>
                 </div>
               )}
@@ -969,8 +976,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
 const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
 const NUDGE = 0.002; // fraction of the report per key press (x5 with Shift)
 
-// Draggable arrow ends drawn over the preview. Points are fractions (0-1) of the
-// report, so they map 1:1 onto the exported PNG at any resolution.
+// Dragging uses report fractions. The editor stores arrow tips relative to the map at 100%.
 function ArrowEditor({ arrows, onMove, onDraft }) {
   const svgRef = useRef(null);
   const dragRef = useRef(null);

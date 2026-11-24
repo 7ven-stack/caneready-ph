@@ -10,6 +10,45 @@
 }
 
 @layer base {
+  :root {
+    --harvest-canvas: #f6f4ea;
+    --harvest-surface: #fffdf7;
+    --harvest-ink: #1c342b;
+    --harvest-muted: #526359;
+    --harvest-track: #e9ece2;
+    --harvest-divider: #dce2d7;
+    --harvest-teal: #24664e;
+    --harvest-lime: #cfdf9d;
+    --harvest-blue: #a6ccd5;
+    --harvest-lavender: #c8bce0;
+    --harvest-orange: #b65629;
+    --harvest-rank-tint: #e1ad90;
+    --harvest-control-active: #fffefb;
+    --harvest-control-ink: #1c342b;
+    --harvest-pace-start: #16392e;
+    --harvest-pace-end: #285a45;
+    --harvest-pace-ink: #fffef9;
+    --harvest-pace-muted: #dcebdd;
+  }
+
+  html.dark {
+    --harvest-canvas: #0f1915;
+    --harvest-surface: #1b2923;
+    --harvest-ink: #f1f5ea;
+    --harvest-muted: #b3c3b6;
+    --harvest-track: #2a3c33;
+    --harvest-divider: #40534a;
+    --harvest-teal: #75b49a;
+    --harvest-lime: #b9d481;
+    --harvest-blue: #96bfc9;
+    --harvest-lavender: #b9aad6;
+    --harvest-orange: #f3a578;
+    --harvest-rank-tint: #a96e52;
+    --harvest-control-active: #edf4e9;
+    --harvest-pace-start: #16362a;
+    --harvest-pace-end: #28523f;
+  }
+
   html {
     scroll-behavior: smooth;
   }

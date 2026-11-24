@@ -1,24 +1,30 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, BarChart3, ChevronDown, ChevronRight, Layers, PieChart, Scale, Search } from 'lucide-react';
-import { formatHarvestDateReadable, getHarvestSeasonPacing, getHarvestWeeklyTrends, getTableLotProduction, summarizeTableLotProduction } from '../utils/caneCalculations';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Info, Search } from 'lucide-react';
+import {
+  formatHarvestDateReadable, getHarvestDay, getHarvestSeasonPacing, getHarvestWeeklyTrends,
+  getTableLotProduction, groupChartWeeks, groupLoggedHarvestDays, summarizeKnownHarvestArea,
+  summarizeTableLotProduction, sumParcelAreaHa,
+} from '../utils/caneCalculations';
 import AnalyticsSelect from './AnalyticsSelect';
 import './PlanterAnalytics.css';
 
 const METRICS = [
-  { key: 'totalHa', label: 'Total hectares', unit: 'ha', decimals: 2, icon: Layers, color: 'planter-analytics-fill-area' },
-  { key: 'totalTons', label: 'Cane net tons', unit: 'MT', decimals: 2, icon: Scale, color: 'planter-analytics-fill-tons' },
-  { key: 'lkgTc', label: 'LKG/TC', decimals: 3, icon: BarChart3, color: 'planter-analytics-fill-yield' },
+  { key: 'totalHa', label: 'Total hectares', unit: 'ha', decimals: 2 },
+  { key: 'totalTons', label: 'Cane net tons', unit: 'MT', decimals: 2 },
+  { key: 'lkgTc', label: 'LKG/TC', decimals: 3 },
 ];
-const KPI_METRICS = [...METRICS, { key: 'harvestedPercent', label: 'Harvested %', icon: PieChart }];
+const KPI_METRICS = [...METRICS, { key: 'harvestedPercent', label: 'Harvested %' }];
 const METRIC_OPTIONS = METRICS.map(({ key, label }) => ({ value: key, label }));
 const RANK_METRIC_OPTIONS = [
-  { value: 'totalHa', label: 'Hectares' },
+  { value: 'totalHa', label: 'Total lot hectares' },
   { value: 'totalTons', label: 'Net cane' },
   { value: 'lkgTc', label: 'LKG/TC' },
 ];
 const SORT_OPTIONS = [{ value: 'name', label: 'Name A–Z' }, ...METRIC_OPTIONS];
 const DIRECTORY_PAGE_SIZE = 12;
-const PANEL = 'planter-analytics-card min-w-0 border';
+const RANKING_LIMIT = 10;
+const PANEL = 'planter-analytics-card min-w-0';
+const ANALYSIS_CARD = PANEL + ' planter-analytics-analysis-card flex flex-col gap-3 p-6';
 const CONTROL = 'planter-analytics-control planter-analytics-focus min-h-11 border px-3 sm:min-h-9';
 const FOCUS = 'planter-analytics-focus';
 const NUMBER_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 });
@@ -31,7 +37,6 @@ const TREND_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 1, 
 const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const CHART_FULL_DATE_FORMAT = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const CHART_RANGES = [14, 30, 90];
-const DAY_MS = 86_400_000;
 const ASSOCIATION_SAMPLE = [
   { name: 'APSSI', value: 1.64 },
   { name: 'AHSSI', value: 1.53 },
@@ -49,20 +54,15 @@ function groupLotsByPlanter(lots) {
         key,
         planter: name || 'Unknown planter',
         lots: [],
-        totalHa: 0,
-        cutHa: 0,
       });
     }
 
-    const group = groups.get(key);
-    group.lots.push(lot);
-    group.totalHa += Number(lot.areaHa) || 0;
-    group.cutHa += Number(lot.harvestedAreaHa) || 0;
+    groups.get(key).lots.push(lot);
   }
 
   return [...groups.values()].map((group) => ({
     ...group,
-    totalHa: group.totalHa > 0 ? group.totalHa : null,
+    totalHa: sumParcelAreaHa(group.lots, { round: false }) || null,
     ...summarizeTableLotProduction(group.lots),
   }));
 }
@@ -103,19 +103,18 @@ function displayPlanterName(name) {
 function RankingBars({ items, metric }) {
   const leader = items[0]?.value ?? 0;
   return (
-    <ol className="planter-analytics-ranking-slots border-t border-dashed planter-analytics-divider">
-      {Array.from({ length: 5 }, (_, index) => {
-        const item = items[index];
-        const value = item ? formatMetric(item.value, metric) : '—';
+    <ol className="planter-analytics-ranking-slots">
+      {items.map((item, index) => {
+        const value = formatMetric(item.value, metric);
         return (
-          <li key={item?.key ?? item?.name ?? `empty-${index}`} aria-hidden={item ? undefined : true}>
-            <div className="flex min-w-0 items-baseline gap-2 text-xs">
-              <span aria-hidden="true" className="min-w-3 shrink-0 tabular-nums planter-analytics-muted">{index + 1}</span>
-              <span className="min-w-0 flex-1 truncate font-medium" title={item?.name}>{item?.name ?? '—'}</span>
-              <strong className="max-w-[50%] truncate font-semibold tabular-nums" title={value}>{value}</strong>
+          <li key={item.key ?? item.name}>
+            <div className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-baseline gap-2 text-xs">
+              <span aria-hidden="true" className="tabular-nums planter-analytics-muted">{index + 1}</span>
+              <span className="min-w-0 truncate font-medium" title={item.name}>{item.name}</span>
+              <strong className="text-right font-semibold tabular-nums" title={value}>{value}</strong>
             </div>
-            <div aria-hidden="true" className="mt-1 h-1.5 w-full overflow-hidden rounded-full planter-analytics-track">
-              {item && <div className={metric.color + ' h-full rounded-full'} style={{ width: `${leader > 0 ? 100 * item.value / leader : 0}%` }} />}
+            <div aria-hidden="true" className="ml-7 mt-1.5 h-1.5 overflow-hidden rounded-full planter-analytics-track">
+              <div className="planter-analytics-ranking-fill h-full rounded-full" style={{ width: `${leader > 0 ? 100 * item.value / leader : 0}%` }} />
             </div>
           </li>
         );
@@ -129,10 +128,13 @@ function WeeklyTrend({ change }) {
   if (change == null) return <span>No weekly comparison yet</span>;
 
   return (
-    <span className="planter-analytics-trend" data-direction={change < 0 ? 'down' : change > 0 ? 'up' : undefined} title="Last 7 completed days vs previous 7 days">
-      {change !== 0 && <TrendIcon className="h-3 w-3 shrink-0" aria-hidden="true" />}
-      <strong>{TREND_FORMAT.format(change)}%</strong>
-      <span>vs previous 7 days</span>
+    <span className="planter-analytics-trend-meta" title="Last 7 completed days vs previous 7 days">
+      <span className="planter-analytics-trend" data-direction={change > 0 ? 'up' : undefined}>
+        {change !== 0 && <TrendIcon className="h-3 w-3 shrink-0" aria-hidden="true" />}
+        <strong>{TREND_FORMAT.format(change)}%</strong>
+      </span>
+      <span className="planter-analytics-trend-label">vs previous 7 days</span>
+      <span className="planter-analytics-trend-short" aria-hidden="true">vs prev 7d</span>
     </span>
   );
 }
@@ -142,7 +144,7 @@ function CardState({ state, label, children }) {
     <div className="planter-analytics-state space-y-2 text-xs planter-analytics-muted">
       <p>{state === 'loading' ? `Loading ${label}…` : state === 'error' ? `Couldn’t load ${label}.` : children}</p>
       {state === 'loading' && (
-        <div aria-hidden="true" className="space-y-1.5 motion-safe:animate-pulse">
+        <div aria-hidden="true" className="space-y-1.5">
           <div className="h-2 w-2/3 rounded-full planter-analytics-track" />
           <div className="h-2 w-1/3 rounded-full planter-analytics-track" />
         </div>
@@ -151,278 +153,389 @@ function CardState({ state, label, children }) {
   );
 }
 
-function groupLoggedHarvestDays(lots, range) {
-  const days = new Map();
-  let latest = -Infinity;
-  for (const lot of lots) {
-    if (!Array.isArray(lot.harvestEntries)) continue;
-    for (const entry of lot.harvestEntries) {
-      if (typeof entry?.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) continue;
-      const time = Date.parse(entry.date);
-      if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== entry.date) continue;
-      latest = Math.max(latest, time);
-      if (!days.has(time)) days.set(time, { tons: null, hectares: null });
-      const day = days.get(time);
-      if (Number.isFinite(entry.tonsNetCane) && entry.tonsNetCane >= 0) day.tons = (day.tons ?? 0) + entry.tonsNetCane;
-      if (Number.isFinite(entry.areaHa) && entry.areaHa > 0) day.hectares = (day.hectares ?? 0) + entry.areaHa;
-    }
-  }
-
-  return Number.isFinite(latest)
-    ? Array.from({ length: range }, (_, index) => {
-        const time = latest - (range - index - 1) * DAY_MS;
-        return { time, tons: null, hectares: null, ...days.get(time) };
-      })
-    : [];
-}
-
-function groupChartWeeks(days, field) {
-  const weeks = [];
-  for (const day of days) {
-    const monday = day.time - ((new Date(day.time).getUTCDay() + 6) % 7) * DAY_MS;
-    if (weeks.at(-1)?.monday !== monday) {
-      weeks.push({ monday, time: day.time, end: day.time, [field]: null });
-    }
-    const week = weeks.at(-1);
-    week.end = day.time;
-    if (day[field] !== null) week[field] = (week[field] ?? 0) + day[field];
-  }
-  return weeks;
-}
-
 function chartTicks(peak) {
   if (peak <= 0) return [0, 1, 2];
-  const target = peak / 3;
+  const target = peak / 5;
   const magnitude = 10 ** Math.floor(Math.log10(target));
   const step = [1, 2, 2.5, 5, 10].find(tick => tick * magnitude >= target) * magnitude;
   return Array.from({ length: Math.ceil(peak / step) + 1 }, (_, index) => index * step);
 }
 
-function LoggedHarvestChart({ title, series: days, field, unit, range, onRangeChange, state }) {
-  const id = useId();
+function withChartLogCounts(days, lots) {
+  if (!days.length) return days;
+  const byDate = new Map(days.map(day => [
+    new Date(day.time).toISOString().slice(0, 10), { ...day, tonsLogs: 0, hectaresLogs: 0 },
+  ]));
+  for (const lot of lots) {
+    if (!Array.isArray(lot.harvestEntries)) continue;
+    for (const entry of lot.harvestEntries) {
+      const day = byDate.get(entry?.date);
+      if (!day) continue;
+      if (Number.isFinite(entry.tonsNetCane) && entry.tonsNetCane >= 0) day.tonsLogs += 1;
+      if (Number.isFinite(entry.areaHa) && entry.areaHa > 0) day.hectaresLogs += 1;
+    }
+  }
+  return [...byDate.values()];
+}
+
+function isPartialChartWeek(week, today) {
+  return week.monday !== undefined && (week.time !== week.monday || new Date(week.end).getUTCDay() !== 0 || week.end === today);
+}
+
+function chartPeriodLabel(period) {
+  return period.end === undefined || period.end === period.time
+    ? CHART_FULL_DATE_FORMAT.format(period.time)
+    : CHART_DATE_FORMAT.format(period.time) + ' – ' + CHART_FULL_DATE_FORMAT.format(period.end);
+}
+
+function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, weekly, today, state, range }) {
+  const plotRef = useRef(null);
+  const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const [hoverIndex, setHoverIndex] = useState(null);
   const [focusIndex, setFocusIndex] = useState(null);
-  const [focused, setFocused] = useState(false);
   const lineChart = field === 'tons';
-  const weekly = lineChart && range > 14 && days.filter(day => day[field] !== null).length > 20;
-  const series = weekly ? groupChartWeeks(days, field) : days;
-  const width = 600;
-  const height = 144;
-  const baseline = height - 1;
-  const step = width / (series.length || 1);
-  const available = series.flatMap((day, index) => day[field] === null ? [] : [{ ...day, index }]);
-  const peak = Math.max(0, ...available.map(day => day[field]));
-  const axisTicks = chartTicks(peak);
-  const scale = axisTicks.at(-1);
-  const x = index => (index + 0.5) * step;
-  const y = value => baseline - (value / scale) * (baseline - 10);
-  const segments = [];
-  const bridges = [];
-  const gapLabels = new Map();
-  if (lineChart) available.forEach((day, index) => {
-    const previous = available[index - 1];
-    const point = [x(day.index), y(day[field])];
-    if (!previous || day.index - previous.index > 1) segments.push([]);
-    segments.at(-1).push(point);
-    if (!previous || day.index - previous.index === 1) return;
-    const gap = 'No entries between ' + CHART_DATE_FORMAT.format(previous.end ?? previous.time) + ' and ' + CHART_DATE_FORMAT.format(day.time);
-    bridges.push({ key: day.time, from: [x(previous.index), y(previous[field])], to: point });
-    for (let missing = previous.index + 1; missing < day.index; missing++) gapLabels.set(missing, gap);
-  });
-
-  const tabIndex = Math.min(focusIndex ?? series.length - 1, series.length - 1);
-  const activeIndex = hoverIndex ?? (focused ? tabIndex : null);
-  const active = activeIndex == null ? null : series[activeIndex];
-  const lastRecorded = available.at(-1)?.time;
-  const summary = available.length
-    ? `${title}. ${available.length} of ${series.length} ${weekly ? 'weeks' : 'days'} have recorded values. Peak ${TWO_DECIMAL_FORMAT.format(peak)} ${unit}. ${lineChart ? 'Dashed lines mark gaps in the logs.' : 'Unreported days are gaps.'}`
-    : `${title}. No logged values in the selected period.`;
-  const describeValue = (day, index) => day[field] === null
-    ? gapLabels.get(index) ?? 'No logged value'
-    : `${TWO_DECIMAL_FORMAT.format(day[field])} ${unit}`;
-  const describeDate = day => day.end === undefined || day.end === day.time
-    ? CHART_FULL_DATE_FORMAT.format(day.time)
-    : CHART_DATE_FORMAT.format(day.time) + ' – ' + CHART_FULL_DATE_FORMAT.format(day.end);
-  const ticks = [...new Set(Array.from({ length: 5 }, (_, index) => Math.round(index * (series.length - 1) / 4)))];
-
-  const moveFocus = (event, index) => {
-    if (event.key === 'Escape') {
-      setFocused(false);
-      setHoverIndex(null);
-      return;
+  const hasError = state === 'error';
+  const isLoading = state === 'loading';
+  const layout = useMemo(() => {
+    const available = series.flatMap((period, index) => period[field] === null ? [] : [{ ...period, index }]);
+    const peak = available.reduce((highest, period) => !highest || period[field] > highest[field] ? period : highest, null);
+    const axisTicks = chartTicks(peak?.[field] ?? 0);
+    const scale = axisTicks.at(-1);
+    const topTickLabel = NUMBER_FORMAT.format(scale) + ' ' + unit;
+    const left = Math.min(width / 3, topTickLabel.length * 7 + 12);
+    const right = width - 12;
+    const top = 25;
+    const baseline = height - 23;
+    const dayStep = Math.max(0, right - left) / (days.length || 1);
+    const dayIndex = new Map(days.map((day, index) => [day.time, index]));
+    const xDate = time => left + (dayIndex.get(time) + 0.5) * dayStep;
+    const x = index => (xDate(series[index].time) + xDate(series[index].end ?? series[index].time)) / 2;
+    const y = value => baseline - (value / scale) * (baseline - top);
+    const segments = [];
+    const bridges = [];
+    if (lineChart) {
+      available.forEach((period, index) => {
+        const previous = available[index - 1];
+        const point = [x(period.index), y(period[field])];
+        const isGap = previous && period.index - previous.index > 1;
+        if (!previous || isGap) segments.push([]);
+        segments.at(-1).push(point);
+        if (isGap) bridges.push([previous, period]);
+      });
     }
-    const nextIndex = {
-      ArrowLeft: index - 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: series.length - 1,
-    }[event.key];
-    if (nextIndex === undefined) return;
+    return { available, peak, axisTicks, topTickLabel, left, right, top, baseline, dayStep, xDate, x, y, segments, bridges };
+  }, [days, series, field, lineChart, unit, width, height]);
+
+  useLayoutEffect(() => {
+    const node = plotRef.current;
+    function measure({ width, height }) {
+      setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+    }
+    measure(node.getBoundingClientRect());
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const { available, peak, axisTicks, topTickLabel, left, right, top, baseline, dayStep, xDate, x, y, segments, bridges } = layout;
+  const isMeasured = width > 0 && baseline > top;
+  const tickCount = Math.min(days.length, width < 320 ? 3 : 5);
+  const tickStep = Math.floor((days.length - 1) / Math.max(1, tickCount - 1));
+  const firstTick = days.length - 1 - tickStep * (tickCount - 1);
+  const ticks = Array.from({ length: tickCount }, (_, index) => firstTick + index * tickStep);
+  const activeIndex = hoverIndex ?? focusIndex;
+  const active = activeIndex === null ? null : series[activeIndex];
+  const partial = available.some(period => isPartialChartWeek(period, today));
+  const valueLabel = period => TWO_DECIMAL_FORMAT.format(period[field]) + ' ' + unit;
+  const logLabel = period => {
+    const count = period[field + 'Logs'];
+    return NUMBER_FORMAT.format(count) + (count === 1 ? ' log' : ' logs');
+  };
+  const activeValue = active && (active[field] === null ? 'No logged value' : valueLabel(active));
+  const summary = peak
+    ? title + '. ' + available.length + ' of ' + series.length + (weekly ? ' weeks' : ' days') + ' have logged values. Peak ' + valueLabel(peak) + ' on ' + chartPeriodLabel(peak) + '.'
+    : title + '. No logged values in this range.';
+
+  function showPointerPeriod(event) {
+    const bounds = plotRef.current.getBoundingClientRect();
+    const position = event.clientX - bounds.left;
+    const index = series.findIndex(period => position < xDate(period.end ?? period.time) + dayStep / 2);
+    const next = index === -1 ? series.length - 1 : index;
+    if (hoverIndex !== next) setHoverIndex(next);
+  }
+
+  function moveFocus(event) {
+    const index = focusIndex ?? hoverIndex ?? available.at(-1).index;
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: series.length - 1 }[event.key];
+    if (next === undefined && event.key !== 'Escape') return;
     event.preventDefault();
     setHoverIndex(null);
-    event.currentTarget.parentElement.children[Math.max(0, Math.min(series.length - 1, nextIndex))]?.focus({ preventScroll: true });
-  };
+    setFocusIndex(next === undefined ? null : Math.max(0, Math.min(series.length - 1, next)));
+  }
 
   return (
-    <section className={PANEL + ` planter-analytics-analysis-card planter-analytics-chart-card planter-analytics-${lineChart ? 'line' : 'bars'}`} aria-labelledby={id + '-title'}>
-      <div className="planter-analytics-chart-heading">
-        <h2 id={id + '-title'} className="planter-analytics-card-title">{title}</h2>
-        <div className="planter-analytics-range" role="group" aria-label={title + ' date range'}>
-          {CHART_RANGES.map(days => (
-            <button key={days} type="button" className={FOCUS} aria-label={`${days} days`} aria-pressed={range === days} onClick={() => onRangeChange(days)}>{days}d</button>
-          ))}
-        </div>
-        <p className="planter-analytics-chart-subtitle">Logged days only · {weekly && 'Weekly totals · '}{unit}</p>
+    <div className="planter-analytics-chart" onPointerLeave={() => setHoverIndex(null)}>
+      <div className="planter-analytics-chart-detail">
+        <span className="planter-analytics-chart-subtitle">{subtitle}</span>
+        {active ? (
+          <div id={id + '-tooltip'} role="tooltip" className="planter-analytics-chart-tooltip">
+            <span>{chartPeriodLabel(active)}{isPartialChartWeek(active, today) && ' · Partial week'}
+              {!lineChart && activeIndex === peak?.index && ' · Peak day'}</span>
+            <span><strong>{activeValue}</strong>{' '}<span className="planter-analytics-chart-log-count">{logLabel(active)}</span></span>
+          </div>
+        ) : peak && (
+          <span className="planter-analytics-chart-peak">
+            · Peak {CHART_DATE_FORMAT.format(peak.time)} <strong>{valueLabel(peak)}</strong>
+          </span>
+        )}
       </div>
-      <div className="planter-analytics-chart">
-        <div className="planter-analytics-chart-scale" aria-hidden="true">
-          {[...axisTicks].reverse().map(tick => <span key={tick}>{available.length ? NUMBER_FORMAT.format(tick) : '—'}</span>)}
-        </div>
-        <div className="planter-analytics-plot">
-          <svg role="img" aria-label={summary} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-            <defs>
-              <linearGradient id={id + '-fill'} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--analytics-chart-accent)" stopOpacity=".32" />
-                <stop offset="100%" stopColor="var(--analytics-chart-accent)" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {axisTicks.map(tick => <path key={tick} className="planter-analytics-chart-gridline" d={`M0,${y(tick)} H${width}`} />)}
-            {bridges.map(({ key, from, to }) => (
-              <path key={key} className="planter-analytics-line-bridge" d={`M${from.join(',')} L${to.join(',')}`} vectorEffect="non-scaling-stroke" />
+      <div ref={plotRef} className="planter-analytics-plot">
+        {isMeasured && peak && (
+          <svg role="img" aria-label={summary} viewBox={'0 0 ' + width + ' ' + height}>
+            {!lineChart && (
+              <defs>
+                <clipPath id={id + '-bars'}>
+                  <rect x={left} y={top} width={right - left} height={baseline - top} />
+                </clipPath>
+              </defs>
+            )}
+            {axisTicks.map(tick => (
+              <g key={tick}>
+                <path className="planter-analytics-chart-gridline" data-baseline={tick === 0 || undefined} d={'M' + left + ',' + y(tick) + ' H' + right} />
+                <text className="planter-analytics-axis-label" x={left - 9} y={y(tick)} textAnchor="end" dominantBaseline="central">
+                  {tick === axisTicks.at(-1) ? topTickLabel : NUMBER_FORMAT.format(tick)}
+                </text>
+              </g>
             ))}
-            {segments.filter(segment => segment.length > 1).map(segment => {
-              const path = segment.map((point, index) => `${index ? 'L' : 'M'}${point.join(',')}`).join(' ');
+            {ticks.map(index => {
+              const time = days[index].time;
+              const center = xDate(time);
+              const anchor = center < 20 ? 'start' : center > width - 20 ? 'end' : 'middle';
               return (
-                <g key={segment[0][0]}>
-                  <path d={`${path} L${segment.at(-1)[0]},${baseline} H${segment[0][0]} Z`} fill={`url(#${id}-fill)`} />
-                  <path className="planter-analytics-line-stroke" d={path} vectorEffect="non-scaling-stroke" />
+                <g key={time}>
+                  <path className="planter-analytics-chart-tick" d={'M' + center + ',' + baseline + ' v4'} />
+                  <text className="planter-analytics-axis-label" data-axis-date="" x={center} y={height - 3} textAnchor={anchor}>{CHART_DATE_FORMAT.format(time)}</text>
                 </g>
               );
             })}
-            {lineChart && available.map(day => (
-              <circle key={day.time} className="planter-analytics-line-dot" cx={x(day.index)} cy={y(day[field])} r={day.index === activeIndex ? 4 : 2.75} />
+            {bridges.map(([from, to]) => (
+              <path key={to.time} className="planter-analytics-line-bridge"
+                d={'M' + x(from.index) + ',' + y(from[field]) + ' L' + x(to.index) + ',' + y(to[field])} />
             ))}
-            {!lineChart && series.map((day, index) => {
-              if (day[field] === null) return null;
-              const barWidth = Math.min(22, step * 0.58);
-              return <rect key={day.time} className="planter-analytics-chart-bar" data-highlighted={(active ? activeIndex === index : day.time === lastRecorded) ? '' : undefined} x={x(index) - barWidth / 2} y={y(day[field])} width={barWidth} height={baseline - y(day[field])} rx="2" />;
+            {segments.filter(segment => segment.length > 1).map(segment => {
+              const path = 'M' + segment.map(point => point.join(',')).join(' L');
+              return (
+                <g key={segment[0][0]}>
+                  <path className="planter-analytics-line-area"
+                    d={path + ' L' + segment.at(-1)[0] + ',' + baseline + ' H' + segment[0][0] + ' Z'} />
+                  <path className="planter-analytics-line-stroke" d={path} />
+                </g>
+              );
             })}
-            {active && <path className="planter-analytics-chart-cursor" d={`M${x(activeIndex)},0 V${baseline}`} vectorEffect="non-scaling-stroke" />}
+            {active && <path className="planter-analytics-chart-cursor" d={'M' + x(activeIndex) + ',' + top + ' V' + baseline} />}
+            {available.map(period => {
+              const isActive = period.index === activeIndex;
+              const isPeak = period.index === peak.index;
+              if (lineChart) return <circle key={period.time} className="planter-analytics-line-dot" cx={x(period.index)} cy={y(period[field])}
+                data-partial={isPartialChartWeek(period, today) || undefined} r={isActive ? 5 : 3.5} />;
+              const barWidth = Math.min(26, dayStep * 0.77);
+              const barHeight = baseline - y(period[field]);
+              const radius = Math.min(3, barWidth / 2, barHeight);
+              return <rect key={period.time} className="planter-analytics-chart-bar" data-active={isActive || undefined}
+                data-peak={isPeak || undefined} x={x(period.index) - barWidth / 2} y={y(period[field])}
+                width={barWidth} height={barHeight + radius} rx={radius} clipPath={'url(#' + id + '-bars)'} />;
+            })}
+            {!lineChart && (
+              <text x={x(peak.index)} y={y(peak[field]) - 8} textAnchor={x(peak.index) > width - 16 ? 'end' : 'middle'}
+                className="planter-analytics-peak-callout" aria-hidden="true">Peak</text>
+            )}
           </svg>
-          {!available.length && (
-            <div className="planter-analytics-chart-empty">
-              <CardState state={state} label={title.toLowerCase()}>
-                {lineChart ? 'No logged net cane in this range.' : 'No logged hectares in this range.'}
-              </CardState>
-            </div>
-          )}
-          {series.length > 0 && (
-            <div className="planter-analytics-chart-targets" role="group" aria-label={title + (weekly ? ' weekly' : ' daily') + ' values. Use the left and right arrow keys.'} onPointerLeave={() => setHoverIndex(null)}>
-              {series.map((day, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  className={FOCUS}
-                  tabIndex={tabIndex === index ? 0 : -1}
-                  aria-label={`${describeDate(day)}: ${describeValue(day, index)}`}
-                  aria-describedby={activeIndex === index ? id + '-tooltip' : undefined}
-                  onPointerEnter={() => setHoverIndex(index)}
-                  onFocus={() => { setFocusIndex(index); setFocused(true); setHoverIndex(null); }}
-                  onBlur={() => setFocused(false)}
-                  onKeyDown={event => moveFocus(event, index)}
-                />
-              ))}
-            </div>
-          )}
-          {active && (
-            <div id={id + '-tooltip'} role="tooltip" className="planter-analytics-chart-tooltip" style={{ '--analytics-tooltip-position': `${(x(activeIndex) / width) * 100}%` }}>
-              <span>{describeDate(active)}</span>
-              <strong>{describeValue(active, activeIndex)}</strong>
-            </div>
-          )}
-        </div>
-        <div className="planter-analytics-chart-dates" aria-hidden="true">
-          {series.length ? ticks.map(index => <span key={index}>{CHART_DATE_FORMAT.format(series[index].time)}</span>) : <span>Dates unavailable</span>}
-        </div>
+        )}
+        {!peak && (
+          <div className="planter-analytics-chart-empty" role={hasError ? 'alert' : 'status'}>
+            <strong>{hasError ? 'Chart unavailable' : isLoading ? 'Loading harvest logs…' : 'No logs in this range'}</strong>
+            {!isLoading && <span>{hasError ? 'Refresh the dashboard to try again.' : range < CHART_RANGES.at(-1)
+              ? 'Try a longer date range.' : 'No logged values match these filters.'}</span>}
+          </div>
+        )}
+        {isMeasured && peak && (
+          <button type="button" className={'planter-analytics-chart-explore ' + FOCUS} aria-label={'Explore ' + title.toLowerCase()}
+            aria-describedby={id + '-instructions'} style={{ left, right: width - right, top, bottom: height - baseline }}
+            onPointerMove={event => { if (event.pointerType !== 'touch') showPointerPeriod(event); }}
+            onClick={event => { if (event.detail > 0) showPointerPeriod(event); }}
+            onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setFocusIndex(available.at(-1).index); }}
+            onBlur={() => { setFocusIndex(null); setHoverIndex(null); }}
+            onKeyDown={moveFocus}
+          />
+        )}
       </div>
+      <div className="planter-analytics-chart-legend">
+        {bridges.length > 0 && <span><i className="planter-analytics-gap-key" aria-hidden="true" /> Dashed line · No logs</span>}
+        {partial && <span><i className="planter-analytics-partial-key" aria-hidden="true" /> Partial week</span>}
+      </div>
+      <span id={id + '-instructions'} className="sr-only">Use the left and right arrow keys to read each period. Home and End jump to the first and last period. Escape dismisses the details.</span>
+      <div role="status" className="sr-only">
+        {focusIndex !== null && activeIndex === focusIndex && active &&
+          [chartPeriodLabel(active), activeValue, logLabel(active), isPartialChartWeek(active, today) ? 'Partial week' : ''].filter(Boolean).join('. ')}
+      </div>
+    </div>
+  );
+}
+
+function HarvestChartRange({ range, onRangeChange, disabled }) {
+  const name = useId();
+  return (
+    <fieldset disabled={disabled} className="planter-analytics-chart-range">
+      <legend className="sr-only">Date range for both harvest charts</legend>
+      {CHART_RANGES.map(option => (
+        <label key={option}>
+          <input type="radio" className="sr-only" name={name} value={option}
+            checked={range === option} onChange={() => onRangeChange(option)} />
+          <span>{option}<span aria-hidden="true">d</span><span className="sr-only"> days</span></span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function LoggedHarvestChart({ title, series: days, field, unit, range, state, today, controls }) {
+  const id = useId();
+  const lineChart = field === 'tons';
+  const weekly = lineChart && range > 14 && days.filter(day => day[field] !== null).length > 20;
+  const series = useMemo(() => {
+    if (!weekly) return days;
+    const countKey = field + 'Logs';
+    const totals = groupChartWeeks(days, field);
+    const counts = groupChartWeeks(days, countKey);
+    return totals.map((week, index) => ({ ...week, [countKey]: counts[index][countKey] }));
+  }, [days, field, weekly]);
+  const plotKey = [field, range, weekly, days[0]?.time, days.at(-1)?.time].join(':');
+  const hasValues = days.some(day => day[field] !== null);
+  const refreshLabel = state === 'loading' ? 'Refreshing · Showing loaded data' : 'Update failed · Showing loaded data';
+  const subtitle = state !== 'ready' && hasValues ? refreshLabel : (weekly ? 'Weekly' : 'Daily') + ' · Logged days only';
+
+  return (
+    <section className={ANALYSIS_CARD + ' planter-analytics-chart-card planter-analytics-' + (lineChart ? 'line' : 'bars')} aria-labelledby={id + '-title'}>
+      <header className="flex items-baseline justify-between gap-2">
+        <h3 id={id + '-title'} className="planter-analytics-card-title">{title}</h3>
+        {controls}
+      </header>
+      <HarvestChartPlot key={plotKey} id={id} title={title} days={days} series={series} field={field} unit={unit}
+        subtitle={subtitle} weekly={weekly} today={today} state={state} range={range} />
     </section>
   );
 }
 
-function HarvestAreaChart({ totalHa, cutHa, remainingInStarted, percent, percentLabel, state }) {
-  const remainingHa = Math.max(0, totalHa - cutHa);
-  const { dailyHa, completionDay } = state === 'ready' ? getHarvestSeasonPacing(cutHa, remainingHa) : {};
+function HarvestAreaCards({ area, pacing, percentLabel, state, children }) {
+  const {
+    totalHa, cutHa, remainingHa, percent, startedPercent, partlyCutRemainingHa, noCutRemainingHa, noCutPercent,
+  } = area;
+  const { dailyHa, completionDay } = pacing;
   const hasKnownArea = state === 'ready' && totalHa > 0;
-  const areaLabel = (area) => hasKnownArea ? `${TWO_DECIMAL_FORMAT.format(area)} ha` : '—';
-  const paceLabel = state !== 'ready' ? '—' : dailyHa === null ? 'No pace yet' : `${TWO_DECIMAL_FORMAT.format(dailyHa)} ha/day`;
+  const areaLabel = value => hasKnownArea ? TWO_DECIMAL_FORMAT.format(value) + ' ha' : '—';
   const completionLabel = state !== 'ready' ? '—' : completionDay ? formatHarvestDateReadable(completionDay) : totalHa > 0 && remainingHa === 0 ? 'Complete' : 'No estimate yet';
-  const startedHa = Math.min(remainingHa, remainingInStarted);
-  const startedPercent = hasKnownArea ? Math.min(100 - percent, (100 * startedHa) / totalHa) : 0;
-  const toDisplayCents = area => Math.round(Number(TWO_DECIMAL_FORMAT.format(area).replaceAll(',', '')) * 100);
-  const remainingCents = toDisplayCents(remainingHa);
-  const startedCents = Math.min(remainingCents, toDisplayCents(startedHa));
-  // Give the final segment the display-rounded residual so the two labels add to Remaining.
   const segments = [
     { label: 'Cut', area: cutHa, share: percent, offset: 0, color: 'var(--analytics-chart-accent)' },
-    { label: 'Uncut on partly cut lots', shortLabel: 'Uncut · partly cut', area: startedCents / 100, share: startedPercent, offset: percent, color: 'var(--analytics-donut-partly-cut)' },
-    { label: 'Uncut on lots with no recorded cut', shortLabel: 'Uncut · no cut logged', area: (remainingCents - startedCents) / 100, share: 100 - percent - startedPercent, offset: percent + startedPercent, color: 'var(--analytics-donut-no-cut)' },
+    { label: 'Uncut · partly cut', area: partlyCutRemainingHa, share: startedPercent, offset: percent, color: 'var(--analytics-donut-partly-cut)' },
+    { label: 'Uncut · no cut logged', area: noCutRemainingHa, share: noCutPercent, offset: percent + startedPercent, color: 'var(--analytics-donut-no-cut)' },
   ];
+  const visibleSegments = hasKnownArea ? segments.filter(segment => segment.share > 0) : [];
+  const gap = visibleSegments.length > 1 ? Math.min(0.65, ...visibleSegments.map(segment => segment.share / 2)) : 0;
+  const areaStateLabel = state === 'loading' ? 'Loading…' : state === 'error' ? 'Area unavailable' : 'No field area';
   const donutSummary = hasKnownArea
-    ? `Harvested area: ${percentLabel} harvested. ${segments.map(segment => `${segment.label}: ${areaLabel(segment.area)}`).join('. ')}. Remaining: ${areaLabel(remainingHa)}.`
-    : 'Harvested area unavailable. No known field area for this selection.';
+    ? 'Harvested area: ' + percentLabel + ' harvested. ' + segments.map(segment => segment.label + ': ' + areaLabel(segment.area)).join('. ') + '. Remaining: ' + areaLabel(remainingHa) + '.'
+    : areaStateLabel;
 
   return (
-    <section className={PANEL + ' planter-analytics-analysis-card planter-analytics-area'} aria-labelledby="analytics-harvest-area">
-      <div className="planter-analytics-panel-heading">
-        <h2 id="analytics-harvest-area" className="planter-analytics-card-title">Harvested area</h2>
-      </div>
-      <div className="planter-analytics-area-body">
-        <dl className="planter-analytics-legend text-xs">
-          {segments.map(segment => (
-            <div key={segment.label}>
-              <dt title={segment.label}>
-                <span aria-hidden="true" className="planter-analytics-legend-mark" style={{ background: segment.color }} />
-                {segment.shortLabel ?? segment.label}
-              </dt>
-              <dd title={areaLabel(segment.area)}>{areaLabel(segment.area)}</dd>
+    <>
+      <section className={ANALYSIS_CARD + ' planter-analytics-area'} aria-labelledby="analytics-harvest-area">
+        <h3 id="analytics-harvest-area" className="planter-analytics-card-title">Harvested area</h3>
+        <div className="my-auto grid grid-cols-1 gap-4">
+          <div className="planter-analytics-donut justify-self-center">
+            <svg viewBox="5 5 106 106" role="img" aria-label={donutSummary}>
+              {!visibleSegments.length && <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="10" />}
+              {visibleSegments.map(segment => (
+                <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100"
+                  transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="10"
+                  strokeDasharray={(segment.share - gap) + ' ' + (100 - segment.share + gap)} strokeDashoffset={-segment.offset - gap / 2} />
+              ))}
+            </svg>
+            <div className="planter-analytics-donut-center text-center" aria-hidden="true">
+              <span className="planter-analytics-percentage font-semibold leading-tight">{percentLabel}</span>
+              <span className="text-xs leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : areaStateLabel}</span>
             </div>
-          ))}
-          <div className="border-t planter-analytics-divider">
-            <dt>Remaining</dt>
-            <dd title={areaLabel(remainingHa)}>{areaLabel(remainingHa)}</dd>
           </div>
-          <div>
-            <dt>Known field area</dt>
-            <dd title={areaLabel(totalHa)}>{areaLabel(totalHa)}</dd>
-          </div>
-        </dl>
-        <div className="planter-analytics-donut">
-          <svg viewBox="0 0 116 116" role="img" aria-label={donutSummary}>
-            <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="18" />
-            {hasKnownArea && segments.filter(segment => segment.share > 0).map(segment => (
-              <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100" transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="18" strokeDasharray={`${segment.share} ${100 - segment.share}`} strokeDashoffset={-segment.offset} />
+          <dl className="planter-analytics-area-legend text-xs">
+            {segments.map(segment => (
+              <div key={segment.label}>
+                <dt className="flex items-baseline planter-analytics-muted">
+                  <span aria-hidden="true" className="planter-analytics-legend-mark shrink-0" style={{ background: segment.color }} />
+                  {segment.label}
+                </dt>
+                <dd>{areaLabel(segment.area)}</dd>
+              </div>
             ))}
-          </svg>
-          <div className="planter-analytics-donut-center text-center" aria-hidden="true">
-            <span className="planter-analytics-percentage font-bold leading-tight tabular-nums">{percentLabel}</span>
-            <span className="text-[11px] leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : state === 'loading' ? 'Loading…' : 'No field area'}</span>
-          </div>
+            <div className="mt-1 border-t pt-2 planter-analytics-divider">
+              <dt className="planter-analytics-muted">Remaining</dt>
+              <dd>{areaLabel(remainingHa)}</dd>
+            </div>
+            <div>
+              <dt className="planter-analytics-muted">Known field area</dt>
+              <dd>{areaLabel(totalHa)}</dd>
+            </div>
+          </dl>
         </div>
-      </div>
-      <div className="planter-analytics-pacing border-t planter-analytics-divider">
-        <h3 className="text-sm font-semibold">Harvest Season Pacing</h3>
-        <dl className="planter-analytics-pacing-stats">
+      </section>
+      {children}
+      <section className={ANALYSIS_CARD + ' planter-analytics-pacing'} aria-labelledby="analytics-pacing-title">
+        <h3 id="analytics-pacing-title" className="planter-analytics-card-title">Season pacing</h3>
+        <dl className="grid gap-4">
           <div>
-            <dt className="text-xs planter-analytics-muted">Daily pace</dt>
-            <dd className="mt-1 text-sm font-semibold tabular-nums">{paceLabel}</dd>
+            <dt className="text-xs">Est. completion</dt>
+            <dd className="planter-analytics-stat-value mt-1 font-medium">{completionLabel}</dd>
           </div>
           <div>
-            <dt className="text-xs planter-analytics-muted">Est. completion</dt>
-            <dd className="mt-1 text-sm font-semibold tabular-nums">{completionLabel}</dd>
+            <dt className="text-xs">Season avg</dt>
+            <dd className="mt-1 font-semibold">
+              {state !== 'ready' ? '—' : dailyHa === null ? 'No pace yet' : (
+                <>{TWO_DECIMAL_FORMAT.format(dailyHa)} <span className="text-xs font-medium">ha/day</span></>
+              )}
+            </dd>
           </div>
         </dl>
-      </div>
-    </section>
+      </section>
+      <section className={ANALYSIS_CARD + ' planter-analytics-breakdown'} aria-labelledby="analytics-breakdown-title">
+        <h3 id="analytics-breakdown-title" className="planter-analytics-card-title">Area breakdown</h3>
+        <div className="grid gap-4">
+          <dl>
+            <dt className="text-xs planter-analytics-muted">Known field area</dt>
+            <dd className="planter-analytics-stat-value mt-1 font-medium">
+              {hasKnownArea ? <>{TWO_DECIMAL_FORMAT.format(totalHa)} <span className="planter-analytics-kpi-unit ml-0">ha</span></> : '—'}
+            </dd>
+          </dl>
+          <div className="planter-analytics-breakdown-bar flex rounded-full planter-analytics-track" aria-hidden="true">
+            {visibleSegments.map(segment => (
+              <span key={segment.label} style={{ width: segment.share + '%', background: segment.color }} />
+            ))}
+          </div>
+          <dl className="planter-analytics-breakdown-legend grid gap-x-3 gap-y-2">
+            {segments.map(segment => (
+              <div key={segment.label}>
+                <dt className="text-xs planter-analytics-muted">
+                  <span aria-hidden="true" className="planter-analytics-legend-mark" style={{ background: segment.color }} />
+                  {segment.label}
+                </dt>
+                <dd className="mt-1 font-semibold">{areaLabel(segment.area)}</dd>
+              </div>
+            ))}
+            <div>
+              <dt className="text-xs planter-analytics-muted">Remaining</dt>
+              <dd className="mt-1 font-semibold">{areaLabel(remainingHa)}</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -432,6 +545,7 @@ export default React.memo(function PlanterAnalytics({
   association,
   isLoading,
   loadError,
+  chartLoadError,
   onSelectLot,
 }) {
   const [rankMetric, setRankMetric] = useState('totalHa');
@@ -439,7 +553,8 @@ export default React.memo(function PlanterAnalytics({
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(DIRECTORY_PAGE_SIZE);
   const [openPlanter, setOpenPlanter] = useState(null);
-  const [chartRange, setChartRange] = useState(14);
+  const [chartRange, setChartRange] = useState(90);
+  const [chartMetric, setChartMetric] = useState('hectares');
   const [showAssociations, setShowAssociations] = useState(false);
   const directoryId = useId();
   const directoryRowsRef = useRef(null);
@@ -460,36 +575,23 @@ export default React.memo(function PlanterAnalytics({
   }, [city, association, query, sort]);
 
   const displayedLots = isLoading && scopedLots.length === 0 ? lastSettledLots.current : scopedLots;
-  const loggedDays = useMemo(() => groupLoggedHarvestDays(displayedLots, chartRange), [displayedLots, chartRange]);
+  const harvestDay = getHarvestDay();
+  const loggedDays = useMemo(
+    () => withChartLogCounts(groupLoggedHarvestDays(displayedLots, chartRange, new Date(harvestDay)), displayedLots),
+    [displayedLots, chartRange, harvestDay]
+  );
   const groups = useMemo(() => groupLotsByPlanter(displayedLots), [displayedLots]);
-  const harvestArea = useMemo(() => {
-    let totalHa = 0;
-    let cutHa = 0;
-    let remainingInStarted = 0;
-    for (const lot of displayedLots) {
-      const area = Number(lot.areaHa);
-      if (area > 0) {
-        totalHa += area;
-        const cut = Math.min(area, Math.max(0, Number(lot.harvestedAreaHa) || 0));
-        cutHa += cut;
-        if (cut > 0) remainingInStarted += area - cut;
-      }
-    }
-    return { totalHa, cutHa, remainingInStarted };
-  }, [displayedLots]);
-  const harvestedPercent = harvestArea.totalHa > 0 ? Math.min(100, (100 * harvestArea.cutHa) / harvestArea.totalHa) : 0;
+  const harvestArea = useMemo(() => summarizeKnownHarvestArea(displayedLots), [displayedLots]);
+  const pacing = useMemo(
+    () => getHarvestSeasonPacing(displayedLots, harvestArea.remainingHa, new Date(harvestDay)),
+    [displayedLots, harvestArea.remainingHa, harvestDay]
+  );
+  const harvestedPercent = harvestArea.percent;
   const harvestedPercentLabel = harvestArea.totalHa > 0 ? `${NUMBER_FORMAT.format(Number(harvestedPercent.toFixed(1)))}%` : '—';
   const weeklyTrends = useMemo(() => getHarvestWeeklyTrends(displayedLots), [displayedLots]);
-  const totals = useMemo(() => {
-    const totals = { totalHa: null, cutHa: 0 };
-    for (const group of groups) {
-      if (group.totalHa !== null) totals.totalHa = (totals.totalHa ?? 0) + group.totalHa;
-      totals.cutHa += group.cutHa;
-    }
-    return { ...totals, ...summarizeTableLotProduction(displayedLots) };
-  }, [groups, displayedLots]);
+  const totals = useMemo(() => summarizeTableLotProduction(displayedLots), [displayedLots]);
   const ranking = useMemo(
-    () => groups.filter((group) => group[rankMetric] !== null).sort((a, b) => comparePlanters(a, b, rankMetric)).slice(0, 5),
+    () => groups.filter((group) => group[rankMetric] !== null).sort((a, b) => comparePlanters(a, b, rankMetric)).slice(0, RANKING_LIMIT),
     [groups, rankMetric]
   );
   const directory = useMemo(
@@ -500,9 +602,10 @@ export default React.memo(function PlanterAnalytics({
   const metric = METRICS.find(({ key }) => key === rankMetric);
   const hasLots = displayedLots.length > 0;
   const state = hasLots ? 'ready' : loadError ? 'error' : isLoading ? 'loading' : 'empty';
+  const chartState = chartLoadError || loadError ? 'error' : isLoading ? 'loading' : 'ready';
   const directoryCount = `Showing ${Math.min(limit, directory.length)} of ${directory.length} matching planters`;
   const notes = {
-    totalHa: `${TWO_DECIMAL_FORMAT.format(totals.cutHa)} ha cut across ${displayedLots.length} lots`,
+    totalHa: harvestArea.lotsWithArea ? 'Lots with known field area' : 'No known field area',
     totalTons: `Sum of net cane from ${totals.lotsWithTons} of ${displayedLots.length} Table lots`,
     lkgTc: totals.lkgTc === null
       ? 'Needs a lot with net tons and LKG/TC'
@@ -522,73 +625,104 @@ export default React.memo(function PlanterAnalytics({
               : !hasLots ? 'No planter lots match these filters.' : ''}
           </div>
           <div className="planter-analytics-data" data-refreshing={isLoading && hasLots ? '' : undefined} aria-busy={isLoading}>
-            <div className="planter-analytics-analysis">
-              <section className={PANEL + ' planter-analytics-analysis-card planter-analytics-overview'} aria-labelledby="analytics-overview-title">
-                <h2 id="analytics-overview-title" className="planter-analytics-card-title">Harvest overview</h2>
-                <dl className="planter-analytics-kpis">
-                  {KPI_METRICS.map(({ icon: Icon, ...item }) => {
-                    const value = !hasLots ? '—' : item.key === 'harvestedPercent' ? harvestedPercentLabel : formatMetric(totals[item.key], item);
-                    const caption = hasLots ? notes[item.key] : state === 'loading' ? 'Loading figures…' : state === 'error' ? 'Couldn’t load figures.' : 'No figures available for these lots.';
-                    return (
-                      <div key={item.key} className="planter-analytics-kpi">
-                        <dt className="flex min-w-0 items-center justify-between gap-2 text-xs font-medium planter-analytics-muted">
-                          <span className="truncate" title={item.label}>{item.label}</span>
-                          <span className="shrink-0 rounded-md planter-analytics-selected planter-analytics-accent p-1.5">
-                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+            <section className="planter-analytics-overview grid min-w-0 gap-4" aria-labelledby="analytics-overview-title">
+              <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-4 pb-1">
+                <h2 id="analytics-overview-title" className="planter-analytics-display">Harvest overview</h2>
+                <HarvestChartRange range={chartRange} onRangeChange={setChartRange} disabled={chartState !== 'ready'} />
+              </header>
+              <div className="planter-analytics-harvest-grid">
+              <dl className="planter-analytics-kpi-grid grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-4">
+                {KPI_METRICS.map(item => {
+                  const metricValue = item.key === 'totalHa' ? harvestArea.totalHa || null : totals[item.key];
+                  const isPercent = item.key === 'harvestedPercent';
+                  const unit = isPercent ? '%' : item.key === 'lkgTc' ? 'LKG/TC' : item.unit;
+                  const value = !hasLots ? '—' : isPercent ? harvestedPercentLabel.replace(/%$/, '') : formatMetric(metricValue, { decimals: item.decimals });
+                  const caption = hasLots ? notes[item.key] : state === 'loading' ? 'Loading figures…' : state === 'error' ? 'Couldn’t load figures.' : 'No figures available for these lots.';
+                  const captionId = directoryId + '-' + item.key + '-caption';
+                  return (
+                    <div key={item.key} className={PANEL + ' planter-analytics-kpi grid gap-2 p-6'}>
+                      <dt className="flex items-center justify-between gap-1 text-[0.8125rem] font-medium planter-analytics-muted">
+                        {item.label}
+                        {hasLots && (
+                          <span className="planter-analytics-kpi-hint">
+                            <button type="button" className={'planter-analytics-kpi-info ' + FOCUS} aria-label={'About ' + item.label}
+                              aria-describedby={captionId} onClick={event => event.currentTarget.focus()}>
+                              <Info className="size-4" aria-hidden="true" />
+                            </button>
+                            <span id={captionId} role="tooltip" className="planter-analytics-kpi-tooltip">{caption}</span>
                           </span>
-                        </dt>
-                        <dd className="planter-analytics-kpi-value truncate font-semibold tracking-tight tabular-nums" title={item.key === 'lkgTc' && value !== '—' ? `${value} LKG/TC` : value}>
-                          {state === 'loading' ? <span aria-hidden="true" className="planter-analytics-kpi-skeleton planter-analytics-track" /> : value}
-                          {item.key === 'lkgTc' && value !== '—' && <span className="ml-1.5 text-sm font-medium">LKG/TC</span>}
-                        </dd>
-                        <dd className="planter-analytics-kpi-lines text-xs tabular-nums planter-analytics-muted" title={caption}>{caption}</dd>
-                        <dd className="planter-analytics-kpi-comparison">
-                          {item.key === 'totalHa' && hasLots && (
-                            <span className="planter-analytics-trend">{TWO_DECIMAL_FORMAT.format(totals.cutHa)} ha cut</span>
+                        )}
+                      </dt>
+                      <dd className="self-end">
+                        <span className="planter-analytics-kpi-value font-medium">
+                          {state === 'loading' ? <span aria-hidden="true" className="planter-analytics-kpi-skeleton planter-analytics-track" /> : (
+                            <>
+                              <span>{value}</span>
+                              {unit && value !== '—' && <span className="planter-analytics-kpi-unit">{isPercent ? '' : ' '}{unit}</span>}
+                            </>
                           )}
-                          {item.key === 'harvestedPercent' && harvestArea.totalHa > 0 && (
-                            <div className="planter-analytics-kpi-progress planter-analytics-track" role="progressbar" aria-label="Harvested area" aria-valuenow={harvestedPercent} aria-valuetext={harvestedPercentLabel}>
-                              <span className="planter-analytics-fill-area" style={{ width: `${harvestedPercent}%` }} />
-                            </div>
-                          )}
-                          {hasLots && (item.key === 'totalTons' || item.key === 'lkgTc') && <WeeklyTrend change={weeklyTrends[item.key]} />}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
-              </section>
-              <LoggedHarvestChart title="Logged net cane" series={loggedDays} field="tons" unit="MT" range={chartRange} onRangeChange={setChartRange} state={state} />
-              <HarvestAreaChart {...harvestArea} percent={harvestedPercent} percentLabel={harvestedPercentLabel} state={state} />
-              <LoggedHarvestChart title="Logged hectares" series={loggedDays} field="hectares" unit="ha" range={chartRange} onRangeChange={setChartRange} state={state} />
-              <section className={PANEL + ' planter-analytics-analysis-card planter-analytics-rankings'} aria-labelledby="analytics-rankings-title">
-                <h2 id="analytics-rankings-title" className="planter-analytics-card-title">Rankings</h2>
-                <div className="planter-analytics-rankings-heading">
-                  <div className="planter-analytics-range planter-analytics-ranking-toggle" role="group" aria-label="Ranking view">
-                    <button type="button" className={FOCUS} aria-pressed={!showAssociations} onClick={() => setShowAssociations(false)}>Planters</button>
-                    <button type="button" className={FOCUS} aria-pressed={showAssociations} onClick={() => setShowAssociations(true)}>Associations</button>
-                  </div>
-                  {showAssociations ? (
-                    <span className="planter-analytics-sample-badge" title="Top associations by yield (LKG/TC)">Sample data</span>
-                  ) : (
-                    <AnalyticsSelect label="Ranking metric" overlayRef={overlayRef} value={rankMetric} options={RANK_METRIC_OPTIONS} onChange={setRankMetric} disabled={!hasLots} />
-                  )}
-                </div>
-                <div className="planter-analytics-ranking-body">
-                  <RankingBars
-                    items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : ranking.map((group) => ({ key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric] }))}
-                    metric={showAssociations ? { ...METRICS[2], color: METRICS[0].color } : metric}
-                  />
-                  {!(showAssociations ? hasLots : ranking.length) && (
-                    <div className="planter-analytics-ranking-empty">
-                      <CardState state={state} label={showAssociations ? 'association rankings' : 'planter rankings'}>
-                        {showAssociations ? 'No association rankings available for these filters.' : 'No figures available for this metric.'}
-                      </CardState>
+                        </span>
+                      </dd>
+                      <dd className="planter-analytics-kpi-meta">
+                        {!hasLots && caption}
+                        {hasLots && item.key === 'totalHa' && harvestArea.lotsWithArea > 0 && (
+                          <span>{TWO_DECIMAL_FORMAT.format(harvestArea.cutHa)} ha cut</span>
+                        )}
+                        {hasLots && (item.key === 'totalTons' || item.key === 'lkgTc') && <WeeklyTrend change={weeklyTrends[item.key]} />}
+                        {isPercent && harvestArea.totalHa > 0 && (
+                          <span className="planter-analytics-kpi-progress planter-analytics-track" role="progressbar"
+                            aria-label="Harvested area" aria-valuenow={harvestedPercent} aria-valuetext={harvestedPercentLabel}>
+                            <span className="planter-analytics-fill-area" style={{ width: harvestedPercent + '%' }} />
+                          </span>
+                        )}
+                      </dd>
                     </div>
-                  )}
-                </div>
-              </section>
-            </div>
+                  );
+                })}
+              </dl>
+                <HarvestAreaCards area={harvestArea} pacing={pacing} percentLabel={harvestedPercentLabel} state={state}>
+                  <LoggedHarvestChart title={chartMetric === 'hectares' ? 'Logged hectares' : 'Logged net cane'}
+                    series={loggedDays} field={chartMetric} unit={chartMetric === 'hectares' ? 'ha' : 'MT'}
+                    range={chartRange} state={chartState} today={Date.parse(harvestDay)}
+                    controls={(
+                      <div className="planter-analytics-range planter-analytics-metric-toggle" role="group" aria-label="Chart metric">
+                        <button type="button" className={FOCUS} aria-pressed={chartMetric === 'hectares'} onClick={() => setChartMetric('hectares')}>Hectares</button>
+                        <button type="button" className={FOCUS} aria-pressed={chartMetric === 'tons'} onClick={() => setChartMetric('tons')}>Net cane</button>
+                      </div>
+                    )} />
+                </HarvestAreaCards>
+                <section className={ANALYSIS_CARD + ' planter-analytics-rankings'} aria-labelledby="analytics-rankings-title">
+                  <header className="grid gap-3">
+                    <h3 id="analytics-rankings-title" className="planter-analytics-card-title">Rankings</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="planter-analytics-range planter-analytics-ranking-toggle" role="group" aria-label="Ranking view">
+                        <button type="button" className={FOCUS} aria-pressed={!showAssociations} onClick={() => setShowAssociations(false)}>Planters</button>
+                        <button type="button" className={FOCUS} aria-pressed={showAssociations} onClick={() => setShowAssociations(true)}>Associations</button>
+                      </div>
+                      {showAssociations ? (
+                        <span className="planter-analytics-sample-badge" title="Top associations by yield (LKG/TC)">Sample data</span>
+                      ) : (
+                        <AnalyticsSelect label="Ranking metric" overlayRef={overlayRef} value={rankMetric} options={RANK_METRIC_OPTIONS}
+                          onChange={setRankMetric} disabled={!hasLots} className="planter-analytics-ranking-metric" />
+                      )}
+                    </div>
+                  </header>
+                  <div className="planter-analytics-ranking-body">
+                    <RankingBars
+                      items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : ranking.map((group) => ({ key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric] }))}
+                      metric={showAssociations ? METRICS[2] : metric}
+                    />
+                    {!(showAssociations ? hasLots : ranking.length) && (
+                      <div className="planter-analytics-ranking-empty">
+                        <CardState state={state} label={showAssociations ? 'association rankings' : 'planter rankings'}>
+                          {showAssociations ? 'No association rankings available for these filters.' : 'No figures available for this metric.'}
+                        </CardState>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </section>
 
               <section className={PANEL + ' planter-analytics-directory'} aria-labelledby="planter-directory-title">
                 <div className="planter-analytics-directory-toolbar flex shrink-0 flex-wrap items-end justify-between gap-3 p-4">
