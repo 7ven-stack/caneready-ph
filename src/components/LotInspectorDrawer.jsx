@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
+  ArrowLeft,
   X,
   Calendar,
   MapPin,
@@ -273,6 +274,7 @@ export default function LotInspectorDrawer({
   initialEditMode = false,
   initialTab = 'overview',
   isReadOnly = false,
+  mobileTableSheet = false,
 }) {
   const [renderedLot, setRenderedLot] = useState(lot);
   const [isVisible, setIsVisible] = useState(false);
@@ -316,6 +318,8 @@ export default function LotInspectorDrawer({
   const detailsTabRef = useRef(null);
   const historyTabRef = useRef(null);
   const drawerBodyRef = useRef(null);
+  const mobileCloseRef = useRef(null);
+  const drawerPanelRef = useRef(null);
   const lotId = lot?.id;
 
   useEffect(() => setSelectedReportDate(''), [lotId]);
@@ -372,10 +376,28 @@ export default function LotInspectorDrawer({
         else if (isEditingInfo) setIsEditingInfo(false);
         else onClose();
       }
+      if (e.key === 'Tab' && !e.defaultPrevented && lot && mobileTableSheet && window.matchMedia('(width < 768px)').matches && drawerPanelRef.current) {
+        const items = [...drawerPanelRef.current.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+          .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length > 0);
+        const first = items[0];
+        const last = items.at(-1);
+        const focused = document.activeElement;
+        if (first && (!items.includes(focused) || (e.shiftKey ? focused === first : focused === last))) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lot, isEditingInfo, isCutFormOpen, isScheduleOpen, confirmDelete, onClose]);
+  }, [lot, isEditingInfo, isCutFormOpen, isScheduleOpen, confirmDelete, mobileTableSheet, onClose]);
+
+  useEffect(() => {
+    if (!isVisible || !mobileTableSheet || !window.matchMedia('(width < 768px)').matches) return;
+    const opener = document.activeElement;
+    mobileCloseRef.current?.focus({ preventScroll: true });
+    return () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  }, [isVisible, mobileTableSheet]);
 
   useLayoutEffect(() => {
     if (isEditingInfo && drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
@@ -687,6 +709,7 @@ export default function LotInspectorDrawer({
 
   return (
     <div
+      data-mobile-table-sheet={mobileTableSheet || undefined}
       className={
         'fixed inset-0 z-[1000] overflow-hidden flex justify-end transition-colors duration-300 ' +
         (isVisible
@@ -696,6 +719,7 @@ export default function LotInspectorDrawer({
       onClick={onClose}
     >
       <div
+        ref={drawerPanelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="lot-drawer-title"
@@ -709,9 +733,9 @@ export default function LotInspectorDrawer({
         <div className={'h-1.5 w-full shrink-0 ' + styles.bar} />
 
         {/* ---------- Header ---------- */}
-        <header className="px-4 pt-3 pb-3 sm:px-5 sm:pt-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+        <header className="cane-lot-sheet-header px-4 pt-3 pb-3 sm:px-5 sm:pt-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="cane-lot-sheet-header-row flex items-center justify-between gap-2">
+            <div className="cane-lot-sheet-badges flex flex-wrap items-center gap-2">
               <LotHeaderBadges lot={renderedLot} />
               {isReadOnly && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -720,13 +744,15 @@ export default function LotInspectorDrawer({
               )}
             </div>
             <button
+              ref={mobileCloseRef}
               type="button"
               onClick={onClose}
               title="Close (Esc)"
               aria-label="Close"
-              className="-mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="cane-lot-sheet-close -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              <X className="w-5 h-5" />
+              <X className="cane-lot-sheet-x size-5" aria-hidden="true" />
+              {mobileTableSheet && <ArrowLeft className="cane-lot-sheet-back hidden size-5" aria-hidden="true" />}
             </button>
           </div>
 

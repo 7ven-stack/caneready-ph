@@ -703,10 +703,11 @@ export default function GisAdvancedTools({
       }
     >
       <button type="button" onClick={startSplit} disabled={locked || !canSplit}
+        aria-label="Split Plot"
         title={canSplit ? 'Draw a line to divide this lot' : 'Select a saved, unmerged lot to split'}
         className={btnBase + ' ' + (canSplit ? btnIdle : btnOff)}>
         <Scissors className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Split Plot
+        <span className="hidden md:inline">Split Plot</span>
       </button>
       <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-300 dark:bg-slate-700" />
       <button

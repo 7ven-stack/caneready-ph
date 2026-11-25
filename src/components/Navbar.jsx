@@ -45,6 +45,8 @@ export default function Navbar({
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState('ALL');
   const notifRef = useRef(null);
+  const overflowRef = useRef(null);
+  const overflowTriggerRef = useRef(null);
 
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstallable, setIsInstallable] = useState(false);
@@ -142,9 +144,29 @@ const handleInstallClick = async () => {
     };
   }, [isNotifOpen]);
 
+  useEffect(() => {
+    function closeOutside(event) {
+      const menu = overflowRef.current;
+      if (menu?.open && !menu.contains(event.target)) menu.open = false;
+    }
+
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+    };
+  }, []);
+
+  function closeMobileOverflow() {
+    overflowRef.current.open = false;
+    overflowTriggerRef.current.focus();
+  }
+
   const handleSignOut = () => supabase.auth.signOut();
 
   return (
+    <>
     <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex shrink-0 items-center select-none">
       <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
         {/* Brand Identity */}
@@ -152,6 +174,9 @@ const handleInstallClick = async () => {
           <div className="w-10 h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
             <img src="/hpco-logo.png" alt="HPCO logo" className="h-full w-full object-contain" draggable={false} />
           </div>
+          <span className="cane-mobile-screen-title truncate text-lg font-semibold md:hidden">
+            {MAIN_VIEWS.find(({ id }) => id === viewMode)?.label}
+          </span>
           {SHOW_STATUS_BADGES && isReadOnly && (
             <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               View Only
@@ -228,7 +253,7 @@ const handleInstallClick = async () => {
           )}
 
           {onViewModeChange && (
-            <nav aria-label="Main views" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+            <nav aria-label="Main views" className="cane-desktop-nav inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
               {MAIN_VIEWS.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -255,8 +280,10 @@ const handleInstallClick = async () => {
               type="button"
               onClick={() => setIsNotifOpen((prev) => !prev)}
               title="Planter Harvest Schedule Reminders"
+              aria-label={'Planter Harvest Schedule Reminders' + (attentionItems.length ? ` (${attentionItems.length})` : '')}
+              aria-expanded={isNotifOpen}
               className={
-                'relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all ' +
+                'cane-notification-trigger relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all ' +
                 (isNotifOpen
                   ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-500/15'
                   : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200')
@@ -362,7 +389,7 @@ const handleInstallClick = async () => {
                     </p>
                   </div>
                 ) : (
-                  <div className="max-h-[min(340px,55vh)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                  <div className="cane-notification-list max-h-[min(340px,55vh)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
                     {visibleNotifItems.map((item) => {
                       const lot = item.lot;
                       return (
@@ -508,57 +535,61 @@ const handleInstallClick = async () => {
     <span>Install App</span>
   </button>
 )}
-          <details className="relative md:hidden">
-            <summary aria-label="More actions" className="inline-flex w-9 h-9 list-none [&::-webkit-details-marker]:hidden items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer">
-              <MoreHorizontal className="w-4 h-4" />
+          <details ref={overflowRef} className="relative md:hidden"
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || !event.currentTarget.open) return;
+              event.stopPropagation();
+              closeMobileOverflow();
+            }}>
+            <summary ref={overflowTriggerRef} aria-label="More actions" className="cane-mobile-more inline-flex list-none [&::-webkit-details-marker]:hidden items-center justify-center rounded-lg cursor-pointer">
+              <MoreHorizontal className="size-5" aria-hidden="true" />
             </summary>
-            <div className="absolute right-0 top-full mt-2 z-[1300] w-36 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-lg text-xs font-semibold">
+            <div className="cane-mobile-overflow absolute right-0 top-full z-[1300] mt-2 w-48 overflow-y-auto rounded-xl border p-2 text-sm font-medium">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.currentTarget.closest('details').open = false;
+                onClick={() => {
+                  closeMobileOverflow();
                   onToggleDarkMode();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
               >
-                {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {darkMode ? <Sun className="size-5" aria-hidden="true" /> : <Moon className="size-5" aria-hidden="true" />}
                 {darkMode ? 'Light mode' : 'Dark mode'}
               </button>
-              {showExport && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.currentTarget.closest('details').open = false;
-                    onExport();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={!showExport}
+                onClick={() => {
+                  closeMobileOverflow();
+                  onExport();
+                }}
+                className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
+              >
+                <Download className="size-5" aria-hidden="true" />
+                Export
+              </button>
               {isInstallable && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.currentTarget.closest('details').open = false;
+                  onClick={() => {
+                    closeMobileOverflow();
                     handleInstallClick();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="size-5" aria-hidden="true" />
                   Install App
                 </button>
               )}
               <button
                 type="button"
-                onClick={(e) => {
-                  e.currentTarget.closest('details').open = false;
+                onClick={() => {
+                  closeMobileOverflow();
                   handleSignOut();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="size-5" aria-hidden="true" />
                 Sign out
               </button>
             </div>
@@ -566,5 +597,20 @@ const handleInstallClick = async () => {
         </div>
       </div>
     </header>
+    {onViewModeChange && (
+      <nav aria-label="Main views" className="cane-mobile-nav hidden">
+        {MAIN_VIEWS.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" aria-current={viewMode === id ? 'page' : undefined}
+            onClick={() => onViewModeChange(id)}
+            className="flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-semibold">
+            <span className="cane-mobile-nav-pill grid h-7 w-14 place-items-center rounded-full">
+              <Icon className="size-5" aria-hidden="true" />
+            </span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+    )}
+    </>
   );
 }

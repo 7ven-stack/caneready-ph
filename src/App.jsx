@@ -1314,7 +1314,7 @@ export default function App({ session, user, isReadOnly = false }) {
       {hasOpenedMap && (
         <main
           className={
-            'flex-1 min-h-0 w-full flex-col overflow-hidden ' +
+            'cane-map-screen flex-1 min-h-0 w-full flex-col overflow-hidden ' +
             (viewMode === 'map' ? 'flex' : 'hidden')
           }
         >
@@ -1545,7 +1545,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {viewMode === 'table' && (
-        <main className="harvest-table-theme flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-4 overflow-y-auto lg:overflow-hidden">
+        <main className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-4 overflow-y-auto lg:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2">
           <div className="shrink-0">
             <KpiStrip
               lots={evaluatedLots}
@@ -1555,7 +1555,7 @@ export default function App({ session, user, isReadOnly = false }) {
             />
           </div>
 
-          <div className="shrink-0">
+          <div className="shrink-0 max-md:sticky max-md:top-0 max-md:z-20">
             <FilterToolbar
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -1628,6 +1628,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
       <LotInspectorDrawer
         lot={selectedLot}
+        mobileTableSheet={viewMode === 'table'}
         isReadOnly={isReadOnly}
         initialEditMode={!isReadOnly && openDrawerInEditMode}
         initialTab={drawerInitialTab}

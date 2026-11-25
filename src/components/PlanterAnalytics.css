@@ -874,6 +874,143 @@ html.dark .analytics-root {
   .analytics-root { container: harvest-viewport / size; }
 }
 
+@media (width < 768px) {
+  .planter-analytics-scroll {
+    scrollbar-gutter: auto;
+    padding-block-start: 0;
+    padding-inline: max(0.5rem, env(safe-area-inset-left, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
+    scroll-padding-block-start: 3.75rem;
+    /* The mobile shell already reserves the nav height outside this scroller. */
+    scroll-padding-block-end: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .planter-analytics-workspace { padding-inline: 0; }
+
+  .planter-analytics-data,
+  .planter-analytics-harvest-grid,
+  .planter-analytics-kpi-grid { gap: 0.5rem; }
+
+  .planter-analytics-overview-header { display: contents; }
+
+  .planter-analytics-display {
+    padding-block-start: 0.5rem;
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  .planter-analytics-overview-actions {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 5;
+    padding-block-end: 0.5rem;
+    background: var(--analytics-page);
+  }
+
+  .planter-analytics-data[data-refreshing] { opacity: 1; }
+  .planter-analytics-data[data-refreshing] > :is(.planter-analytics-overview, .planter-analytics-directory) { opacity: 0.7; }
+
+  .planter-analytics-chart-range {
+    inline-size: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .analytics-root :is(.planter-analytics-control, .planter-analytics-option, .planter-analytics-range button,
+    .planter-analytics-chart-range label > span, .planter-analytics-directory-more button, .planter-analytics-table button) {
+    min-block-size: 3rem;
+  }
+
+  .analytics-root :is(.planter-analytics-control, .planter-analytics-range button, .planter-analytics-option,
+    .planter-analytics-expander, .planter-analytics-kpi-info):enabled:active,
+  .planter-analytics-chart-range input:enabled + span:active { background: var(--analytics-selected); }
+
+  .planter-analytics-analysis-card { padding: 1rem; }
+
+  .planter-analytics-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .planter-analytics-kpi {
+    min-block-size: 7.5rem;
+    padding: 0.75rem;
+    gap: 0.25rem;
+    grid-template-rows: 2rem minmax(0, 1fr) minmax(1.5rem, auto);
+  }
+
+  .planter-analytics-kpi-value {
+    font-size: clamp(1.25rem, 15.5cqi, 1.75rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .planter-analytics-kpi-unit { font-size: var(--analytics-type-label); }
+
+  .planter-analytics-kpi-info {
+    inline-size: 3rem;
+    block-size: 3rem;
+    margin: -0.5rem -0.5rem -0.5rem 0;
+  }
+
+  .planter-analytics-kpi-tooltip { inset-block-start: 2.75rem; }
+
+  .planter-analytics-area,
+  .planter-analytics-chart-card { container-type: inline-size; }
+
+  .planter-analytics-donut-frame {
+    container-type: size;
+    block-size: clamp(12.5rem, 64cqi, 15rem);
+  }
+
+  .planter-analytics-donut { inline-size: min(100cqi, 100cqb); }
+
+  .planter-analytics-plot { min-block-size: clamp(12.5rem, 64cqi, 15rem); }
+  .planter-analytics-chart-legend:empty { display: none; }
+
+  .planter-analytics-metric-toggle { inline-size: 8.5rem; }
+  .planter-analytics-range button { font-size: var(--analytics-type-label); }
+
+  .planter-analytics-pacing-stats,
+  .planter-analytics-breakdown-content { gap: 0.5rem; }
+
+  .planter-analytics-pacing-stats > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    text-align: end;
+  }
+
+  .planter-analytics-pacing-stats dd { margin-block-start: 0; }
+  .planter-analytics-breakdown-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .planter-analytics-ranking-body { min-block-size: 0; }
+  .planter-analytics-ranking-body:has(.planter-analytics-ranking-empty) { min-block-size: 5rem; }
+
+  .planter-analytics-ranking-slots,
+  .planter-analytics-ranking-slots:has(li:only-child) {
+    align-content: start;
+    grid-auto-rows: minmax(2.25rem, auto);
+    row-gap: 0.25rem;
+  }
+
+  .planter-analytics-ranking-toggle { inline-size: 10rem; }
+  .planter-analytics-ranking-metric { flex: 1 0 8rem; inline-size: 8rem; }
+
+  .planter-analytics-directory { min-block-size: 0; }
+  .planter-analytics-rows { block-size: auto; }
+  .planter-analytics-directory-empty { block-size: 6rem; }
+
+  .planter-analytics-name-content { grid-template-columns: 3rem minmax(0, 1fr); }
+  .planter-analytics-expander { inline-size: 3rem; }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: no-preference) {
+  .planter-analytics-chart-range label > span,
+  .planter-analytics-show-rankings,
+  .planter-analytics-kpi-info {
+    transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out;
+  }
+}
+
 @container harvest-viewport (min-height: 40rem) {
   .planter-analytics-scroll {
     overflow: hidden;

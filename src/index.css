@@ -624,9 +624,17 @@ summary,
     position: relative;
     isolation: isolate;
     min-height: 0;
-    --cane-map-dock-bottom: calc(var(--cane-sheet-height, 64px) + 10px);
+    overscroll-behavior: none;
+    /* The shell already ends the map above --mobile-nav-h and the bottom safe area. */
+    --cane-map-dock-gap: 0.5rem;
+    --cane-map-dock-bottom: calc(var(--cane-sheet-height, 64px) + var(--cane-map-dock-gap));
+    --cane-map-control-bar-h: 3.375rem;
+    --cane-map-fab-size: 3.5rem;
     --cane-map-sheet-ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
+
+  .cane-app-shell.cane-app-map,
+  .cane-app-map > .cane-map-screen { overscroll-behavior: none; }
 
   html .cane-app-map .cane-map-toolbar {
     position: absolute;
@@ -642,14 +650,15 @@ summary,
   .cane-map-search-form {
     position: absolute;
     top: 8px;
+    z-index: 1;
     left: var(--cane-map-left);
     right: calc(var(--cane-map-right) + 56px);
     width: auto;
     pointer-events: auto;
   }
 
-  .cane-app-map .cane-map-search-form > div {
-    height: 52px;
+  .cane-app-map .cane-map-search-form > div:first-child {
+    height: 56px;
     padding: 3px;
     border-radius: 9999px;
     border-color: var(--cane-map-border);
@@ -670,7 +679,7 @@ summary,
 
   .cane-map-layers {
     position: absolute;
-    top: 10px;
+    top: 12px;
     right: var(--cane-map-right);
     z-index: 2;
     pointer-events: auto;
@@ -712,18 +721,21 @@ summary,
 
   .cane-app-map .cane-map-toolbar-actions {
     position: absolute;
-    top: 68px;
+    top: 72px;
     left: var(--cane-map-left);
     width: max-content;
     max-width: calc(100% - var(--cane-map-left) - var(--cane-map-right));
     margin: 0;
-    padding: 2px;
-    gap: 0;
+    padding: 2px 1rem 2px 2px;
+    gap: 0.25rem;
     flex-wrap: nowrap;
     justify-content: flex-start;
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-padding-inline: 0.25rem 1rem;
+    mask-image: linear-gradient(to right, var(--harvest-ink) calc(100% - 1rem), transparent);
     touch-action: pan-x;
     border: 1px solid var(--cane-map-border);
     border-radius: 14px;
@@ -735,29 +747,39 @@ summary,
   .cane-app-map .cane-map-toolbar-actions > div {
     height: auto;
     padding: 0;
-    gap: 0;
+    gap: 0.25rem;
     border: 0;
     background: transparent !important;
   }
 
   .cane-map-toolbar-actions [data-gis-toolbar="true"] {
-    gap: 0;
+    gap: 0.25rem;
   }
 
   .cane-map-toolbar-actions button {
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    padding: 0;
+    flex: 0 0 3rem !important;
+    width: 3rem !important;
+    height: 3rem;
+    padding: 0 !important;
   }
 
-  .cane-map-toolbar-actions button:disabled {
+  .cane-map-view button:is(:disabled, [aria-disabled="true"]) {
     opacity: 0.45;
   }
 
-  .cane-map-toolbar-actions button:focus-visible {
+  .cane-map-view :is(button, summary, .cane-map-sheet-handle):focus-visible {
+    outline: 2px solid var(--harvest-focus);
     outline-offset: -2px;
   }
+
+  .cane-map-view :is(button, summary):not(:disabled):active { filter: brightness(0.9); }
+
+  .cane-app-map :is(.cane-map-toolbar, .cane-map-nav, .cane-map-sheet, #todays-mapping) :is(button, summary) {
+    min-width: 3rem;
+    min-height: 3rem;
+  }
+
+  .cane-map-toolbar-actions::-webkit-scrollbar { display: none; }
 
   .cane-map-toolbar-actions .w-px,
   .cane-map-tool-banner > .w-px {
@@ -767,9 +789,9 @@ summary,
   .cane-map-draw {
     position: absolute;
     right: var(--cane-map-right);
-    bottom: var(--cane-map-dock-bottom);
-    width: 56px;
-    height: 56px;
+    bottom: calc(var(--cane-map-dock-bottom) + var(--cane-map-control-bar-h) + var(--cane-map-dock-gap));
+    width: var(--cane-map-fab-size);
+    height: var(--cane-map-fab-size);
     padding: 0;
     border-radius: 50%;
     box-shadow: var(--cane-map-shadow);
@@ -783,18 +805,36 @@ summary,
 
   .cane-map-nav {
     right: var(--cane-map-right);
-    bottom: calc(var(--cane-map-dock-bottom) + 3px);
+    bottom: var(--cane-map-dock-bottom);
+    height: var(--cane-map-control-bar-h);
     padding: 2px;
     gap: 0;
   }
 
-  .cane-app-map:not(:has(.cane-map-tool-banner)) .cane-map-view:has(.cane-map-draw) .cane-map-nav {
-    right: calc(var(--cane-map-right) + 64px);
+  .cane-map-view:has(.cane-map-draw) {
+    --cane-map-fab-space: calc(var(--cane-map-fab-size) + var(--cane-map-dock-gap));
+  }
+
+  .cane-map-nav .cane-map-yield {
+    bottom: calc(100% + var(--cane-map-dock-gap) + var(--cane-map-fab-space, 0px));
+    margin-block-end: 0;
+    gap: var(--cane-map-dock-gap);
+  }
+
+  .cane-map-yield section {
+    max-block-size: 6.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .cane-map-view[data-dock-covered] :is(.cane-map-nav, .cane-map-draw) {
+    visibility: hidden;
+    transition-delay: 0s;
   }
 
   .cane-map-nav > button {
-    width: 44px;
-    height: 44px;
+    width: 48px;
+    height: 48px;
     border: 2px solid transparent;
     background-clip: padding-box;
   }
@@ -803,6 +843,9 @@ summary,
     margin: 0;
   }
 
+  .cane-app-map .cane-map-nav .cane-map-compass { touch-action: none; }
+  .cane-map-heading { top: 8rem; }
+
   .cane-map-sheet {
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
@@ -810,7 +853,33 @@ summary,
   }
 
   .cane-map-sheet-handle {
+    min-height: 48px;
     touch-action: none;
+  }
+
+  .cane-map-sheet .cane-map-tree-list { overscroll-behavior: contain; }
+
+  .cane-map-sheet .cane-map-tree-row {
+    min-height: 56px;
+    padding-block: 4px;
+  }
+
+  .cane-map-sheet .cane-map-tree-row > button:first-child { text-align: start; }
+  .cane-map-sheet .cane-map-search { min-height: 48px; }
+
+  .cane-map-view .cane-screen-label[hidden],
+  .cane-map-view .cane-labels-compact .cane-screen-label { display: none; }
+
+  .cane-map-view .cane-map-label-pill { max-inline-size: 6.5rem; }
+  .cane-map-view :is(.cane-map-label-title, .cane-map-label-sub) {
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cane-map-view #todays-mapping {
+    top: 8rem;
+    max-block-size: calc(100% - 8.5rem - var(--cane-sheet-height, 64px));
   }
 
   .cane-app-map:has(.cane-map-tool-banner) .cane-map-sheet-space {
@@ -819,7 +888,8 @@ summary,
 
   .cane-map-nav,
   .cane-map-draw {
-    transition: bottom var(--cane-sheet-duration) var(--cane-map-sheet-ease);
+    transition: bottom var(--cane-sheet-duration) var(--cane-map-sheet-ease),
+      visibility 0s var(--cane-sheet-duration);
   }
 
   .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions),
@@ -832,7 +902,7 @@ summary,
 
   .cane-app-map .cane-gis-overlay {
     right: var(--cane-map-right);
-    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h) + 4.5rem + env(safe-area-inset-bottom, 0px));
     left: var(--cane-map-left);
     z-index: 35;
     transform: none;
@@ -913,4 +983,230 @@ body:has(.cane-app-workspace) {
   position: fixed;
   inset: 0;
   height: auto;
+}
+
+@media (width < 768px) {
+  :root { --mobile-nav-h: 4rem; }
+
+  .cane-app-shell {
+    padding-block-end: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior-y: contain;
+  }
+
+  .cane-app-shell:has(:is(textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]),
+    input:is([type="text"], [type="search"], [type="tel"], [type="email"], [type="url"], [type="password"], [type="number"])):focus) {
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+  }
+
+  .cane-app-shell:has(:is(textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]),
+    input:is([type="text"], [type="search"], [type="tel"], [type="email"], [type="url"], [type="password"], [type="number"])):focus) .cane-mobile-nav {
+    display: none;
+  }
+
+  .cane-app-shell > main,
+  .cane-app-shell .planter-analytics-scroll,
+  .cane-app-shell .cane-mobile-overflow,
+  .cane-app-shell .cane-notification-list {
+    overscroll-behavior-y: contain;
+  }
+
+  .cane-app-shell :is(button, a, label, summary, select, input, textarea, [role="button"]) {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .cane-navbar .cane-desktop-nav { display: none; }
+
+  .cane-app-shell .cane-navbar {
+    background-color: var(--harvest-surface) !important;
+    border-color: var(--harvest-divider) !important;
+    box-shadow: var(--harvest-card-shadow);
+  }
+
+  .cane-app-shell .cane-navbar > div {
+    gap: 0.5rem;
+    padding-inline: max(0.5rem, env(safe-area-inset-left, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
+  }
+
+  .cane-app-shell .cane-navbar-actions { gap: 0.5rem; }
+  .cane-mobile-screen-title { color: var(--harvest-ink); }
+
+  .cane-app-shell .cane-navbar :is(.cane-notification-trigger, .cane-mobile-more) {
+    width: 3rem;
+    height: 3rem;
+    color: var(--harvest-ink) !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none;
+  }
+
+  .cane-notification-trigger > svg { width: 1.25rem; height: 1.25rem; }
+  .cane-notification-trigger > span { top: 0.125rem; right: 0.125rem; }
+
+  .cane-app-shell .cane-navbar .cane-notification-trigger:is([aria-expanded="true"], :active),
+  .cane-app-shell .cane-navbar details[open] > .cane-mobile-more,
+  .cane-app-shell .cane-navbar .cane-mobile-more:active {
+    color: var(--harvest-teal) !important;
+    background: var(--harvest-selected) !important;
+  }
+
+  .cane-mobile-overflow,
+  .cane-mobile-nav {
+    border-color: var(--harvest-divider);
+    background: var(--harvest-surface);
+    color: var(--harvest-ink);
+    box-shadow: var(--harvest-card-shadow);
+  }
+
+  .cane-mobile-overflow {
+    max-block-size: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+
+  .cane-navbar .cane-mobile-overflow > .cane-mobile-menu-row { min-height: 3rem; }
+  .cane-mobile-menu-row:enabled:active { background: var(--harvest-selected); }
+  .cane-mobile-menu-row:disabled { color: var(--harvest-muted); opacity: 0.65; }
+
+  .cane-app-shell .cane-notification-list { max-height: min(340px, 55dvh); }
+
+  .cane-mobile-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 35;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    block-size: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border-top: 1px solid var(--harvest-divider);
+  }
+
+  .cane-mobile-nav button { min-height: 3rem; color: var(--harvest-muted); }
+  .cane-mobile-nav button[aria-current="page"] { color: var(--harvest-teal); }
+  .cane-mobile-nav button[aria-current="page"] > .cane-mobile-nav-pill {
+    background: var(--harvest-primary-solid);
+    color: var(--harvest-on-primary);
+  }
+  .cane-mobile-nav button:active { background: var(--harvest-selected); }
+
+  .cane-mobile-nav button:focus-visible,
+  .cane-navbar :is(.cane-notification-trigger, .cane-mobile-more, .cane-mobile-menu-row):focus-visible {
+    outline: 2px solid var(--harvest-focus);
+    outline-offset: -2px;
+  }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: no-preference) {
+  .cane-app-shell > main:is(.cane-map-screen, .harvest-table-theme, .analytics-root),
+  .cane-navbar details[open] .cane-mobile-overflow {
+    animation: cane-mobile-enter 180ms ease-out;
+  }
+
+  .cane-mobile-nav button,
+  .cane-mobile-nav-pill,
+  .cane-navbar :is(.cane-notification-trigger, .cane-mobile-more, .cane-mobile-menu-row) {
+    transition: background-color 180ms ease-out, color 180ms ease-out;
+  }
+}
+
+@keyframes cane-mobile-enter {
+  from { opacity: 0.85; }
+  to { opacity: 1; }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: reduce) {
+  .cane-navbar :is(.cane-notification-trigger, .cane-navbar-notifications) {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (width < 768px) {
+  /* The shell reserves this space physically. Account for it when scrolling to focused controls too. */
+  .cane-table-list {
+    scroll-padding-block-end: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cane-table-list :is(button, select),
+  [data-mobile-table-sheet] :is(button, select) {
+    min-inline-size: 3rem;
+    min-block-size: 3rem;
+  }
+
+  .cane-table-filter-sheet {
+    position: fixed;
+    inset: auto 0 0;
+    max-block-size: calc(100dvh - env(safe-area-inset-top, 0px));
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+
+  .cane-table-filter-sheet::backdrop {
+    background: color-mix(in srgb, var(--harvest-canvas) 76%, transparent);
+  }
+
+  .cane-app-shell .cane-table-filter-handle { touch-action: none; }
+
+  .cane-table-filter-footer {
+    padding-block-end: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  [data-mobile-table-sheet] > [role="dialog"] {
+    max-inline-size: none;
+    block-size: 100dvh;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border-inline-start: 0;
+    transition-duration: 200ms;
+  }
+
+  [data-mobile-table-sheet] > .translate-x-full { transform: translateY(100%); }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-header {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+  }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-header-row { display: contents; }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-close {
+    grid-area: 1 / 1;
+    inline-size: 3rem;
+    block-size: 3rem;
+    margin-inline-end: 0;
+    color: var(--harvest-ink) !important;
+  }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-close:active { background: var(--harvest-selected); }
+  [data-mobile-table-sheet] .cane-lot-sheet-close:focus-visible { outline-color: var(--harvest-focus); }
+  [data-mobile-table-sheet] .cane-lot-sheet-x { display: none; }
+  [data-mobile-table-sheet] .cane-lot-sheet-back { display: block; }
+
+  [data-mobile-table-sheet] #lot-drawer-title {
+    grid-area: 1 / 2;
+    margin: 0;
+  }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-badges,
+  [data-mobile-table-sheet] .cane-lot-sheet-header > :is(p, div:last-child) {
+    grid-column: 1 / -1;
+    margin-block-start: 0;
+  }
+
+  [data-mobile-table-sheet] .cane-lot-sheet-header a {
+    min-block-size: 3rem;
+  }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: no-preference) {
+  .cane-table-filter-sheet[open] { animation: cane-table-sheet-in 200ms ease-out; }
+}
+
+@media (width < 768px) and (prefers-reduced-motion: reduce) {
+  [data-mobile-table-sheet],
+  [data-mobile-table-sheet] > [role="dialog"] { transition: none; }
+}
+
+@keyframes cane-table-sheet-in {
+  from { opacity: 0.85; transform: translateY(1rem); }
 }

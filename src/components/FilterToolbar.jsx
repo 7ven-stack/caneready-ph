@@ -14,8 +14,8 @@ import {
 } from 'lucide-react';
 
 // True while the viewport is phone-sized (re-evaluates on rotate/resize)
-function useIsNarrow(maxWidth = 639) {
-  const query = '(max-width: ' + maxWidth + 'px)';
+function useIsNarrow() {
+  const query = '(width < 768px)';
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(query).matches
@@ -173,7 +173,11 @@ export default function FilterToolbar({
 }) {
   const searchInputRef = useRef(null);
   const isNarrow = useIsNarrow();
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const filterTriggerRef = useRef(null);
+  const filterSheetRef = useRef(null);
+  const dragStart = useRef(null);
+  const filterSheetId = React.useId();
+  const [draft, setDraft] = useState(null);
 
   // Build City options with live lot counts
   const cityOptions = useMemo(() => {
@@ -235,9 +239,119 @@ export default function FilterToolbar({
     if (onSortChange) onSortChange('harvestDate');
   };
 
+  if (isNarrow) {
+    const defaults = { city: 'ALL', association: 'ALL', sort: 'harvestDate', density: 'compact' };
+    const activeCount = activeDropdownCount + (density !== defaults.density ? 1 : 0);
+
+    function openFilters() {
+      setDraft({ city: cityFilter, association: associationFilter, sort: sortBy, density });
+      filterSheetRef.current.showModal();
+    }
+
+    function applyFilters(event) {
+      event.preventDefault();
+      if (!draft) return;
+      onCityChange?.(draft.city);
+      onAssociationChange?.(draft.association);
+      onSortChange?.(draft.sort);
+      onDensityChange?.(draft.density);
+      filterSheetRef.current.close();
+    }
+
+    return (
+      <>
+        <div className="harvest-table-card flex items-center gap-2 p-2">
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">Search planter lots</span>
+            <Search className="harvest-table-muted pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2" aria-hidden="true" />
+            <input type="search" value={searchQuery} onChange={event => onSearchChange(event.target.value)}
+              placeholder="Search lots" className="harvest-table-control min-h-12 w-full pl-9 pr-2 text-base" />
+          </label>
+          <button ref={filterTriggerRef} type="button" aria-haspopup="dialog" aria-controls={filterSheetId} onClick={openFilters}
+            className={'harvest-table-control flex min-h-12 shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold active:bg-[var(--harvest-selected)] ' + (activeCount ? 'harvest-table-selected' : '')}>
+            <SlidersHorizontal className="size-4" aria-hidden="true" />
+            Filters
+            {activeCount > 0 && (
+              <span className="harvest-table-track grid size-5 place-items-center rounded-full tabular-nums">
+                {activeCount}<span className="sr-only"> active</span>
+              </span>
+            )}
+          </button>
+          {(hasActiveFilters || activeCount > 0) && (
+            <button type="button" onClick={() => { handleResetAll(); onDensityChange?.(defaults.density); filterTriggerRef.current.focus(); }}
+              className="harvest-table-control min-h-12 shrink-0 !rounded-full px-2.5 text-xs font-semibold active:bg-[var(--harvest-selected)]">
+              Clear<span className="sr-only"> all filters</span>
+            </button>
+          )}
+        </div>
+
+        <dialog ref={filterSheetRef} id={filterSheetId} aria-labelledby={filterSheetId + '-title'}
+          className="cane-table-filter-sheet m-0 mt-auto w-full max-w-none overflow-hidden rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)]"
+          onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+          onClose={() => { dragStart.current = null; }}>
+          <form onSubmit={applyFilters} className="flex max-h-[inherit] min-h-0 flex-col">
+            <header className="shrink-0 px-4 pb-3">
+              <button type="button" aria-label="Close filters" className="cane-table-filter-handle grid min-h-12 w-full place-items-center rounded-md"
+                onClick={event => { if (event.detail === 0) filterSheetRef.current.close(); }}
+                onPointerDown={event => {
+                  if (event.button !== 0) return;
+                  dragStart.current = event.clientY;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onPointerUp={event => {
+                  if (dragStart.current !== null) {
+                    const distance = event.clientY - dragStart.current;
+                    if (Math.abs(distance) < 10 || distance >= 64) filterSheetRef.current.close();
+                  }
+                  dragStart.current = null;
+                }}
+                onPointerCancel={() => { dragStart.current = null; }}>
+                <span className="h-1 w-8 rounded-full bg-[var(--harvest-muted)]" aria-hidden="true" />
+              </button>
+              <h2 id={filterSheetId + '-title'} className="text-lg font-semibold">Filters</h2>
+            </header>
+            {draft && (
+              <div className="grid min-h-0 gap-4 overflow-y-auto overscroll-y-contain px-4 pb-4">
+                {[
+                  { key: 'city', label: 'City', options: cityOptions, enabled: onCityChange },
+                  { key: 'association', label: 'Association', options: associationOptions, enabled: onAssociationChange },
+                  { key: 'sort', label: 'Sort', options: sortOptions, enabled: onSortChange },
+                ].map(({ key, label, options, enabled }) => (
+                  <label className="grid gap-1 text-sm font-medium" key={key}>
+                    {label}
+                    <select value={draft[key]} disabled={!enabled} className="harvest-table-control min-h-12 w-full px-3 text-base"
+                      onChange={event => setDraft(current => ({ ...current, [key]: event.target.value }))}>
+                      {options.map(option => (
+                        <option value={option.value} key={option.value}>
+                          {option.label}{typeof option.count === 'number' ? ` (${option.count})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                {onDensityChange && (
+                  <label className="harvest-table-control flex min-h-12 items-center gap-3 px-3 text-sm font-medium">
+                    <input type="checkbox" checked={draft.density === 'compact'} className="size-4"
+                      onChange={event => setDraft(current => ({ ...current, density: event.target.checked ? 'compact' : 'comfortable' }))} />
+                    Compact lot cards
+                  </label>
+                )}
+              </div>
+            )}
+            <footer className="cane-table-filter-footer harvest-table-divider flex shrink-0 gap-2 border-t p-4">
+              <button type="button" onClick={() => setDraft(defaults)}
+                className="harvest-table-control min-h-12 flex-1 text-sm font-semibold active:bg-[var(--harvest-selected)]">Reset</button>
+              <button type="submit" className="harvest-table-control harvest-table-primary min-h-12 flex-1 text-sm font-semibold">Apply</button>
+            </footer>
+          </form>
+        </dialog>
+      </>
+    );
+  }
+
   return (
     <div className="harvest-table-card flex flex-wrap items-center justify-between gap-2 p-3 sm:px-4">
-      {/* Top Row on Mobile / Left Side on Desktop: Search Input + Mobile Filter Toggle */}
+      {/* Search input */}
       <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[240px]">
         <div className="relative flex-1">
           <Search className="harvest-table-muted w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -246,11 +360,7 @@ export default function FilterToolbar({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={
-              isNarrow
-                ? 'Search planter, lot, place…'
-                : 'Search planter, Lot ID, contact, hacienda, brgy, or city...'
-            }
+            placeholder="Search planter, Lot ID, contact, hacienda, brgy, or city..."
             className="harvest-table-control w-full min-h-11 pl-9 pr-11 text-base font-medium transition-colors sm:min-h-9 sm:pr-9 sm:text-xs"
           />
           {searchQuery && (
@@ -268,65 +378,10 @@ export default function FilterToolbar({
           )}
         </div>
 
-        {/* Mobile-only compact Filters button so dropdowns don't push the list down */}
-        <button
-          type="button"
-          onClick={() => setMobileFiltersOpen((prev) => !prev)}
-          className={
-            'harvest-table-control sm:hidden min-h-11 px-3 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors' +
-            (mobileFiltersOpen || activeDropdownCount > 0 ? ' harvest-table-selected' : '')
-          }
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>Filters</span>
-          {activeDropdownCount > 0 && (
-            <span className="harvest-table-track px-1.5 py-0.2 rounded-full text-[10px] font-bold">
-              {activeDropdownCount}
-            </span>
-          )}
-        </button>
       </div>
 
-      {/* Active filter chips on mobile when drawer is closed */}
-      {isNarrow && !mobileFiltersOpen && hasActiveFilters && (
-        <div className="w-full flex items-center gap-1.5 overflow-x-auto py-0.5 text-[11px]">
-          {cityFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => onCityChange('ALL')}
-              className="harvest-table-control harvest-table-selected inline-flex min-h-11 items-center gap-1 px-2 font-semibold shrink-0"
-            >
-              <span>{cityFilter}</span>
-              <X className="w-3 h-3" />
-            </button>
-          )}
-          {associationFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => onAssociationChange('ALL')}
-              className="harvest-table-control harvest-table-selected inline-flex min-h-11 items-center gap-1 px-2 font-semibold shrink-0"
-            >
-              <span>{associationFilter}</span>
-              <X className="w-3 h-3" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleResetAll}
-            className="harvest-table-control ml-auto min-h-11 font-semibold shrink-0 px-2"
-          >
-            Reset all
-          </button>
-        </div>
-      )}
-
       {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count Badge */}
-      <div
-        className={
-          (isNarrow && !mobileFiltersOpen ? 'hidden ' : 'grid ') +
-          'grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0'
-        }
-      >
+      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0">
         <CustomFilterDropdown
           icon={MapPin}
           value={cityFilter}

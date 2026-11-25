@@ -100,14 +100,14 @@ function displayPlanterName(name) {
   }).join('');
 }
 
-function RankingBars({ items, metric }) {
+function RankingBars({ items, metric, id }) {
   const leader = items[0]?.value ?? 0;
   return (
-    <ol className="planter-analytics-ranking-slots">
+    <ol id={id} className="planter-analytics-ranking-slots">
       {items.map((item, index) => {
         const value = formatMetric(item.value, metric);
         return (
-          <li key={item.key ?? item.name}>
+          <li key={item.key ?? item.name} className={index >= RANKING_LIMIT ? 'md:hidden' : undefined}>
             <div className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-baseline gap-2 text-xs">
               <span aria-hidden="true" className="tabular-nums planter-analytics-muted">{index + 1}</span>
               <span className="min-w-0 truncate font-medium" title={item.name}>{item.name}</span>
@@ -256,12 +256,17 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
     ? title + '. ' + available.length + ' of ' + series.length + (weekly ? ' weeks' : ' days') + ' have logged values. Peak ' + valueLabel(peak) + ' on ' + chartPeriodLabel(peak) + '.'
     : title + '. No logged values in this range.';
 
-  function showPointerPeriod(event) {
+  function showPointerPeriod(event, persist = false) {
     const bounds = plotRef.current.getBoundingClientRect();
     const position = event.clientX - bounds.left;
     const index = series.findIndex(period => position < xDate(period.end ?? period.time) + dayStep / 2);
     const next = index === -1 ? series.length - 1 : index;
-    if (hoverIndex !== next) setHoverIndex(next);
+    if (persist) {
+      setHoverIndex(null);
+      setFocusIndex(next);
+    } else if (hoverIndex !== next) {
+      setHoverIndex(next);
+    }
   }
 
   function moveFocus(event) {
@@ -362,7 +367,9 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
           <button type="button" className={'planter-analytics-chart-explore ' + FOCUS} aria-label={'Explore ' + title.toLowerCase()}
             aria-describedby={id + '-instructions'} style={{ left, right: width - right, top, bottom: height - baseline }}
             onPointerMove={event => { if (event.pointerType !== 'touch') showPointerPeriod(event); }}
-            onClick={event => { if (event.detail > 0) showPointerPeriod(event); }}
+            onClick={event => {
+              if (event.detail > 0) showPointerPeriod(event, window.matchMedia('(width < 768px)').matches);
+            }}
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setFocusIndex(available.at(-1).index); }}
             onBlur={() => { setFocusIndex(null); setHoverIndex(null); }}
             onKeyDown={moveFocus}
@@ -373,6 +380,7 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
         {bridges.length > 0 && <span><i className="planter-analytics-gap-key" aria-hidden="true" /> Dashed line · No logs</span>}
         {partial && <span><i className="planter-analytics-partial-key" aria-hidden="true" /> Partial week</span>}
       </div>
+      {isMeasured && peak && <p className="planter-analytics-muted text-xs md:hidden">Tap the chart for details</p>}
       <span id={id + '-instructions'} className="sr-only">Use the left and right arrow keys to read each period. Home and End jump to the first and last period. Escape dismisses the details.</span>
       <div role="status" className="sr-only">
         {focusIndex !== null && activeIndex === focusIndex && active &&
@@ -558,8 +566,10 @@ export default React.memo(function PlanterAnalytics({
   const [chartRange, setChartRange] = useState(90);
   const [chartMetric, setChartMetric] = useState('hectares');
   const [showAssociations, setShowAssociations] = useState(false);
+  const [showAllRankings, setShowAllRankings] = useState(false);
   const [showDirectory, setShowDirectory] = useState(false);
   const directoryId = useId();
+  const rankingListId = useId();
   const directoryRowsRef = useRef(null);
   const pageScrollRef = useRef(null);
   const overlayRef = useRef(null);
@@ -594,9 +604,10 @@ export default React.memo(function PlanterAnalytics({
   const weeklyTrends = useMemo(() => getHarvestWeeklyTrends(displayedLots), [displayedLots]);
   const totals = useMemo(() => summarizeTableLotProduction(displayedLots), [displayedLots]);
   const ranking = useMemo(
-    () => groups.filter((group) => group[rankMetric] !== null).sort((a, b) => comparePlanters(a, b, rankMetric)).slice(0, RANKING_LIMIT),
+    () => groups.filter((group) => group[rankMetric] !== null).sort((a, b) => comparePlanters(a, b, rankMetric)),
     [groups, rankMetric]
   );
+  const visiblePlanterRanks = showAllRankings ? ranking : ranking.slice(0, RANKING_LIMIT);
   const directory = useMemo(
     () => groups.filter((group) => group.planter.toLowerCase().includes(query.trim().toLowerCase()))
       .sort((a, b) => comparePlanters(a, b, sort)),
@@ -631,7 +642,7 @@ export default React.memo(function PlanterAnalytics({
             data-show-directory={showDirectory || undefined} aria-busy={isLoading}>
             <header className="planter-analytics-overview-header flex min-w-0 flex-wrap items-baseline justify-between gap-4 pb-1">
               <h2 id="analytics-overview-title" className="planter-analytics-display">Harvest overview</h2>
-              <div className="flex items-center gap-3">
+              <div className="planter-analytics-overview-actions flex items-center gap-3">
                 <HarvestChartRange range={chartRange} onRangeChange={setChartRange} disabled={chartState !== 'ready'} />
                 <button type="button" className={CONTROL + ' planter-analytics-directory-toggle hidden'}
                   aria-controls={directoryId + '-panel'} aria-pressed={showDirectory}
@@ -705,7 +716,7 @@ export default React.memo(function PlanterAnalytics({
                 </HarvestAreaCards>
                 <section className={ANALYSIS_CARD + ' planter-analytics-rankings'} aria-labelledby="analytics-rankings-title">
                   <header className="grid gap-3">
-                    <h3 id="analytics-rankings-title" className="planter-analytics-card-title">Rankings</h3>
+                    <h3 id="analytics-rankings-title" tabIndex={-1} className="planter-analytics-card-title">Rankings</h3>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="planter-analytics-range planter-analytics-ranking-toggle" role="group" aria-label="Ranking view">
                         <button type="button" className={FOCUS} aria-pressed={!showAssociations} onClick={() => setShowAssociations(false)}>Planters</button>
@@ -721,7 +732,10 @@ export default React.memo(function PlanterAnalytics({
                   </header>
                   <div className={'planter-analytics-ranking-body ' + FOCUS} tabIndex={0} role="region" aria-label="Scrollable rankings">
                     <RankingBars
-                      items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : ranking.map((group) => ({ key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric] }))}
+                      id={rankingListId}
+                      items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : visiblePlanterRanks.map(group => ({
+                        key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric],
+                      }))}
                       metric={showAssociations ? METRICS[2] : metric}
                     />
                     {!(showAssociations ? hasLots : ranking.length) && (
@@ -732,6 +746,22 @@ export default React.memo(function PlanterAnalytics({
                       </div>
                     )}
                   </div>
+                  {!showAssociations && ranking.length > RANKING_LIMIT && (
+                    <button type="button" aria-expanded={showAllRankings} aria-controls={rankingListId}
+                      className={CONTROL + ' planter-analytics-show-rankings md:hidden text-sm font-semibold'}
+                      onClick={event => {
+                        const title = event.currentTarget.closest('section')?.querySelector('h3');
+                        setShowAllRankings(!showAllRankings);
+                        if (showAllRankings && title) {
+                          requestAnimationFrame(() => {
+                            title.focus({ preventScroll: true });
+                            title.scrollIntoView({ block: 'start' });
+                          });
+                        }
+                      }}>
+                      {showAllRankings ? 'Show top 10' : 'Show all planters'}
+                    </button>
+                  )}
                 </section>
               </div>
             </section>

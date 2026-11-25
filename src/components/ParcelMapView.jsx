@@ -153,6 +153,16 @@ const LABEL_DETAIL_MIN_ZOOM = 16;
 const MAX_VISIBLE_LABELS = 110;
 const LABEL_BOX_W = 122;
 const LABEL_BOX_H = 34;
+const stopMapOverlayEvent = (event) => event.stopPropagation();
+const MOBILE_MAP_OVERLAY_EVENTS = {
+  onPointerDown: stopMapOverlayEvent,
+  onMouseDown: stopMapOverlayEvent,
+  onTouchStart: stopMapOverlayEvent,
+  onTouchMove: stopMapOverlayEvent,
+  onClick: stopMapOverlayEvent,
+  onDoubleClick: stopMapOverlayEvent,
+  onWheel: stopMapOverlayEvent,
+};
 const MAX_MIDPOINT_HANDLES = 150;
 const KML_FOLDER_AUTO_COLLAPSE = 40;
 const KML_PAGE_SIZE = 150;
@@ -845,6 +855,7 @@ function parseGeoJsonDocument(jsonText, fileName = 'Imported GeoJSON') {
 // Imported KML tree
 // ---------------------------------------------------------------------------------
 const KmlTreeSection = React.memo(function KmlTreeSection({
+  isPhone,
   groups,
   totalCount,
   activeId,
@@ -862,6 +873,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
 }) {
   const [limits, setLimits] = useState({});
   const folderEntries = Object.entries(groups);
+  const RowName = isPhone ? 'button' : 'div';
 
   if (folderEntries.length === 0) return null;
 
@@ -896,7 +908,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
 
         return (
           <div key={fKey} className="mt-0.5">
-            <div className="w-full px-3 py-1.5 flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-100 text-left group">
+            <div className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-100 text-left group">
               <button
                 type="button"
                 onClick={() => onToggleFolder(fKey, expanded)}
@@ -974,7 +986,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                       onClick={(e) => onFocus(feat, e, shown)}
                       title="Click to inspect • Ctrl/Shift+Click to multi-select • + to instant register • Eye to hide"
                       className={
-                        'group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
+                        'cane-map-tree-row group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
                         (isMulti
                           ? 'bg-sky-700/90 text-white font-bold ring-1 ring-sky-400/50'
                           : isSel
@@ -982,7 +994,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                           : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200')
                       }
                     >
-                      <div
+                      <RowName type={isPhone ? 'button' : undefined}
                         className={
                           'flex items-center gap-2 min-w-0 flex-1 ' +
                           (isHidden ? 'opacity-45' : '')
@@ -1005,7 +1017,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
                         >
                           {feat.name}
                         </span>
-                      </div>
+                      </RowName>
 
                       <div className="flex items-center gap-1 shrink-0">
                         <span
@@ -1090,6 +1102,7 @@ const KmlTreeSection = React.memo(function KmlTreeSection({
 // Registered Planter Lots Tree
 // ---------------------------------------------------------------------------------
 const PlanterTreeSection = React.memo(function PlanterTreeSection({
+  isPhone,
   groups,
   totalLotsCount,
   isMergeMode,
@@ -1105,6 +1118,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
   onToggleHideLotFolder,
 }) {
   const folderEntries = Object.entries(groups);
+  const RowName = isPhone ? 'button' : 'div';
   const allExpanded = folderEntries.every(
     ([name]) => openFolders[`lot:${name}`] !== false
   );
@@ -1147,7 +1161,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
 
         return (
           <div key={fKey} className="mt-0.5">
-            <div className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800/80 font-bold text-slate-800 dark:text-slate-100 text-left group">
+            <div className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800/80 font-bold text-slate-800 dark:text-slate-100 text-left group">
               <button
                 type="button"
                 onClick={() => onToggleFolder(fKey, expanded)}
@@ -1217,7 +1231,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                       onClick={(e) => onLotClick(lot, e, visibleLotsFlat)}
                       title={`${lot.planter} — ${lot.id} • ${lot.hacienda} (${Number(lot.areaHa).toFixed(2)} ha) • Ctrl/Shift+Click to multi-select`}
                       className={
-                        'group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
+                        'cane-map-tree-row group w-full px-2.5 py-2.5 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ' +
                         (isSel
                           ? (isMergeMode
                               ? 'bg-violet-700'
@@ -1227,7 +1241,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                           : 'hover:bg-slate-100 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-200')
                       }
                     >
-                      <div
+                      <RowName type={isPhone ? 'button' : undefined}
                         className={
                           'flex items-center gap-2 min-w-0 flex-1 ' +
                           (isHidden ? 'opacity-45' : '')
@@ -1250,7 +1264,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                         >
                           {lot.planter}
                         </span>
-                      </div>
+                      </RowName>
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
@@ -1350,6 +1364,7 @@ export default React.memo(function ParcelMapView({
   // Below 1024px the list panel is an overlay drawer, not a side-by-side column
   const isDesktop = viewportW >= 1024;
   const isPhone = viewportW < 768;
+  const overlayEvents = isPhone ? MOBILE_MAP_OVERLAY_EVENTS : undefined;
   // The initial open/closed state is only read once at mount. If the screen later crosses
   // the breakpoint (rotating a phone, resizing, DevTools device mode) re-apply the default.
   // ---- Phones/tablets: Google Earth-style bottom sheet instead of a side drawer ----------
@@ -1360,6 +1375,7 @@ export default React.memo(function ParcelMapView({
   const [sheetDragH, setSheetDragH] = useState(null); // live height in px while a finger is dragging
   const [workH, setWorkH] = useState(0); // height of the map workspace inside the dvh shell
   const sheetDragRef = useRef(null);
+  const sheetHandleRef = useRef(null);
   const bottomInsetRef = useRef(0); // how much of the map's bottom edge the sheet covers
   const wasDesktopRef = useRef(isDesktop);
   useEffect(() => {
@@ -1594,6 +1610,8 @@ export default React.memo(function ParcelMapView({
     const origin = target
       ? map.project(target.center, zoom).subtract(map.getSize().divideBy(2)).round()
       : map.getPixelOrigin().subtract(map.layerPointToContainerPoint([0, 0]));
+    // Keep the screen-space badge within the phone viewport after projecting its anchor.
+    const keepLabelInsideViewport = window.matchMedia('(width < 768px)').matches;
 
     for (const label of labels.values()) {
       if (label.zoom !== zoom) {
@@ -1601,7 +1619,14 @@ export default React.memo(function ParcelMapView({
         label.zoom = zoom;
       }
       const point = projection.project(label.worldPoint.subtract(origin));
-      const transform = `translate(${Math.round(point.x)}px, ${Math.round(point.y)}px)`;
+      const visible = !keepLabelInsideViewport ||
+        (point.x >= 0 && point.x <= projection.vw && point.y >= 0 && point.y <= projection.vh);
+      const insetX = LABEL_BOX_W / 2;
+      const insetY = LABEL_BOX_H / 2;
+      const x = keepLabelInsideViewport ? Math.max(insetX, Math.min(projection.vw - insetX, point.x)) : point.x;
+      const y = keepLabelInsideViewport ? Math.max(insetY, Math.min(projection.vh - insetY, point.y)) : point.y;
+      const transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      label.element.hidden = !visible;
       if (label.element.style.transform !== transform) label.element.style.transform = transform;
     }
   }, [getViewportProjection]);
@@ -4232,6 +4257,7 @@ export default React.memo(function ParcelMapView({
     if (e && (e.shiftKey || e.ctrlKey || e.metaKey)) return;
     setSheetSnap('peek');
     setSheetDragH(null);
+    if (isPhone && e?.detail === 0) sheetHandleRef.current?.focus({ preventScroll: true });
   };
 
   // Drag handling for the bottom sheet handle
@@ -4339,8 +4365,9 @@ export default React.memo(function ParcelMapView({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto py-2 divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+              <div className="cane-map-tree-list flex-1 overflow-y-auto py-2 divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
                 <KmlTreeSection
+                  isPhone={isPhone}
                   groups={groupedKmlFolders}
                   totalCount={importedFeatures.length}
                   activeId={activeKmlFeature ? activeKmlFeature.id : null}
@@ -4363,6 +4390,7 @@ export default React.memo(function ParcelMapView({
                 />
 
                 <PlanterTreeSection
+                  isPhone={isPhone}
                   groups={groupedPlanterFolders}
                   totalLotsCount={lots.length}
                   isMergeMode={isMergeMode}
@@ -4465,6 +4493,10 @@ export default React.memo(function ParcelMapView({
       className="cane-map-view flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
       style={isPhone ? { '--cane-sheet-height': `${sheetHeight}px`, '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms' } : undefined}
       data-sheet-crowded={isPhone && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
+      data-dock-covered={isPhone && (
+        (canUseTodayMapping && isTodayMappingOpen) ||
+        (workH > 0 && workH - sheetHeight < (isYieldEnabled ? 424 : 312))
+      ) ? 'true' : undefined}
     >
       <style>{
         '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; white-space: nowrap; text-align: center; line-height: 1.15; }' +
@@ -4479,7 +4511,7 @@ export default React.memo(function ParcelMapView({
       }</style>
 
       {/* GIS toolbar */}
-      <div className="cane-map-toolbar min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
+      <div {...overlayEvents} className="cane-map-toolbar min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
@@ -4551,7 +4583,7 @@ export default React.memo(function ParcelMapView({
             className={'inline-flex h-9 !w-auto !basis-auto shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border !px-2 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 ' +
               (highlightedLots?.length ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200'
                 : 'border-slate-200 bg-white text-slate-700 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800')}>
-            <CalendarDays className="h-4 w-4" aria-hidden="true" /><span>Today<span className="hidden md:inline">’s mapping</span></span>
+            <CalendarDays className="h-4 w-4" aria-hidden="true" /><span className="hidden md:inline">Today’s mapping</span>
           </button>
           {canExportMapReport && (
             <button
@@ -4679,7 +4711,7 @@ export default React.memo(function ParcelMapView({
 
       {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
       {!isReadOnly && mapMode !== 'view' && (
-        <div className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-emerald-500/60 shadow-2xl text-xs select-none">
+        <div {...overlayEvents} className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-emerald-500/60 shadow-2xl text-xs select-none">
           <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px]">
             {mapMode === 'edit'
               ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
@@ -4838,6 +4870,7 @@ export default React.memo(function ParcelMapView({
         {/* BOTTOM SHEET (phones and tablets): drag the handle up for the list, down to see the map */}
         {!isDesktop && (
           <div
+            {...overlayEvents}
             style={{
               height: sheetHeight + 'px',
               transition: isPhone ? undefined
@@ -4846,9 +4879,11 @@ export default React.memo(function ParcelMapView({
             className="cane-map-sheet absolute inset-x-0 bottom-0 z-[430] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] overflow-hidden"
           >
             <div
+              ref={sheetHandleRef}
               role="button"
               tabIndex={0}
               aria-label={showSheetBody ? 'Collapse the polygon list or drag to resize' : 'Open the polygon list'}
+              aria-expanded={isPhone ? showSheetBody : undefined}
               onPointerDown={startSheetDrag}
               onPointerMove={moveSheetDrag}
               onPointerUp={(e) => finishSheetDrag(e, false)}
@@ -4857,6 +4892,11 @@ export default React.memo(function ParcelMapView({
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
+                } else if (isPhone && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+                  e.preventDefault();
+                  const current = sheetSnapPoints.findIndex(([name]) => name === sheetSnap);
+                  const next = { ArrowUp: current + 1, ArrowDown: current - 1, Home: 0, End: 2 }[e.key];
+                  setSheetSnap(sheetSnapPoints[Math.max(0, Math.min(sheetSnapPoints.length - 1, next))][0]);
                 }
               }}
               className="cane-map-sheet-handle relative min-h-8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
@@ -4897,7 +4937,9 @@ export default React.memo(function ParcelMapView({
         {/* Right Side: Interactive Rotatable Satellite Map Viewport */}
         <div
           ref={mapViewportRef}
-          onMouseDown={handleViewportMouseDown}
+          onMouseDown={(e) => {
+            if (!isPhone || mapContainerRef.current?.contains(e.target)) handleViewportMouseDown(e);
+          }}
           onContextMenu={(e) => {
             if (suppressContextMenuRef.current || mapMode === 'view') {
               e.preventDefault();
@@ -4926,6 +4968,7 @@ export default React.memo(function ParcelMapView({
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
           {searchedPin && isSearchPopupOpen && (
             <div
+              {...overlayEvents}
               ref={searchPopupRef}
               style={{ visibility: 'hidden' }}
               className="group absolute z-[420] w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 -translate-y-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs shadow-xl data-[below=true]:translate-y-0 dark:border-slate-700 dark:bg-slate-900"
@@ -4954,9 +4997,10 @@ export default React.memo(function ParcelMapView({
 
           {/* Live Heading HUD Pill (Appears when rotated) */}
           <div
+            {...overlayEvents}
             ref={headingBadgeRef}
             style={{ display: 'none', left: (isSidePanelOpen && isDesktop ? shownPanelWidth + 14 : 14) + 'px' }}
-            className="absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold items-center gap-2 shadow-lg transition-[left] duration-200"
+            className="cane-map-heading absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-white border border-slate-700 text-[11px] font-mono font-bold items-center gap-2 shadow-lg transition-[left] duration-200"
           >
             <span>Heading: <span ref={headingValueRef}>0°</span></span>
             <button
@@ -4973,6 +5017,7 @@ export default React.memo(function ParcelMapView({
 
           {/* UNIFIED BOTTOM-RIGHT MAP NAVIGATION DOCK (Rotate + Compass + Zoom) */}
           <div
+            {...overlayEvents}
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             style={
@@ -5002,8 +5047,13 @@ export default React.memo(function ParcelMapView({
               ref={compassBtnRef}
               type="button"
               onPointerDown={handleCompassPointerDown}
+              onClick={isPhone ? (event) => {
+                if (event.detail !== 0) return;
+                animateBearingTo(0);
+                scheduleLabelRefresh();
+              } : undefined}
               title="Compass: Drag to rotate manually • Click to reset North (0°) • Right-click + drag on map"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors"
+              className="cane-map-compass w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors"
             >
               <svg
                 ref={compassNeedleRef}
@@ -5066,8 +5116,8 @@ export default React.memo(function ParcelMapView({
           )}
 
           {isPickingReportPlots && (
-            <div className={'pointer-events-none absolute inset-x-3 z-[465] flex justify-center ' + (isPhone ? 'top-[124px]' : 'top-3')}>
-              <div className="pointer-events-auto w-72 max-w-full rounded-xl border border-emerald-200 bg-white p-2.5 text-slate-900 shadow-lg dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100">
+            <div className={'pointer-events-none absolute inset-x-3 z-[465] flex justify-center ' + (isPhone ? 'top-32' : 'top-3')}>
+              <div {...overlayEvents} className="pointer-events-auto w-72 max-w-full rounded-xl border border-emerald-200 bg-white p-2.5 text-slate-900 shadow-lg dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-100">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="min-w-0 pl-1">
                     <p role="status" className="text-xs font-bold tabular-nums">{reportPlotLabel} selected</p>

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Check } from 'lucide-react';
 import { getCanonicalStatusBucket, isPartiallyHarvested } from '../utils/caneCalculations';
 
 const STATUS_CATEGORIES = [
@@ -109,7 +110,33 @@ export default function KpiStrip({
       aria-busy={isLoading}
       className="harvest-table-card overflow-hidden"
     >
-      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] sm:grid-cols-3 lg:grid-cols-6">
+      <div className="md:hidden">
+        <div className="flex snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain p-1 scroll-px-1 no-scrollbar">
+          {summaries.map((stat) => {
+            const selected = statusFilter === stat.key;
+            return (
+              <button key={stat.key} type="button" data-harvest-status={stat.key}
+                aria-pressed={selected} disabled={!canSelectStatus} onClick={() => handleCardClick(stat.key)}
+                className={'harvest-table-control inline-flex min-h-12 shrink-0 snap-start items-center gap-1.5 whitespace-nowrap !rounded-full px-3 text-xs font-semibold motion-safe:transition-colors motion-safe:duration-200 ' +
+                  (selected ? 'harvest-table-selected' : 'active:bg-[var(--harvest-selected)]')}>
+                <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' +
+                  (stat.key === 'ALL' ? 'bg-[var(--harvest-teal)]' : 'harvest-table-status-mark')} />
+                <span>{stat.shortLabel || 'All'}</span>
+                <span className="harvest-table-muted tabular-nums">{isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}</span>
+                {selected && <Check className="harvest-table-accent size-3.5" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+        <div aria-hidden="true" className="harvest-table-track mx-2 mb-2 mt-1 flex h-1 overflow-hidden rounded-full">
+          {metrics.byStatus.filter(stat => stat.ha > 0).map(stat => (
+            <span key={stat.key} data-harvest-status={stat.key} className="harvest-table-status-mark h-full"
+              style={{ width: stat.pct + '%' }} />
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] sm:grid-cols-3 lg:grid-cols-6 max-md:hidden">
         {summaries.map((stat) => {
           const isTotal = stat.key === 'ALL';
           const isSelected = statusFilter === stat.key;
@@ -165,7 +192,7 @@ export default function KpiStrip({
         })}
       </div>
 
-      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3 py-2 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(7rem,1fr)_auto]">
+      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3 py-2 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(7rem,1fr)_auto] max-md:hidden">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="harvest-table-muted font-medium" title="The unfilled track represents lots outside the status filters shown.">
             Field area by status

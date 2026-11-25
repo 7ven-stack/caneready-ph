@@ -16,7 +16,7 @@ export function YieldDetails({ result }) {
 
 export default function YieldHeatmapControls({ enabled, onToggle, status }) {
   return (
-    <div className="absolute bottom-full right-0 mb-2 flex w-max max-w-[calc(100vw_-_2rem)] flex-col items-end gap-1.5">
+    <div className="cane-map-yield absolute bottom-full right-0 mb-2 flex w-max max-w-[calc(100vw_-_2rem)] flex-col items-end gap-1.5">
       {enabled && (
         <section aria-label="Yield heatmap legend" className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
           <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5">
