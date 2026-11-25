@@ -6,24 +6,24 @@
   --analytics-surface: var(--harvest-surface);
   --analytics-subtle: var(--harvest-track);
   --analytics-border: var(--harvest-divider);
-  --analytics-card-shadow: 0 4px 14px color-mix(in srgb, var(--analytics-text) 5%, transparent);
+  --analytics-card-shadow: var(--harvest-card-shadow);
   --analytics-text: var(--harvest-ink);
   --analytics-muted: var(--harvest-muted);
-  --analytics-focus: var(--harvest-teal);
+  --analytics-focus: var(--harvest-focus);
   --analytics-scrollbar: var(--harvest-muted);
   --analytics-accent-text: var(--harvest-teal);
-  --analytics-selected: color-mix(in srgb, var(--harvest-lime) 32%, var(--harvest-surface));
+  --analytics-selected: var(--harvest-selected);
   --analytics-track: var(--harvest-track);
   --analytics-chart-accent: var(--harvest-teal);
-  --analytics-donut-partly-cut: var(--harvest-blue);
-  --analytics-donut-no-cut: var(--harvest-lavender);
+  --analytics-donut-partly-cut: var(--harvest-orange);
+  --analytics-donut-no-cut: var(--harvest-blue);
   --analytics-tooltip-shadow: 0 6px 20px color-mix(in srgb, var(--analytics-text) 10%, transparent);
   --analytics-space-1: 0.25rem;
   --analytics-space-2: 0.5rem;
   --analytics-space-3: 0.75rem;
   --analytics-space-4: 1rem;
-  --analytics-radius-control: 0.5rem;
-  --analytics-radius-card: 1.125rem;
+  --analytics-radius-control: var(--harvest-control-radius);
+  --analytics-radius-card: var(--harvest-card-radius);
   --analytics-radius-workspace: 1.25rem;
   --analytics-type-label: 0.75rem;
   --analytics-type-body: 0.875rem;
@@ -38,9 +38,6 @@
 
 html.dark .analytics-root {
   color-scheme: dark;
-  --analytics-card-shadow: none;
-  --analytics-focus: var(--harvest-lime);
-  --analytics-selected: color-mix(in srgb, var(--harvest-lime) 12%, var(--harvest-surface));
   --analytics-tooltip-shadow: none;
 }
 
@@ -117,7 +114,10 @@ html.dark .analytics-root {
   font-size: var(--analytics-type-body);
 }
 
-.planter-analytics-control:not(:disabled):hover,
+.planter-analytics-control:not(:disabled):hover {
+  background: var(--analytics-subtle);
+}
+
 .planter-analytics-control[aria-expanded='true'] {
   border-color: var(--analytics-focus);
 }
@@ -157,9 +157,10 @@ html.dark .analytics-root {
 }
 
 .planter-analytics-track { background: var(--analytics-track); }
-.planter-analytics-fill-area { background: var(--analytics-chart-accent); }
-.planter-analytics-ranking-fill { background: color-mix(in srgb, var(--harvest-orange) 90%, var(--analytics-track)); }
-.planter-analytics-ranking-slots li:first-child .planter-analytics-ranking-fill { background: var(--harvest-orange); }
+.planter-analytics-fill-area { background: var(--harvest-progress-partial); }
+.planter-analytics-fill-area[data-complete='true'] { background: var(--harvest-progress-complete); }
+.planter-analytics-ranking-fill { background: color-mix(in srgb, var(--analytics-chart-accent) 90%, var(--analytics-track)); }
+.planter-analytics-ranking-slots li:first-child .planter-analytics-ranking-fill { background: var(--analytics-chart-accent); }
 
 .planter-analytics-display {
   font-size: clamp(3rem, 4vw, 3.5rem);
@@ -194,16 +195,6 @@ html.dark .analytics-root {
   }
 }
 
-@media (min-width: 1280px) {
-  .planter-analytics-harvest-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    grid-template-areas:
-      "kpis kpis kpis kpis rankings rankings"
-      "donut chart chart chart rankings rankings"
-      "pacing breakdown breakdown breakdown rankings rankings";
-  }
-}
-
 .planter-analytics-kpi-value {
   font-size: clamp(1.75rem, 18cqi, 2.25rem);
   line-height: 1;
@@ -222,6 +213,8 @@ html.dark .analytics-root {
 
 .planter-analytics-card {
   box-shadow: var(--analytics-card-shadow);
+  outline: 1px solid var(--analytics-border);
+  outline-offset: -1px;
 }
 
 .planter-analytics-data {
@@ -328,11 +321,10 @@ html.dark .analytics-root {
   padding: 0.125rem var(--analytics-space-2);
   border-radius: 9999px;
   color: var(--analytics-text);
-  background: color-mix(in srgb, var(--harvest-blue) 22%, var(--analytics-surface));
+  background: var(--harvest-amber-tint);
 }
 
 .planter-analytics-trend[data-direction='up'] {
-  color: var(--analytics-accent-text);
   background: var(--analytics-selected);
 }
 
@@ -390,12 +382,12 @@ html.dark .analytics-root {
 }
 
 .planter-analytics-pacing {
-  background: linear-gradient(145deg, var(--harvest-pace-start), var(--harvest-pace-end));
-  color: var(--harvest-pace-ink);
+  background: var(--harvest-primary-solid);
+  color: var(--harvest-on-primary);
 }
 
 .planter-analytics-pacing dt {
-  color: var(--harvest-pace-muted);
+  color: var(--harvest-on-primary-muted);
 }
 
 .planter-analytics-stat-value {
@@ -485,19 +477,19 @@ html.dark .analytics-root {
   font-weight: 650;
 }
 
-.planter-analytics-chart-range input:checked + span,
 .planter-analytics-chart-range input:enabled + span:hover {
-  color: var(--harvest-control-ink);
-  background: var(--harvest-control-active);
+  color: var(--analytics-text);
+  background: var(--analytics-surface);
+}
+
+.planter-analytics-chart-range input:checked + span {
+  color: var(--analytics-text);
+  background: var(--analytics-selected);
 }
 
 .planter-analytics-chart-range input:focus-visible + span {
   outline: 2px solid var(--analytics-focus);
   outline-offset: -2px;
-}
-
-.planter-analytics-chart-range input:checked:focus-visible + span {
-  outline-color: var(--harvest-control-ink);
 }
 
 .planter-analytics-chart-range input:disabled + span {
@@ -523,10 +515,14 @@ html.dark .analytics-root {
   font-weight: 600;
 }
 
-.planter-analytics-range button:hover,
+.planter-analytics-range button:hover {
+  color: var(--analytics-text);
+  background: var(--analytics-surface);
+}
+
 .planter-analytics-range button[aria-pressed='true'] {
-  color: var(--harvest-control-ink);
-  background: var(--harvest-control-active);
+  color: var(--analytics-text);
+  background: var(--analytics-selected);
 }
 
 .planter-analytics-ranking-metric {
@@ -871,4 +867,149 @@ html.dark .analytics-root {
     font-size: var(--analytics-type-label);
   }
 
+}
+
+@media (min-width: 1024px) {
+  /* The app shell already gives this flex child the full viewport minus the navbar. */
+  .analytics-root { container: harvest-viewport / size; }
+}
+
+@container harvest-viewport (min-height: 40rem) {
+  .planter-analytics-scroll {
+    overflow: hidden;
+    padding: 0.75rem;
+  }
+
+  .planter-analytics-workspace,
+  .planter-analytics-data {
+    block-size: 100%;
+  }
+
+  .planter-analytics-workspace { padding-block-end: 0; }
+
+  .planter-analytics-data { grid-template-rows: auto minmax(0, 1fr); }
+
+  .planter-analytics-overview-header {
+    align-items: center;
+    padding-block-end: 0;
+  }
+
+  .planter-analytics-display { font-size: 1.875rem; }
+  .planter-analytics-directory-toggle { display: inline-flex; align-items: center; }
+
+  .planter-analytics-data:not([data-show-directory]) > .planter-analytics-directory,
+  .planter-analytics-data[data-show-directory] > .planter-analytics-overview,
+  .planter-analytics-data[data-show-directory] .planter-analytics-chart-range {
+    display: none;
+  }
+
+  .planter-analytics-harvest-grid {
+    grid-template-columns: minmax(13rem, 1.25fr) minmax(0, 2.55fr) minmax(15rem, 1.25fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "kpis kpis rankings"
+      "donut chart rankings"
+      "pacing breakdown rankings";
+    gap: 0.75rem;
+  }
+
+  .planter-analytics-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+
+  .planter-analytics-analysis-card,
+  .planter-analytics-kpi {
+    min-block-size: 0;
+    padding: 1rem;
+    gap: 0.5rem;
+  }
+
+  .planter-analytics-kpi {
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .planter-analytics-kpi-value { font-size: clamp(1.375rem, 16cqi, 2rem); }
+  .planter-analytics-kpi-unit { font-size: var(--analytics-type-label); }
+
+  .planter-analytics-area-content {
+    min-block-size: 0;
+    margin-block: 0;
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  .planter-analytics-donut-frame { container-type: size; }
+  .planter-analytics-donut { inline-size: min(100cqi, 100cqb); }
+  .planter-analytics-area-legend { gap: 0.25rem; }
+
+  .planter-analytics-pacing-stats { gap: 0.5rem; }
+
+  .planter-analytics-pacing-stats > div,
+  .planter-analytics-breakdown-total {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .planter-analytics-pacing-stats dd,
+  .planter-analytics-breakdown-total dd { margin-block-start: 0; }
+
+  .planter-analytics-pacing-stats .planter-analytics-stat-value {
+    font-size: clamp(1rem, 1.3vw, 1.375rem);
+    text-align: end;
+  }
+
+  .planter-analytics-breakdown {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    align-content: start;
+  }
+
+  .planter-analytics-breakdown-content { display: contents; }
+
+  .planter-analytics-breakdown-bar,
+  .planter-analytics-breakdown-legend { grid-column: 1 / -1; }
+
+  .planter-analytics-breakdown-legend { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .planter-analytics-chart,
+  .planter-analytics-plot { min-block-size: 0; }
+
+  .planter-analytics-chart-legend:empty { display: none; }
+
+  .planter-analytics-ranking-body {
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--analytics-scrollbar) transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .planter-analytics-ranking-slots,
+  .planter-analytics-ranking-slots:has(li:only-child) {
+    align-content: start;
+    grid-auto-rows: minmax(2.25rem, auto);
+    row-gap: 0;
+  }
+
+  .planter-analytics-ranking-slots > li { padding-block-start: 0.25rem; }
+
+  .planter-analytics-range button { font-size: var(--analytics-type-label); }
+
+  .planter-analytics-data[data-show-directory] > .planter-analytics-directory {
+    display: flex;
+    min-block-size: 0;
+    flex-direction: column;
+  }
+
+  .planter-analytics-directory .planter-analytics-rows {
+    block-size: auto;
+    min-block-size: 0;
+    flex: 1;
+  }
 }

@@ -450,19 +450,21 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, children }) {
     <>
       <section className={ANALYSIS_CARD + ' planter-analytics-area'} aria-labelledby="analytics-harvest-area">
         <h3 id="analytics-harvest-area" className="planter-analytics-card-title">Harvested area</h3>
-        <div className="my-auto grid grid-cols-1 gap-4">
-          <div className="planter-analytics-donut justify-self-center">
-            <svg viewBox="5 5 106 106" role="img" aria-label={donutSummary}>
-              {!visibleSegments.length && <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="10" />}
-              {visibleSegments.map(segment => (
-                <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100"
-                  transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="10"
-                  strokeDasharray={(segment.share - gap) + ' ' + (100 - segment.share + gap)} strokeDashoffset={-segment.offset - gap / 2} />
-              ))}
-            </svg>
-            <div className="planter-analytics-donut-center text-center" aria-hidden="true">
-              <span className="planter-analytics-percentage font-semibold leading-tight">{percentLabel}</span>
-              <span className="text-xs leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : areaStateLabel}</span>
+        <div className="planter-analytics-area-content my-auto grid grid-cols-1 gap-4">
+          <div className="planter-analytics-donut-frame grid min-w-0 place-items-center">
+            <div className="planter-analytics-donut">
+              <svg viewBox="5 5 106 106" role="img" aria-label={donutSummary}>
+                {!visibleSegments.length && <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="10" />}
+                {visibleSegments.map(segment => (
+                  <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100"
+                    transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="10"
+                    strokeDasharray={(segment.share - gap) + ' ' + (100 - segment.share + gap)} strokeDashoffset={-segment.offset - gap / 2} />
+                ))}
+              </svg>
+              <div className="planter-analytics-donut-center text-center" aria-hidden="true">
+                <span className="planter-analytics-percentage font-semibold leading-tight">{percentLabel}</span>
+                <span className="text-xs leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : areaStateLabel}</span>
+              </div>
             </div>
           </div>
           <dl className="planter-analytics-area-legend text-xs">
@@ -489,7 +491,7 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, children }) {
       {children}
       <section className={ANALYSIS_CARD + ' planter-analytics-pacing'} aria-labelledby="analytics-pacing-title">
         <h3 id="analytics-pacing-title" className="planter-analytics-card-title">Season pacing</h3>
-        <dl className="grid gap-4">
+        <dl className="planter-analytics-pacing-stats grid gap-4">
           <div>
             <dt className="text-xs">Est. completion</dt>
             <dd className="planter-analytics-stat-value mt-1 font-medium">{completionLabel}</dd>
@@ -506,8 +508,8 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, children }) {
       </section>
       <section className={ANALYSIS_CARD + ' planter-analytics-breakdown'} aria-labelledby="analytics-breakdown-title">
         <h3 id="analytics-breakdown-title" className="planter-analytics-card-title">Area breakdown</h3>
-        <div className="grid gap-4">
-          <dl>
+        <div className="planter-analytics-breakdown-content grid gap-4">
+          <dl className="planter-analytics-breakdown-total">
             <dt className="text-xs planter-analytics-muted">Known field area</dt>
             <dd className="planter-analytics-stat-value mt-1 font-medium">
               {hasKnownArea ? <>{TWO_DECIMAL_FORMAT.format(totalHa)} <span className="planter-analytics-kpi-unit ml-0">ha</span></> : '—'}
@@ -556,6 +558,7 @@ export default React.memo(function PlanterAnalytics({
   const [chartRange, setChartRange] = useState(90);
   const [chartMetric, setChartMetric] = useState('hectares');
   const [showAssociations, setShowAssociations] = useState(false);
+  const [showDirectory, setShowDirectory] = useState(false);
   const directoryId = useId();
   const directoryRowsRef = useRef(null);
   const pageScrollRef = useRef(null);
@@ -624,12 +627,20 @@ export default React.memo(function PlanterAnalytics({
               : isLoading ? (hasLots ? 'Refreshing planter lots…' : 'Loading planter lots…')
               : !hasLots ? 'No planter lots match these filters.' : ''}
           </div>
-          <div className="planter-analytics-data" data-refreshing={isLoading && hasLots ? '' : undefined} aria-busy={isLoading}>
-            <section className="planter-analytics-overview grid min-w-0 gap-4" aria-labelledby="analytics-overview-title">
-              <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-4 pb-1">
-                <h2 id="analytics-overview-title" className="planter-analytics-display">Harvest overview</h2>
+          <div className="planter-analytics-data" data-refreshing={isLoading && hasLots ? '' : undefined}
+            data-show-directory={showDirectory || undefined} aria-busy={isLoading}>
+            <header className="planter-analytics-overview-header flex min-w-0 flex-wrap items-baseline justify-between gap-4 pb-1">
+              <h2 id="analytics-overview-title" className="planter-analytics-display">Harvest overview</h2>
+              <div className="flex items-center gap-3">
                 <HarvestChartRange range={chartRange} onRangeChange={setChartRange} disabled={chartState !== 'ready'} />
-              </header>
+                <button type="button" className={CONTROL + ' planter-analytics-directory-toggle hidden'}
+                  aria-controls={directoryId + '-panel'} aria-pressed={showDirectory}
+                  onClick={() => setShowDirectory(open => !open)}>
+                  Planter directory
+                </button>
+              </div>
+            </header>
+            <section className="planter-analytics-overview grid min-w-0 gap-4" aria-labelledby="analytics-overview-title">
               <div className="planter-analytics-harvest-grid">
               <dl className="planter-analytics-kpi-grid grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-4">
                 {KPI_METRICS.map(item => {
@@ -672,7 +683,8 @@ export default React.memo(function PlanterAnalytics({
                         {isPercent && harvestArea.totalHa > 0 && (
                           <span className="planter-analytics-kpi-progress planter-analytics-track" role="progressbar"
                             aria-label="Harvested area" aria-valuenow={harvestedPercent} aria-valuetext={harvestedPercentLabel}>
-                            <span className="planter-analytics-fill-area" style={{ width: harvestedPercent + '%' }} />
+                            <span className="planter-analytics-fill-area" data-complete={harvestedPercent >= 100 || undefined}
+                              style={{ width: harvestedPercent + '%' }} />
                           </span>
                         )}
                       </dd>
@@ -707,7 +719,7 @@ export default React.memo(function PlanterAnalytics({
                       )}
                     </div>
                   </header>
-                  <div className="planter-analytics-ranking-body">
+                  <div className={'planter-analytics-ranking-body ' + FOCUS} tabIndex={0} role="region" aria-label="Scrollable rankings">
                     <RankingBars
                       items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : ranking.map((group) => ({ key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric] }))}
                       metric={showAssociations ? METRICS[2] : metric}
@@ -724,7 +736,7 @@ export default React.memo(function PlanterAnalytics({
               </div>
             </section>
 
-              <section className={PANEL + ' planter-analytics-directory'} aria-labelledby="planter-directory-title">
+              <section id={directoryId + '-panel'} className={PANEL + ' planter-analytics-directory'} aria-labelledby="planter-directory-title">
                 <div className="planter-analytics-directory-toolbar flex shrink-0 flex-wrap items-end justify-between gap-3 p-4">
                   <h2 id="planter-directory-title" className="text-sm font-semibold">Planter directory</h2>
                   <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap">

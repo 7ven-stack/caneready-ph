@@ -1244,7 +1244,8 @@ export default function App({ session, user, isReadOnly = false }) {
   return (
     <div
       className={
-        'flex flex-col bg-slate-50 text-slate-900 transition-colors ' +
+        'flex flex-col text-slate-900 transition-colors ' +
+        (viewMode === 'table' || viewMode === 'analytics' ? 'bg-[var(--harvest-canvas)] ' : 'bg-slate-50 ') +
         'cane-app-shell h-[100dvh] overflow-hidden' +
         (viewMode === 'map' ? ' cane-app-map' : ' cane-app-workspace')
       }
@@ -1544,7 +1545,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {viewMode === 'table' && (
-        <main className="flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-col gap-2.5 overflow-y-auto lg:overflow-hidden">
+        <main className="harvest-table-theme flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-4 overflow-y-auto lg:overflow-hidden">
           <div className="shrink-0">
             <KpiStrip
               lots={evaluatedLots}
@@ -1578,7 +1579,7 @@ export default function App({ session, user, isReadOnly = false }) {
           </div>
 
           {isLoading && evaluatedLots.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center text-xs text-slate-500">
+            <div className="harvest-table-card harvest-table-muted p-12 text-center text-xs">
               Loading planter lots...
             </div>
           ) : (
@@ -1686,20 +1687,22 @@ export default function App({ session, user, isReadOnly = false }) {
       {!isReadOnly && isExportModalOpen && (
         <div
           onClick={() => setIsExportModalOpen(false)}
-          className="fixed inset-0 z-[1500] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className={'fixed inset-0 z-[1500] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4' +
+            (viewMode === 'table' ? ' harvest-table-theme' : '')}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden select-none"
+            className={'w-full max-w-md overflow-hidden select-none ' + (viewMode === 'table'
+              ? 'harvest-table-card' : 'bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800')}
           >
-            <div className="h-1.5 w-full bg-emerald-600" />
+            {viewMode !== 'table' && <div className="h-1.5 w-full bg-emerald-600" />}
             <div className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  <h3 className={'text-base font-extrabold ' + (viewMode === 'table' ? 'harvest-table-ink' : 'text-slate-900 dark:text-white')}>
                     Select Export Format
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className={'text-xs mt-0.5 ' + (viewMode === 'table' ? 'harvest-table-muted' : 'text-slate-500 dark:text-slate-400')}>
                     Exporting <strong>{filteredLots.length}</strong> planter lots (
                     <strong>
                       {filteredLots
@@ -1713,7 +1716,9 @@ export default function App({ session, user, isReadOnly = false }) {
                 <button
                   type="button"
                   onClick={() => setIsExportModalOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className={viewMode === 'table'
+                    ? 'harvest-table-control grid size-11 shrink-0 place-items-center'
+                    : 'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer'}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1724,22 +1729,22 @@ export default function App({ session, user, isReadOnly = false }) {
                   type="button"
                   onClick={() => handleExport('xlsx')}
                   disabled={isExporting}
-                  className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
+                  className={viewMode === 'table' ? 'harvest-table-control w-full p-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group' : 'w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group'}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
+                    <span className={viewMode === 'table' ? 'size-10 rounded-[var(--harvest-control-radius)] harvest-table-selected font-bold text-xs grid place-items-center shrink-0' : 'w-10 h-10 rounded-xl bg-emerald-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs'}>
                       XLSX
                     </span>
                     <div>
-                      <div className="font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+                      <div className={viewMode === 'table' ? 'font-semibold' : 'font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400'}>
                         Excel Workbook (.xlsx)
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className={viewMode === 'table' ? 'harvest-table-muted text-[11px]' : 'text-[11px] text-slate-500 dark:text-slate-400'}>
                         Filterable table with a frozen header and totals
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] shrink-0">
+                  <span className={viewMode === 'table' ? 'harvest-table-accent text-[11px] font-semibold shrink-0' : 'px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] shrink-0'}>
                     {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
@@ -1748,22 +1753,22 @@ export default function App({ session, user, isReadOnly = false }) {
                   type="button"
                   onClick={() => handleExport('pdf')}
                   disabled={isExporting}
-                  className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-500 dark:hover:border-rose-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-rose-50/40 dark:hover:bg-rose-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
+                  className={viewMode === 'table' ? 'harvest-table-control w-full p-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group' : 'w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-rose-500 dark:hover:border-rose-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-rose-50/40 dark:hover:bg-rose-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group'}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-xl bg-rose-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
+                    <span className={viewMode === 'table' ? 'size-10 rounded-[var(--harvest-control-radius)] harvest-table-selected font-bold text-xs grid place-items-center shrink-0' : 'w-10 h-10 rounded-xl bg-rose-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs'}>
                       PDF
                     </span>
                     <div>
-                      <div className="font-extrabold text-slate-900 dark:text-white group-hover:text-rose-600 dark:group-hover:text-rose-400">
+                      <div className={viewMode === 'table' ? 'font-semibold' : 'font-extrabold text-slate-900 dark:text-white group-hover:text-rose-600 dark:group-hover:text-rose-400'}>
                         PDF Report (.pdf)
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className={viewMode === 'table' ? 'harvest-table-muted text-[11px]' : 'text-[11px] text-slate-500 dark:text-slate-400'}>
                         Landscape A4 with repeating headers and wrapped text
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] shrink-0">
+                  <span className={viewMode === 'table' ? 'harvest-table-accent text-[11px] font-semibold shrink-0' : 'px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] shrink-0'}>
                     {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
@@ -1772,22 +1777,22 @@ export default function App({ session, user, isReadOnly = false }) {
                   type="button"
                   onClick={() => handleExport('csv')}
                   disabled={isExporting}
-                  className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-sky-50/40 dark:hover:bg-sky-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group"
+                  className={viewMode === 'table' ? 'harvest-table-control w-full p-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group' : 'w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-500 dark:hover:border-sky-500 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-sky-50/40 dark:hover:bg-sky-950/30 flex items-center justify-between gap-3 text-left transition-all cursor-pointer group'}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-xl bg-sky-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
+                    <span className={viewMode === 'table' ? 'size-10 rounded-[var(--harvest-control-radius)] harvest-table-selected font-bold text-xs grid place-items-center shrink-0' : 'w-10 h-10 rounded-xl bg-sky-600 text-white font-mono font-black text-xs flex items-center justify-center shrink-0 shadow-xs'}>
                       CSV
                     </span>
                     <div>
-                      <div className="font-extrabold text-slate-900 dark:text-white group-hover:text-sky-600 dark:group-hover:text-sky-400">
+                      <div className={viewMode === 'table' ? 'font-semibold' : 'font-extrabold text-slate-900 dark:text-white group-hover:text-sky-600 dark:group-hover:text-sky-400'}>
                         CSV Spreadsheet (.csv)
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className={viewMode === 'table' ? 'harvest-table-muted text-[11px]' : 'text-[11px] text-slate-500 dark:text-slate-400'}>
                         Universal comma-separated text file for Excel &amp; GIS
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold text-[11px] shrink-0">
+                  <span className={viewMode === 'table' ? 'harvest-table-accent text-[11px] font-semibold shrink-0' : 'px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold text-[11px] shrink-0'}>
                     {isExporting ? 'Preparing…' : 'Download'}
                   </span>
                 </button>
