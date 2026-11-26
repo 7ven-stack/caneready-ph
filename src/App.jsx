@@ -1595,7 +1595,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {viewMode === 'table' && (
-        <main className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-4 overflow-y-auto lg:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2">
+        <main className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2">
           <div className="shrink-0">
             <KpiStrip
               lots={evaluatedLots}
@@ -1628,24 +1628,26 @@ export default function App({ session, user, isReadOnly = false }) {
             />
           </div>
 
-          {isLoading && evaluatedLots.length === 0 ? (
-            <div className="harvest-table-card harvest-table-muted p-12 text-center text-xs">
-              Loading planter lots...
-            </div>
-          ) : (
-            <PlanterTableView
-              isReadOnly={isReadOnly}
-              onMergeLots={handleMergeLots}
-              pageSize={pageSize}
-              onPageSizeChange={setPageSize}
-              lots={filteredLots}
-              density={density}
-              onSelectLot={openLotDetails}
-              onEditLot={openLotDetailsForEdit}
-              onQuickScheduleCut={handleQuickScheduleCut}
-              onBulkScheduleHarvest={handleBulkScheduleHarvest}
-            />
-          )}
+          <PlanterTableView
+            isReadOnly={isReadOnly}
+            isLoading={isLoading && evaluatedLots.length === 0}
+            onResetFilters={() => {
+              setSearchQuery('');
+              setCityFilter('ALL');
+              setAssociationFilter('ALL');
+              setStatusFilter('ALL');
+              setSortBy('harvestDate');
+            }}
+            onMergeLots={handleMergeLots}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+            lots={filteredLots}
+            density={density}
+            onSelectLot={openLotDetails}
+            onEditLot={openLotDetailsForEdit}
+            onQuickScheduleCut={handleQuickScheduleCut}
+            onBulkScheduleHarvest={handleBulkScheduleHarvest}
+          />
         </main>
       )}
 

@@ -38,7 +38,7 @@
     --harvest-progress-partial: linear-gradient(90deg, var(--harvest-teal), var(--harvest-amber));
     --harvest-progress-complete: var(--harvest-slate);
     --harvest-card-radius: 0.75rem;
-    --harvest-control-radius: 0.5rem;
+    --harvest-control-radius: 0.625rem;
     --harvest-card-shadow: 0 1px 3px color-mix(in oklab, var(--harvest-ink) 7%, transparent), 0 1px 2px -1px color-mix(in oklab, var(--harvest-ink) 5%, transparent);
     --harvest-focus: var(--harvest-teal);
     --harvest-selected: var(--harvest-green-tint);
@@ -158,25 +158,46 @@ html.dark .harvest-table-theme { color-scheme: dark; }
 .harvest-table-theme .harvest-table-status-mark:focus-visible { outline-color: var(--harvest-surface); }
 
 .harvest-table-status-pill {
-  color: var(--harvest-ink);
+  color: var(--table-status-accent);
   background-color: var(--table-status-tint);
-}
-.harvest-table-status-pill[data-harvest-badge*="ongoing" i] {
-  --table-status-accent: var(--harvest-purple);
-  color: var(--harvest-purple);
-  background-color: var(--harvest-surface);
-  box-shadow: inset 0 0 0 1px var(--harvest-purple);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--table-status-accent) 24%, transparent);
 }
 
-.harvest-table-progress-fill { background: var(--harvest-progress-partial); }
-.harvest-table-progress-fill[data-complete="true"] { background: var(--harvest-progress-complete); }
-.harvest-table-week { background-color: var(--harvest-amber-tint); }
-.harvest-table-row + .harvest-table-row { border-top: 1px solid var(--harvest-divider); }
-.harvest-table-header { box-shadow: inset 0 -1px var(--harvest-divider); }
-.harvest-table-sort:hover { color: var(--harvest-teal); }
-.harvest-table-menu { box-shadow: 0 8px 24px color-mix(in srgb, var(--harvest-ink) 12%, transparent); }
+.harvest-table-progress-fill {
+  background: var(--table-status-accent, var(--harvest-teal));
+}
+.harvest-table-progress-fill[data-complete="true"] {
+  background: var(--harvest-progress-complete);
+}
+.harvest-table-week {
+  color: var(--harvest-amber);
+  background-color: var(--harvest-amber-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--harvest-amber) 24%, transparent);
+}
+.harvest-table-row + .harvest-table-row {
+  border-top: 1px solid color-mix(in oklab, var(--harvest-divider) 75%, transparent);
+}
+.harvest-table-row:nth-child(even):not(.harvest-table-selected) {
+  background-color: color-mix(in oklab, var(--harvest-track) 32%, var(--harvest-surface));
+}
+.harvest-table-row.harvest-table-hover:hover {
+  background-color: var(--harvest-track);
+}
+.harvest-table-header {
+  box-shadow: inset 0 -1px var(--harvest-divider);
+}
+.harvest-table-sort:hover {
+  color: var(--harvest-teal);
+}
+.harvest-table-menu {
+  box-shadow: 0 10px 28px -4px color-mix(in oklab, var(--harvest-ink) 16%, transparent);
+}
+.harvest-kpi-active {
+  background-color: var(--table-status-tint, var(--harvest-selected));
+  box-shadow: inset 0 0 0 1.5px var(--table-status-accent, var(--harvest-teal));
+}
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .harvest-table-results { background-color: transparent; box-shadow: none; outline: none; }
 }
 

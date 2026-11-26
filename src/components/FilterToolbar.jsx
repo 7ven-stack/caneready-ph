@@ -77,7 +77,7 @@ function CustomFilterDropdown({
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         className={
-          'harvest-table-control flex min-h-11 w-full items-center justify-between gap-2 px-3 text-xs font-semibold transition-colors sm:min-h-9' +
+          'harvest-table-control flex h-10 min-h-10 w-full items-center justify-between gap-2 px-3 text-xs font-semibold transition-colors' +
           (isFiltered ? ' harvest-table-selected' : '')
         }
       >
@@ -260,29 +260,56 @@ export default function FilterToolbar({
 
     return (
       <>
-        <div className="harvest-table-card flex items-center gap-2 p-2">
-          <label className="relative min-w-0 flex-1">
-            <span className="sr-only">Search planter lots</span>
-            <Search className="harvest-table-muted pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2" aria-hidden="true" />
-            <input type="search" value={searchQuery} onChange={event => onSearchChange(event.target.value)}
-              placeholder="Search lots" className="harvest-table-control min-h-12 w-full pl-9 pr-2 text-base" />
-          </label>
-          <button ref={filterTriggerRef} type="button" aria-haspopup="dialog" aria-controls={filterSheetId} onClick={openFilters}
-            className={'harvest-table-control flex min-h-12 shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold active:bg-[var(--harvest-selected)] ' + (activeCount ? 'harvest-table-selected' : '')}>
-            <SlidersHorizontal className="size-4" aria-hidden="true" />
-            Filters
-            {activeCount > 0 && (
-              <span className="harvest-table-track grid size-5 place-items-center rounded-full tabular-nums">
-                {activeCount}<span className="sr-only"> active</span>
-              </span>
+        <div className="harvest-table-card flex flex-col gap-2 p-2.5">
+          <div className="relative w-full">
+            <label htmlFor={filterSheetId + '-search'} className="sr-only">Search planter lots</label>
+            <Search className="harvest-table-muted pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2" aria-hidden="true" />
+            <input
+              id={filterSheetId + '-search'}
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={event => onSearchChange(event.target.value)}
+              placeholder="Search planter, lot ID, hacienda, brgy, city..."
+              className="harvest-table-control min-h-11 w-full pl-10 pr-11 text-base font-medium"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  onSearchChange('');
+                  searchInputRef.current?.focus();
+                }}
+                className="harvest-table-muted harvest-table-hover absolute right-0.5 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-lg"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
             )}
-          </button>
-          {(hasActiveFilters || activeCount > 0) && (
-            <button type="button" onClick={() => { handleResetAll(); onDensityChange?.(defaults.density); filterTriggerRef.current.focus(); }}
-              className="harvest-table-control min-h-12 shrink-0 !rounded-full px-2.5 text-xs font-semibold active:bg-[var(--harvest-selected)]">
-              Clear<span className="sr-only"> all filters</span>
-            </button>
-          )}
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button ref={filterTriggerRef} type="button" aria-haspopup="dialog" aria-controls={filterSheetId} onClick={openFilters}
+                className={'harvest-table-control flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-xs font-semibold active:bg-[var(--harvest-selected)] ' + (activeCount ? 'harvest-table-selected' : '')}>
+                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                <span>Filters</span>
+                {activeCount > 0 && (
+                  <span className="harvest-table-track grid size-5 place-items-center rounded-full tabular-nums">
+                    {activeCount}<span className="sr-only"> active</span>
+                  </span>
+                )}
+              </button>
+              {(hasActiveFilters || activeCount > 0) && (
+                <button type="button" onClick={() => { handleResetAll(); onDensityChange?.(defaults.density); filterTriggerRef.current.focus(); }}
+                  className="harvest-table-control min-h-11 shrink-0 px-3 text-xs font-semibold active:bg-[var(--harvest-selected)]">
+                  Clear<span className="sr-only"> all filters</span>
+                </button>
+              )}
+            </div>
+            <span className="harvest-table-muted px-1 text-xs font-medium tabular-nums">
+              <strong className="harvest-table-ink font-semibold">{filteredCount.toLocaleString('en-PH')}</strong> of {allLots.length.toLocaleString('en-PH')} lots
+            </span>
+          </div>
         </div>
 
         <dialog ref={filterSheetRef} id={filterSheetId} aria-labelledby={filterSheetId + '-title'}
@@ -350,44 +377,45 @@ export default function FilterToolbar({
   }
 
   return (
-    <div className="harvest-table-card flex flex-wrap items-center justify-between gap-2 p-3 sm:px-4">
+    <div className="harvest-table-card flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-4">
       {/* Search input */}
-      <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-[240px]">
+      <div className="flex items-center gap-2 w-full md:w-auto md:flex-1 md:min-w-[260px]">
         <div className="relative flex-1">
-          <Search className="harvest-table-muted w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="harvest-table-muted w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
+            aria-label="Search planter lots"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search planter, Lot ID, contact, hacienda, brgy, or city..."
-            className="harvest-table-control w-full min-h-11 pl-9 pr-11 text-base font-medium transition-colors sm:min-h-9 sm:pr-9 sm:text-xs"
+            className="harvest-table-control w-full h-10 min-h-10 pl-10 pr-9 text-xs font-medium transition-colors"
           />
           {searchQuery && (
             <button
               type="button"
+              aria-label="Clear search"
               onClick={() => {
                 onSearchChange('');
                 searchInputRef.current?.focus();
               }}
               title="Clear search"
-              className="harvest-table-muted harvest-table-hover absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-md transition-colors sm:size-9"
+              className="harvest-table-muted harvest-table-hover absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
-
       </div>
 
-      {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count Badge */}
-      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:items-center sm:w-auto sm:shrink-0">
+      {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count */}
+      <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:shrink-0">
         <CustomFilterDropdown
           icon={MapPin}
           value={cityFilter}
           options={cityOptions}
           onChange={onCityChange}
-          minWidth="150px"
+          minWidth="148px"
         />
 
         <CustomFilterDropdown
@@ -396,7 +424,7 @@ export default function FilterToolbar({
           options={associationOptions}
           onChange={onAssociationChange}
           align="right"
-          minWidth="170px"
+          minWidth="164px"
         />
 
         <CustomFilterDropdown
@@ -405,8 +433,7 @@ export default function FilterToolbar({
           options={sortOptions}
           onChange={onSortChange}
           align="right"
-          minWidth="215px"
-          className="col-span-2 sm:col-span-1"
+          minWidth="205px"
         />
 
         {/* Row Density Toggle */}
@@ -416,12 +443,17 @@ export default function FilterToolbar({
             onClick={() =>
               onDensityChange(density === 'compact' ? 'comfortable' : 'compact')
             }
+            aria-label={
+              density === 'compact'
+                ? 'Switch to Comfortable row density'
+                : 'Switch to Compact row density'
+            }
             title={
               density === 'compact'
                 ? 'Switch to Comfortable row spacing'
                 : 'Switch to Compact row spacing'
             }
-            className="harvest-table-control h-9 px-2.5 text-xs font-semibold hidden lg:inline-flex items-center gap-1.5 transition-colors"
+            className="harvest-table-control h-10 min-h-10 px-3 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
           >
             {density === 'compact' ? (
               <>
@@ -431,7 +463,7 @@ export default function FilterToolbar({
             ) : (
               <>
                 <Rows3 className="harvest-table-accent w-3.5 h-3.5" />
-                <span>Spacious</span>
+                <span>Comfortable</span>
               </>
             )}
           </button>
@@ -442,20 +474,20 @@ export default function FilterToolbar({
           <button
             type="button"
             onClick={handleResetAll}
-            className="harvest-table-control col-span-2 sm:col-span-1 justify-center min-h-11 sm:min-h-9 px-2.5 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+            className="harvest-table-control h-10 min-h-10 px-3 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
           >
-            <RotateCcw className="w-3 h-3" />
+            <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
           </button>
         )}
 
-        {/* Compact Lot Counter Pill */}
-        <div className="harvest-table-track harvest-table-muted hidden xl:flex items-center h-9 px-3 rounded-full text-[11px] font-medium tabular-nums">
+        {/* Subtle Lot Counter */}
+        <div className="harvest-table-muted flex items-center h-10 px-2 text-xs font-medium tabular-nums whitespace-nowrap">
           <span>
-            <strong className="harvest-table-ink font-bold">
-              {filteredCount}
+            <strong className="harvest-table-ink font-semibold">
+              {filteredCount.toLocaleString('en-PH')}
             </strong>{' '}
-            / {allLots.length} lots
+            of {allLots.length.toLocaleString('en-PH')} lots
           </span>
         </div>
       </div>

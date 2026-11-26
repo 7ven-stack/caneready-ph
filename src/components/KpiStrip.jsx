@@ -239,38 +239,51 @@ export default function KpiStrip({
               onClick={() => handleCardClick(stat.key)}
               {...(!isTotal && hoverProps(stat.key))}
               className={
-                'relative flex min-h-20 min-w-0 flex-col justify-between gap-2 px-3 py-3 text-left motion-safe:transition-colors sm:px-4 ' +
+                'relative flex min-h-[88px] min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3 text-left motion-safe:transition-colors sm:px-4 ' +
                 'enabled:cursor-pointer disabled:cursor-default ' + FILTER_FOCUS + ' ' +
                 (isSelected
-                  ? 'harvest-table-selected'
+                  ? 'harvest-kpi-active'
                   : 'harvest-table-hover bg-[var(--harvest-surface)]')
               }
             >
-              <div className="flex items-start justify-between gap-1.5 text-xs leading-tight">
-                <span className="flex min-w-0 items-start gap-1.5 font-semibold">
-                  {!isTotal && <span aria-hidden="true" className="harvest-table-status-mark mt-[0.3rem] size-1.5 shrink-0 rounded-full" />}
+              <div className="flex items-center justify-between gap-2 text-xs leading-tight">
+                <span className="flex min-w-0 items-center gap-1.5 font-semibold harvest-table-ink truncate">
+                  <span
+                    aria-hidden="true"
+                    className={
+                      'size-2 shrink-0 rounded-full ' +
+                      (isTotal ? 'bg-[var(--harvest-teal)]' : 'harvest-table-status-mark')
+                    }
+                  />
                   {compactLabel ? (
                     <>
-                      <span aria-hidden="true" className="sm:hidden lg:inline xl:hidden">{stat.shortLabel}</span>
-                      <span className="sr-only sm:not-sr-only lg:sr-only xl:not-sr-only">{stat.label}</span>
+                      <span aria-hidden="true" className="truncate sm:hidden lg:inline xl:hidden">{stat.shortLabel}</span>
+                      <span className="truncate sr-only sm:not-sr-only lg:sr-only xl:not-sr-only">{stat.label}</span>
                     </>
-                  ) : stat.label}
+                  ) : (
+                    <span className="truncate">{stat.label}</span>
+                  )}
                 </span>
-                {!isTotal && (
-                  <span className="harvest-table-muted shrink-0 font-medium tabular-nums">
-                    {isInitialLoading ? '—' : formatShare(stat.pct)}
-                    <span className="sr-only"> of field area</span>
-                  </span>
-                )}
+                <span
+                  className={
+                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ' +
+                    (isSelected
+                      ? 'bg-[var(--harvest-surface)] harvest-table-ink shadow-2xs'
+                      : 'harvest-table-track harvest-table-muted')
+                  }
+                >
+                  {isInitialLoading ? '—' : isTotal ? '100%' : formatShare(stat.pct)}
+                  <span className="sr-only"> of field area</span>
+                </span>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 tabular-nums">
-                <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                  <span className="text-2xl font-semibold leading-none tracking-tight harvest-table-ink">
+                <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                  <span className="text-2xl font-bold leading-none tracking-tight harvest-table-ink">
                     {isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}
                   </span>
-                  <span className="text-xs harvest-table-muted">{stat.count === 1 ? 'lot' : 'lots'}</span>
+                  <span className="text-[11px] font-medium harvest-table-muted">{stat.count === 1 ? 'lot' : 'lots'}</span>
                 </span>
-                <span className="whitespace-nowrap text-xs font-semibold harvest-table-muted">
+                <span className="whitespace-nowrap text-xs font-medium harvest-table-muted">
                   {isInitialLoading ? '—' : AREA_FORMAT.format(stat.ha)} ha
                 </span>
               </div>
@@ -279,20 +292,20 @@ export default function KpiStrip({
         })}
       </div>
 
-      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3 py-2 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(7rem,1fr)_auto] max-md:hidden">
+      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3.5 py-2.5 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(8rem,1fr)_auto] max-md:hidden">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="harvest-table-muted font-medium" title="The unfilled track represents lots outside the status filters shown.">
             Field area by status
           </span>
-          <span className="whitespace-nowrap font-semibold tabular-nums">
+          <span className="whitespace-nowrap font-semibold harvest-table-ink tabular-nums">
             {isInitialLoading ? '—' : AREA_FORMAT.format(metrics.totalHa)} ha
           </span>
         </div>
 
-        <div role="group" aria-label="Share of field area by status" className="harvest-table-track flex h-3 min-w-0 overflow-hidden rounded-full">
+        <div role="group" aria-label="Share of field area by status" className="harvest-table-track flex h-2.5 min-w-0 items-center gap-[2px] overflow-hidden rounded-full p-[1px]">
           {metrics.byStatus.map((stat) => {
             if (stat.ha <= 0) return null;
-            const details = stat.label + ', ' + AREA_FORMAT.format(stat.ha) + ' ha, ' + formatShare(stat.pct) + ' of field area';
+            const details = stat.label + ': ' + AREA_FORMAT.format(stat.ha) + ' ha (' + formatShare(stat.pct) + ' of field area)';
             return (
               <button
                 key={stat.key}
@@ -306,15 +319,20 @@ export default function KpiStrip({
                 style={{ width: stat.pct + '%' }}
                 title={details}
                 className={
-                  'harvest-table-status-mark relative h-full min-w-0 enabled:cursor-pointer ' + FILTER_FOCUS +
-                  (hoveredKey === stat.key || statusFilter === stat.key ? ' ring-1 ring-inset ring-[var(--harvest-ink)]' : '')
+                  'harvest-table-status-mark relative h-full min-w-[4px] first:rounded-l-full last:rounded-r-full enabled:cursor-pointer transition-opacity ' +
+                  FILTER_FOCUS +
+                  (hoveredKey === stat.key || statusFilter === stat.key
+                    ? ' ring-1 ring-inset ring-[var(--harvest-ink)] opacity-100'
+                    : statusFilter !== 'ALL'
+                    ? ' opacity-55 hover:opacity-90'
+                    : ' hover:opacity-90')
                 }
               />
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-0.5 md:col-span-2 lg:col-span-1">
+        <div className="flex flex-wrap items-center gap-x-1 md:col-span-2 lg:col-span-1">
           {metrics.byStatus.map((stat) => (
             <button
               key={stat.key}
@@ -324,20 +342,17 @@ export default function KpiStrip({
               disabled={!canSelectStatus}
               onClick={() => handleCardClick(stat.key)}
               {...hoverProps(stat.key)}
+              title={`${stat.label}: ${AREA_FORMAT.format(stat.ha)} ha (${formatShare(stat.pct)})`}
               className={
-                'relative inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] font-medium enabled:cursor-pointer motion-safe:transition-colors sm:min-h-7 ' +
+                'relative inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium enabled:cursor-pointer motion-safe:transition-colors ' +
                 FILTER_FOCUS + ' ' +
                 (statusFilter === stat.key
-                  ? 'harvest-table-selected'
+                  ? 'harvest-table-selected harvest-table-ink font-semibold'
                   : 'harvest-table-muted harvest-table-hover')
               }
             >
-              <span aria-hidden="true" className="harvest-table-status-mark size-1.5 shrink-0 rounded-full" />
-              {stat.shortLabel}
-              <span className="tabular-nums">
-                {isInitialLoading ? '—' : formatShare(stat.pct)}
-                <span className="sr-only"> of field area</span>
-              </span>
+              <span aria-hidden="true" className="harvest-table-status-mark size-2 shrink-0 rounded-full" />
+              <span>{stat.shortLabel}</span>
             </button>
           ))}
         </div>
