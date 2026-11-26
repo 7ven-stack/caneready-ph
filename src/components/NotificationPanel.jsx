@@ -319,14 +319,14 @@ export default function NotificationPanel({
           ) : (
             <div className="pb-1">
               {groupedSections.map((section) => (
-                <section key={section.id} aria-label={section.label}>
-                  <div className="sticky top-0 z-10 border-b border-[var(--harvest-divider)]/70 bg-[var(--harvest-surface)]/95 px-4 py-1.5 backdrop-blur-xs">
+                <section key={section.id} aria-label={section.label} className="relative">
+                  <div className="sticky top-0 z-20 border-y border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-4 py-1.5 shadow-2xs">
                     <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
                       {section.label}
                     </h3>
                   </div>
 
-                  <div className="divide-y divide-[var(--harvest-divider)]/60">
+                  <div className="divide-y divide-[var(--harvest-divider)]">
                     {section.entries.map((item) => {
                       const lot = item.lot;
                       const style = URGENCY_STYLES[item.urgency] || URGENCY_STYLES.upcoming;
@@ -340,7 +340,7 @@ export default function NotificationPanel({
                             'group relative flex items-start gap-2.5 px-3.5 py-3 transition-colors ' +
                             (!item.isRead
                               ? 'bg-emerald-500/[0.06] dark:bg-emerald-400/[0.09] hover:bg-emerald-500/[0.11] dark:hover:bg-emerald-400/[0.14]'
-                              : 'hover:bg-[var(--harvest-track)]/70')
+                              : 'hover:bg-[var(--harvest-track)]')
                           }
                         >
                           {/* Main row clickable button for keyboard + screen reader semantics */}
@@ -511,7 +511,7 @@ export default function NotificationPanel({
               ))}
 
               {remainingCount > 0 && (
-                <div className="border-t border-[var(--harvest-divider)]/60 p-2.5">
+                <div className="border-t border-[var(--harvest-divider)] p-2.5">
                   <button
                     type="button"
                     onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
@@ -527,7 +527,7 @@ export default function NotificationPanel({
 
         {/* Footer: Single summary row for "No Date" lots + safe-area padding */}
         {!isLoading && !hasLoadError && unscheduledCount > 0 && (
-          <div className="shrink-0 border-t border-[var(--harvest-divider)] bg-[var(--harvest-track)]/75 px-4 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:pb-2.5 flex items-center justify-between gap-3">
+          <div className="shrink-0 border-t border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-4 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:pb-2.5 flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-[var(--harvest-muted)] tabular-nums">
               {unscheduledCount} {unscheduledCount === 1 ? 'lot has' : 'lots have'} no harvest date
             </span>

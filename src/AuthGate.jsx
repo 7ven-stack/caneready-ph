@@ -113,7 +113,11 @@ export default function AuthGate({ children }) {
         <main className="cr-main">
           <div className="cr-sign-in">
             <div className="cr-card-tile" aria-hidden="true">
-              <img src="/hpco-logo.png" alt="" className="cr-card-tile-img" draggable={false} />
+              <Icon className="cr-card-tile-icon">
+                <path d="M14 5h3.5A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5H14" />
+                <path d="M9.5 16.5 14 12 9.5 7.5" />
+                <path d="M3.5 12H14" />
+              </Icon>
             </div>
             <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>

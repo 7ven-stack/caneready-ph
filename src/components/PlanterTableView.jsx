@@ -50,7 +50,7 @@ function StatusPill({ lot, compact = false }) {
       <span aria-hidden="true" className="harvest-table-status-mark size-1.5 shrink-0 rounded-full" />
       <span className="truncate">{label}</span>
       {isAutoOngoing && (
-        <span className="harvest-table-auto-tag ml-0.5 shrink-0 rounded px-1 py-px text-[9.5px] font-bold uppercase tracking-wide bg-[var(--harvest-surface)]/90 harvest-table-muted">
+        <span className="harvest-table-auto-tag ml-0.5 shrink-0 rounded px-1 py-px text-[9.5px] font-bold uppercase tracking-wide bg-[var(--harvest-surface)] harvest-table-muted">
           Auto
         </span>
       )}
@@ -632,7 +632,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('area')}
-                    className={headPad + ' harvest-no-left-sep w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>Hectarage</span>
@@ -753,7 +753,7 @@ export default React.memo(function PlanterTableView({
                         </span>
                       </td>
 
-                      <td className={cellPad + ' harvest-col-sep max-w-[215px]'}>
+                      <td className={cellPad + ' max-w-[215px]'}>
                         <div
                           title={lot.hacienda}
                           className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate"
@@ -820,7 +820,7 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' harvest-col-sep max-w-[195px] whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' max-w-[195px] whitespace-nowrap tabular-nums'}>
                         {lot.plannedHarvestDate ? (
                           <div>
                             <div className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate">
@@ -841,12 +841,12 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' harvest-col-sep whitespace-nowrap'}>
+                      <td className={cellPad + ' whitespace-nowrap'}>
                         <StatusPill lot={lot} />
                       </td>
 
                       <td
-                        className={cellPad + ' harvest-col-sep text-right whitespace-nowrap'}
+                        className={cellPad + ' text-right whitespace-nowrap'}
                         onClick={(e) => !isReadOnly && e.stopPropagation()}
                       >
                         {isReadOnly ? (
