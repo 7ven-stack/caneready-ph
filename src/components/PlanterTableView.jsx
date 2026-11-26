@@ -632,7 +632,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('area')}
-                    className={headPad + ' w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' harvest-no-left-sep w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>Hectarage</span>
@@ -753,7 +753,7 @@ export default React.memo(function PlanterTableView({
                         </span>
                       </td>
 
-                      <td className={cellPad + ' max-w-[215px]'}>
+                      <td className={cellPad + ' harvest-col-sep max-w-[215px]'}>
                         <div
                           title={lot.hacienda}
                           className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate"
@@ -771,7 +771,7 @@ export default React.memo(function PlanterTableView({
                         </div>
                       </td>
 
-                      <td className={cellPad + ' harvest-col-sep text-right whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
                         <div className="text-[13px] font-bold harvest-table-ink leading-tight">
                           {totalAreaHa.toFixed(2)}{' '}
                           <span className="text-[11px] font-medium harvest-table-muted">ha</span>
