@@ -1,4 +1,4 @@
-﻿import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Search,
   X,
@@ -481,8 +481,8 @@ export default function FilterToolbar({
           </button>
         )}
 
-        {/* Subtle Lot Counter */}
-        <div className="harvest-table-muted flex items-center h-10 px-2 text-xs font-medium tabular-nums whitespace-nowrap">
+        {/* Subtle Lot Counter Pill */}
+        <div className="harvest-table-control harvest-table-track harvest-table-muted flex items-center h-10 px-3 text-xs font-medium tabular-nums whitespace-nowrap">
           <span>
             <strong className="harvest-table-ink font-semibold">
               {filteredCount.toLocaleString('en-PH')}

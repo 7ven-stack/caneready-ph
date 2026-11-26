@@ -50,7 +50,7 @@ function StatusPill({ lot, compact = false }) {
       <span aria-hidden="true" className="harvest-table-status-mark size-1.5 shrink-0 rounded-full" />
       <span className="truncate">{label}</span>
       {isAutoOngoing && (
-        <span className="ml-0.5 shrink-0 rounded px-1 py-px text-[9.5px] font-bold uppercase tracking-wide bg-[var(--harvest-surface)]/85 harvest-table-muted">
+        <span className="harvest-table-auto-tag ml-0.5 shrink-0 rounded px-1 py-px text-[9.5px] font-bold uppercase tracking-wide bg-[var(--harvest-surface)]/90 harvest-table-muted">
           Auto
         </span>
       )}
@@ -458,7 +458,7 @@ export default React.memo(function PlanterTableView({
               </span>
             </div>
             {lot.association && (
-              <span className="harvest-table-track shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-semibold harvest-table-ink border border-[var(--harvest-divider)]">
+              <span className="harvest-table-assoc-badge shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-semibold harvest-table-ink">
                 {lot.association}
               </span>
             )}
@@ -472,7 +472,7 @@ export default React.memo(function PlanterTableView({
                 {cutHa.toFixed(2)} / {totalAreaHa.toFixed(2)} ha
               </span>
             </div>
-            <div className="harvest-table-track h-2 w-full rounded-full overflow-hidden">
+            <div className="harvest-table-progress-track h-2.5 w-full rounded-full overflow-hidden">
               <div
                 style={{ width: `${Math.min(100, prog)}%` }}
                 data-complete={prog >= 100 || undefined}
@@ -748,7 +748,7 @@ export default React.memo(function PlanterTableView({
                       </td>
 
                       <td className={cellPad + ' whitespace-nowrap'}>
-                        <span className="harvest-table-track harvest-table-ink inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border border-[var(--harvest-divider)]">
+                        <span className="harvest-table-assoc-badge harvest-table-ink inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold">
                           {lot.association || '—'}
                         </span>
                       </td>
@@ -771,7 +771,7 @@ export default React.memo(function PlanterTableView({
                         </div>
                       </td>
 
-                      <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' harvest-col-sep text-right whitespace-nowrap tabular-nums'}>
                         <div className="text-[13px] font-bold harvest-table-ink leading-tight">
                           {totalAreaHa.toFixed(2)}{' '}
                           <span className="text-[11px] font-medium harvest-table-muted">ha</span>
@@ -786,7 +786,7 @@ export default React.memo(function PlanterTableView({
                               {prog}% cut
                             </span>
                           </div>
-                          <div className="harvest-table-track w-full h-2 rounded-full overflow-hidden">
+                          <div className="harvest-table-progress-track w-full h-2.5 rounded-full overflow-hidden">
                             <div
                               style={{ width: `${Math.min(100, prog)}%` }}
                               data-complete={prog >= 100 || undefined}
@@ -820,7 +820,7 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' max-w-[195px] whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' harvest-col-sep max-w-[195px] whitespace-nowrap tabular-nums'}>
                         {lot.plannedHarvestDate ? (
                           <div>
                             <div className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate">
@@ -841,12 +841,12 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' whitespace-nowrap'}>
+                      <td className={cellPad + ' harvest-col-sep whitespace-nowrap'}>
                         <StatusPill lot={lot} />
                       </td>
 
                       <td
-                        className={cellPad + ' text-right whitespace-nowrap'}
+                        className={cellPad + ' harvest-col-sep text-right whitespace-nowrap'}
                         onClick={(e) => !isReadOnly && e.stopPropagation()}
                       >
                         {isReadOnly ? (
@@ -925,7 +925,7 @@ export default React.memo(function PlanterTableView({
         )}
 
         {/* Sticky Footer / Pagination */}
-        <div className="harvest-table-divider harvest-table-track shrink-0 rounded-[var(--harvest-card-radius)] px-4 py-2.5 md:rounded-none md:border-t flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="harvest-table-footer shrink-0 rounded-[var(--harvest-card-radius)] px-4 py-2.5 md:rounded-none flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 harvest-table-muted">
             <span>
               Showing{' '}
@@ -961,13 +961,13 @@ export default React.memo(function PlanterTableView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 harvest-table-muted">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--harvest-surface)] px-2.5 py-1 border border-[var(--harvest-divider)] tabular-nums">
+            <span className="harvest-table-stat-chip inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 tabular-nums">
               <span>Net cane</span>
               <strong className="harvest-table-ink font-semibold">
                 {production.totalTons === null ? '—' : `${formatNumber(production.totalTons, 2)} MT`}
               </strong>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--harvest-surface)] px-2.5 py-1 border border-[var(--harvest-divider)] tabular-nums">
+            <span className="harvest-table-stat-chip inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 tabular-nums">
               <span>Weighted LKG/TC</span>
               <strong className="harvest-table-ink font-semibold">
                 {production.lkgTc === null ? '—' : formatNumber(production.lkgTc, 3)}
