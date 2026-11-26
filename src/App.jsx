@@ -1,6 +1,6 @@
 import { getLotStorageScope } from './services/lotStorage.js';
 import React, { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eraser, RotateCcw, X } from 'lucide-react';
 import {
   evaluateLotMetrics,
   calculatePolygonAreaHa,
@@ -41,32 +41,60 @@ import LotInspectorDrawer from './components/LotInspectorDrawer';
 import { classifyPendingError } from './utils/pendingSync.js';
 import { sendToTerminal } from './utils/terminalLogger.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
+import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
 const GisAdvancedTools = lazy(loadGisTools);
 const EMPTY_MAP_LOTS = [];
 
-function MapLoadBoundary({ children, toolsOnly = false }) {
+function MapLoadBoundary({ children, toolsOnly = false, onErrorChange }) {
   return (
-    <ErrorBoundary fallback={
-      <div
-        role="alert"
-        className={
-          'flex flex-wrap items-center justify-center gap-3 border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ' +
-          (toolsOnly ? 'border-t' : 'm-auto rounded-xl border')
-        }
-      >
-        <p>{toolsOnly ? 'The advanced map tools couldn’t load.' : 'The map couldn’t load.'}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="min-h-11 rounded-md bg-emerald-700 px-3 py-2 font-semibold text-emerald-50 hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+    <ErrorBoundary
+      onErrorChange={onErrorChange}
+      fallback={({ error, componentStack, resetError }) => (
+        <div
+          role="alert"
+          className={
+            'flex max-w-lg flex-col items-center justify-center gap-3 border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 ' +
+            (toolsOnly ? 'border-t' : 'm-auto rounded-xl border shadow-sm')
+          }
         >
-          Reload app
-        </button>
-      </div>
-    }>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <p className="font-semibold">
+              {toolsOnly ? 'The advanced map tools couldn’t load.' : 'The map couldn’t load.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={resetError}
+                className="min-h-10 rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Try again
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-10 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-emerald-50 hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+              >
+                Reload app
+              </button>
+            </div>
+          </div>
+          {import.meta.env?.DEV && error && (
+            <details className="w-full rounded-lg border border-slate-200 bg-slate-100 p-2.5 text-left text-xs dark:border-slate-700 dark:bg-slate-800">
+              <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                Details
+              </summary>
+              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-rose-700 dark:text-rose-300">
+                {error?.message || String(error)}
+                {componentStack ? `\n${componentStack}` : ''}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+    >
       <Suspense fallback={toolsOnly ? null : <div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
         {children}
       </Suspense>
@@ -114,6 +142,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [pageSize, setPageSize] = useState(null);
   const [isMergeMode, setIsMergeMode] = useState(false);
   const [isSplittingPlot, setIsSplittingPlot] = useState(false);
+  const [hasMapError, setHasMapError] = useState(false);
   const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
   const [mergePrimaryId, setMergePrimaryId] = useState('');
   const [isMerging, setIsMerging] = useState(false);
@@ -749,9 +778,23 @@ export default function App({ session, user, isReadOnly = false }) {
     setMergePrimaryId('');
     if (!isMergeMode) {
       setSelectedLotId(null);
+      window.dispatchEvent(new CustomEvent('caneready:map-mode-start', { detail: { mode: 'merge' } }));
     }
     setIsMergeMode(!isMergeMode);
   };
+
+  useEffect(() => {
+    const onOtherMode = (event) => {
+      const nextMode = event.detail?.mode;
+      if (nextMode && nextMode !== 'merge' && isMergeMode) {
+        setIsMergeMode(false);
+        setMergeSelectedIds([]);
+        setMergePrimaryId('');
+      }
+    };
+    window.addEventListener('caneready:map-mode-start', onOtherMode);
+    return () => window.removeEventListener('caneready:map-mode-start', onOtherMode);
+  }, [isMergeMode]);
 
   const handleViewModeChange = useCallback((mode) => {
     // Merge mode only makes sense on the map.
@@ -1368,7 +1411,7 @@ export default function App({ session, user, isReadOnly = false }) {
             (viewMode === 'map' ? 'flex' : 'hidden')
           }
         >
-          {viewMode === 'map' && hasGeometry && isMergeMode && !isReadOnly && (() => {
+          {viewMode === 'map' && !hasMapError && hasGeometry && isMergeMode && !isReadOnly && (() => {
             const selectedLotsList = evaluatedLots.filter((l) =>
               mergeSelectedIds.includes(l.id)
             );
@@ -1400,166 +1443,117 @@ export default function App({ session, user, isReadOnly = false }) {
               samePlanterLots.length > mergeSelectedIds.length;
 
             return (
-              <div className="cane-map-tool-banner cane-map-merge-banner fixed top-[9.75rem] sm:top-24 left-1/2 -translate-x-1/2 z-[1250] w-[calc(100vw-1.5rem)] max-w-[660px] bg-slate-950/95 text-slate-100 px-3.5 py-2.5 rounded-xl shadow-2xl border border-violet-500/50 backdrop-blur-md flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs select-none">
-                <div
-                  className="flex items-center gap-2.5 shrink-0"
-                  title={
-                    mergeSelectedIds.length > 0
-                      ? `Selected Lots: ${mergeSelectedIds.join(', ')}`
-                      : 'Click polygons on the map to select'
-                  }
-                >
-                  <span className="px-2.5 py-1 rounded-lg bg-violet-600 text-white font-extrabold text-[11px] tabular-nums tracking-wide shadow-2xs">
-                    {mergeSelectedIds.length}{' '}
-                    {mergeSelectedIds.length === 1 ? 'slice' : 'slices'}
-                  </span>
-
-                  {mergeSelectedIds.length > 0 && (
-                    <div className="flex flex-col leading-tight">
-                      <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400">
-                        Combined Area
-                      </span>
-                      <span className="font-mono font-extrabold text-emerald-400 text-xs tabular-nums">
-                        {combinedAreaHa} ha
-                      </span>
-                    </div>
-                  )}
-
-                  {mergeSelectedIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
+              <MapActionBar
+                mode="merge"
+                title="Merge Fields"
+                status={
+                  <CountChip
+                    count={mergeSelectedIds.length}
+                    label="selected"
+                    detail={mergeSelectedIds.length > 0 ? `${combinedAreaHa} ha` : ''}
+                    ready={mergeSelectedIds.length >= 2 && !hasPlanterConflict}
+                  />
+                }
+                hint={
+                  mergeSelectedIds.length === 0
+                    ? 'Click 2 or more slices of the same planter to merge'
+                    : mergeSelectedIds.length === 1
+                    ? `Select 1 more slice for ${firstLot?.planter || 'this planter'}`
+                    : !hasPlanterConflict
+                    ? `Ready to merge into ${mergePrimaryId || mergeSelectedIds[0]}`
+                    : undefined
+                }
+                error={
+                  mergeSelectedIds.length >= 2 && hasPlanterConflict
+                    ? 'Slices must belong to the same planter'
+                    : ''
+                }
+                busy={isMerging}
+                extraControls={
+                  <>
+                    {mergeSelectedIds.length >= 2 && !hasPlanterConflict && (
+                      <label className="inline-flex min-w-0 max-w-[14rem] items-center gap-1.5 text-xs">
+                        <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Keep ID
+                        </span>
+                        <select
+                          aria-label="Primary lot ID to keep after merging"
+                          value={mergePrimaryId || mergeSelectedIds[0]}
+                          onChange={(e) => setMergePrimaryId(e.target.value)}
+                          className="h-8 min-w-0 flex-1 cursor-pointer truncate rounded-lg border border-slate-300 bg-slate-100/80 px-2 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        >
+                          {selectedLotsList.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.id} — {l.planter} ({Number(l.areaHa).toFixed(2)} ha)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {canAutoSelectAll && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allIds = samePlanterLots.map((l) => l.id);
+                          setMergeSelectedIds(allIds);
+                          if (!mergePrimaryId) setMergePrimaryId(allIds[0]);
+                        }}
+                        title={`Select all ${samePlanterLots.length} matching slices for ${firstLot.planter}`}
+                        className="h-7 shrink-0 cursor-pointer rounded-md border border-violet-500/40 bg-violet-500/15 px-2 text-[11px] font-bold text-violet-900 transition-colors hover:bg-violet-500/25 dark:text-violet-200"
+                      >
+                        +All {samePlanterLots.length} slices
+                      </button>
+                    )}
+                  </>
+                }
+                secondaryActions={[
+                  {
+                    key: 'clear',
+                    icon: Eraser,
+                    label: 'Clear selection',
+                    destructive: true,
+                    disabled: mergeSelectedIds.length === 0 || isMerging,
+                    disabledReason: 'No slices selected',
+                    onClick: () => {
+                      setMergeSelectedIds([]);
+                      setMergePrimaryId('');
+                    },
+                  },
+                ]}
+                primaryAction={{
+                  label: 'Merge',
+                  loadingLabel: 'Merging…',
+                  loading: isMerging,
+                  disabled: mergeSelectedIds.length < 2 || hasPlanterConflict || isMerging,
+                  disabledReason:
+                    mergeSelectedIds.length < 2
+                      ? 'Select at least 2 slices'
+                      : hasPlanterConflict
+                      ? 'Slices must belong to the same planter'
+                      : '',
+                  onClick: async () => {
+                    setIsMerging(true);
+                    try {
+                      const merged = await handleMergeLots(
+                        mergeSelectedIds,
+                        mergePrimaryId || mergeSelectedIds[0]
+                      );
+                      if (merged) {
+                        setIsMergeMode(false);
                         setMergeSelectedIds([]);
                         setMergePrimaryId('');
-                      }}
-                      title="Clear selected slices"
-                      className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="cane-map-merge-detail order-last flex-none w-full sm:order-none sm:flex-1 sm:w-auto min-w-0 flex items-center justify-center gap-2 border-t border-slate-800/90 pt-2 sm:border-t-0 sm:pt-0 sm:border-x sm:px-3">
-                  {mergeSelectedIds.length === 0 && (
-                    <span className="text-[11px] font-medium text-slate-300 truncate">
-                      <span className="md:hidden">Tap 2 or more slices of the same planter.</span>
-                      <span className="hidden md:inline">Click 2 or more slices of the same planter to merge</span>
-                    </span>
-                  )}
-
-                  {mergeSelectedIds.length === 1 && (
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[11px] text-slate-300 truncate">
-                        Select 1 more slice for{' '}
-                        <strong className="text-white">{firstLot?.planter}</strong>
-                      </span>
-                      {canAutoSelectAll && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const allIds = samePlanterLots.map((l) => l.id);
-                            setMergeSelectedIds(allIds);
-                            if (!mergePrimaryId) setMergePrimaryId(allIds[0]);
-                          }}
-                          className="px-2 py-0.5 rounded-md bg-violet-950 hover:bg-violet-900 text-violet-200 border border-violet-700/80 font-bold text-[10px] shrink-0 transition-colors cursor-pointer"
-                        >
-                          +All {samePlanterLots.length} slices
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {mergeSelectedIds.length >= 2 && hasPlanterConflict && (
-                    <div className="flex items-center gap-1.5 text-amber-400 font-semibold text-[11px] truncate">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">
-                        Slices must belong to the same planter
-                      </span>
-                    </div>
-                  )}
-
-                  {mergeSelectedIds.length >= 2 && !hasPlanterConflict && (
-                    <div className="flex items-center gap-2 w-full max-w-[270px]">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-                        Keep ID
-                      </span>
-                      <select
-                        value={mergePrimaryId || mergeSelectedIds[0]}
-                        onChange={(e) => setMergePrimaryId(e.target.value)}
-                        className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white font-semibold text-xs focus:outline-none focus:border-violet-500 truncate cursor-pointer"
-                      >
-                        {selectedLotsList.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.id} — {l.planter} ({Number(l.areaHa).toFixed(2)} ha)
-                          </option>
-                        ))}
-                      </select>
-
-                      {canAutoSelectAll && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const allIds = samePlanterLots.map((l) => l.id);
-                            setMergeSelectedIds(allIds);
-                            if (!mergePrimaryId) setMergePrimaryId(allIds[0]);
-                          }}
-                          title={`Select all ${samePlanterLots.length} matching slices for ${firstLot.planter}`}
-                          className="px-2 py-1 rounded-lg bg-violet-950 hover:bg-violet-900 text-violet-200 border border-violet-700/80 font-bold text-[10px] shrink-0 transition-colors cursor-pointer"
-                        >
-                          +All {samePlanterLots.length}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={
-                      mergeSelectedIds.length < 2 ||
-                      hasPlanterConflict ||
-                      isMerging
-                    }
-                    onClick={async () => {
-                      setIsMerging(true);
-                      try {
-                        const merged = await handleMergeLots(
-                          mergeSelectedIds,
-                          mergePrimaryId || mergeSelectedIds[0]
-                        );
-                        if (merged) {
-                          setIsMergeMode(false);
-                          setMergeSelectedIds([]);
-                          setMergePrimaryId('');
-                        }
-                      } finally {
-                        setIsMerging(false);
                       }
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs transition-all shadow-2xs cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span className="md:hidden">{isMerging ? 'Merging...' : 'Apply'}</span>
-                    <span className="hidden md:inline">{isMerging ? 'Merging...' : 'Merge'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleMergeMode}
-                    title="Exit Merge Mode"
-                    className="cane-map-merge-cancel p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                    <span className="md:hidden">Cancel</span>
-                  </button>
-                </div>
-              </div>
+                    } finally {
+                      setIsMerging(false);
+                    }
+                  },
+                }}
+                onCancel={handleToggleMergeMode}
+              />
             );
           })()}
 
-          <MapLoadBoundary>
+          <MapLoadBoundary onErrorChange={setHasMapError}>
             <ParcelMapView
               isActive={viewMode === 'map'}
               lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
@@ -1706,7 +1700,7 @@ export default function App({ session, user, isReadOnly = false }) {
       />
 
       
-      {!isReadOnly && viewMode === 'map' && hasGeometry && (
+      {!isReadOnly && viewMode === 'map' && !hasMapError && hasGeometry && (
         <MapLoadBoundary toolsOnly>
           <GisAdvancedTools
             lots={evaluatedLots}

@@ -416,10 +416,12 @@ const handleInstallClick = async () => {
               onClick={onToggleDarkMode}
             />
 
-            {canExport && showExport && (
+            {canExport && (
               <IconButton
                 icon={Download}
                 label="Export planter harvest schedule & coordinates"
+                disabled={!showExport}
+                disabledReason="Switch to Table or Map view to export"
                 onClick={() => onExport()}
               />
             )}

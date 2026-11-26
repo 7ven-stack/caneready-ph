@@ -11,7 +11,32 @@ const IMAGERY_CREDIT = 'Esri, Vantor, Earthstar Geographics, and the GIS User Co
 const MAX_VIEW_ZOOM = 19;
 export const REPORT_SIZE = { width: WIDTH, height: HEIGHT };
 export const MAP_REPORT_SCALE = { min: 0.5, max: 2 };
-export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.55 };
+export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.62 };
+
+export function cleanReportSubtitle(value) {
+  return String(value ?? '')
+    .split(/(?:\s*[/·•|]+\s*)+/)
+    .map((part) => part.trim().replace(/^[,;-]+|[,;-]+$/g, '').trim())
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const SATELLITE_BUCKET_COLORS = {
+  'Harvest Ongoing': { polygonFill: '#f97316', polygonStroke: '#ffedd5' },
+  'Harvest Due': { polygonFill: '#eab308', polygonStroke: '#fef08a' },
+  'Partially Harvested': { polygonFill: '#14b8a6', polygonStroke: '#ccfbf1' },
+  Upcoming: { polygonFill: '#3b82f6', polygonStroke: '#dbeafe' },
+  'Planned Later': { polygonFill: '#a855f7', polygonStroke: '#f3e8ff' },
+  Harvested: { polygonFill: '#10b981', polygonStroke: '#d1fae5' },
+  'No Date Set': { polygonFill: '#fb7185', polygonStroke: '#ffe4e6' },
+};
+
+function getSatelliteStatusStyle(statusOrBucket) {
+  const bucket = getCanonicalStatusBucket(statusOrBucket);
+  const base = getStatusStyles(bucket);
+  const override = SATELLITE_BUCKET_COLORS[bucket] ?? SATELLITE_BUCKET_COLORS['No Date Set'];
+  return { ...base, ...override };
+}
 
 export const MAP_REPORT_RESOLUTIONS = [1, 1.5, 2, 2.5].map((scale) => ({
   width: WIDTH * scale,
@@ -37,7 +62,7 @@ export function getMapReportTitle(parcels) {
 
 export function getReportTextDefaults(parcels, appearance = DEFAULT_PLOT_APPEARANCE) {
   const [title] = getMapReportTitle(parcels);
-  const locations = [...new Set(parcels.map(({ lot }) => lot.hacienda?.trim()).filter(Boolean))];
+  const locations = [...new Set(parcels.map(({ lot }) => cleanReportSubtitle(lot.hacienda)).filter(Boolean))];
   const mapped = sumParcelAreaHa(parcels.map(({ lot }) => lot));
   const harvested = parcels.reduce((total, { lot }) =>
     total + normalizeHarvestEntries(lot.harvestEntries).reduce((sum, entry) => sum + (entry.areaHa ?? 0), 0), 0);
@@ -45,7 +70,7 @@ export function getReportTextDefaults(parcels, appearance = DEFAULT_PLOT_APPEARA
   return {
     kicker: 'PLOTTED AREA REPORT',
     title,
-    subtitle: locations.join(' · '),
+    subtitle: cleanReportSubtitle(locations.join(' · ')),
     stats: [
       { label: 'Total mapped area', value: `${mapped.toFixed(2)} ha`, visible: true },
       { label: 'Total harvested area', value: `${harvested.toFixed(2)} ha`, visible: true },
@@ -56,7 +81,7 @@ export function getReportTextDefaults(parcels, appearance = DEFAULT_PLOT_APPEARA
     legendSubtitle: appearance.fillColor && appearance.outlineColor ? 'Custom plot colors'
       : appearance.fillColor ? 'Outline shows harvest status'
       : appearance.outlineColor ? 'Fill shows harvest status'
-      : 'Plot color shows harvest status',
+      : '',
     showLegend: true,
   };
 }
@@ -90,19 +115,23 @@ function loadImage(src, signal, errorMessage, remote = false) {
 
 function fitParcel(polygons, maxTileZoom, outputScale, headerOffset) {
   const crs = L.CRS.EPSG3857;
-  const bounds = L.bounds(polygons.flatMap(([outer]) => outer.map((point) => crs.latLngToPoint(L.latLng(point), 0))));
+  const allPoints = polygons.flatMap(([outer]) => outer);
+  const bounds = L.bounds(allPoints.map((point) => crs.latLngToPoint(L.latLng(point), 0)));
   const size = bounds.getSize();
   if (!Number.isFinite(size.x) || !Number.isFinite(size.y) || size.x <= 0 || size.y <= 0) {
     throw new Error('This lot needs a valid plotted boundary before it can be exported.');
   }
-  const zoom = Math.min(MAX_VIEW_ZOOM, Math.log2(Math.min(600 / size.x, (470 - headerOffset) / size.y)));
+  // Auto-fit so plots fill ~65% (60-70%) of the available map frame with balanced padding.
+  const zoom = Math.min(MAX_VIEW_ZOOM, Math.log2(Math.min(1040 / size.x, (640 - headerOffset) / size.y)));
   const tileZoom = Math.min(maxTileZoom, Math.max(0, Math.floor(zoom + Math.log2(outputScale))));
   const scale = 2 ** (zoom - tileZoom);
   const center = bounds.getCenter().multiplyBy(2 ** tileZoom);
   const centerY = CENTER_Y + headerOffset / 2;
   const origin = center.subtract(L.point(WIDTH / 2, centerY).divideBy(scale));
   const project = (point) => crs.latLngToPoint(L.latLng(point), tileZoom).subtract(origin).multiplyBy(scale);
-  return { origin, tileZoom, scale, project, centerY, headerOffset, halfSize: size.multiplyBy(2 ** zoom / 2) };
+  const avgLat = allPoints.reduce((sum, pt) => sum + (Number(Array.isArray(pt) ? pt[0] : pt?.lat) || 10.8), 0) / Math.max(1, allPoints.length);
+  const metersPerPixel = (40075016.686 * Math.cos((avgLat * Math.PI) / 180)) / (256 * (2 ** zoom));
+  return { origin, tileZoom, scale, project, centerY, headerOffset, halfSize: size.multiplyBy(2 ** zoom / 2), metersPerPixel };
 }
 
 async function drawImagery(ctx, view, urlTemplate, signal, outputScale) {
@@ -154,7 +183,7 @@ function buildStatusLegend(parcels) {
     bucket,
     label,
     count: counts.get(bucket),
-    style: getStatusStyles(bucket),
+    style: getSatelliteStatusStyle(bucket),
   }));
 }
 
@@ -189,16 +218,19 @@ function drawHatch(ctx, path, parcelPath) {
 }
 
 function drawTransformed(ctx, box, transform, draw) {
-  if (!transform) {
+  if (!transform || !box) {
     draw();
     return;
   }
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   ctx.save();
+  if (transform.dx || transform.dy) {
+    ctx.translate(transform.dx || 0, transform.dy || 0);
+  }
   ctx.translate(x, y);
-  ctx.rotate(transform.angle);
-  ctx.scale(transform.scale, transform.scale);
+  ctx.rotate(transform.angle || 0);
+  ctx.scale(transform.scale ?? 1, transform.scale ?? 1);
   ctx.translate(-x, -y);
   draw();
   ctx.restore();
@@ -207,19 +239,27 @@ function drawTransformed(ctx, box, transform, draw) {
 function drawPlots(ctx, plots) {
   for (const { path, style, cutPaths, appearance, box, transform } of plots) drawTransformed(ctx, box, transform, () => {
     const { outlineColor, outlineWidth, fillColor, fillOpacity } = appearance;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.globalAlpha = fillOpacity;
     ctx.fillStyle = fillColor ?? style.polygonFill;
     ctx.fill(path, 'evenodd');
     ctx.globalAlpha = 1;
     for (const cut of cutPaths) drawHatch(ctx, cut, path);
+    // Thin dark halo so outlines stand out clearly against both bright roads and dark satellite trees.
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.lineWidth = outlineWidth + 4.5;
+    ctx.stroke(path);
     if (!outlineColor) {
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = outlineWidth + 3;
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = outlineWidth + 1.5;
       ctx.stroke(path);
     }
     ctx.strokeStyle = outlineColor ?? style.polygonStroke;
     ctx.lineWidth = outlineWidth;
     ctx.stroke(path);
+    ctx.restore();
   });
 }
 
@@ -431,10 +471,10 @@ function getLegendContent(legend, cuts, parcelCount, notes) {
   ];
   const columns = items.length > 3 ? 2 : 1;
   const perColumn = Math.ceil(items.length / columns);
-  return { items, columns, perColumn, width: columns === 2 ? 600 : 500, height: 52 + (perColumn + notes.length) * 31 };
+  return { items, columns, perColumn, width: columns === 2 ? 440 : 260, height: 48 + (perColumn + notes.length) * 28 };
 }
 
-function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, headerSize, legendSize) {
+function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, headerSize, legendSize, harvestRatio = 0, showCustomLegendNote = false) {
   const visibleStats = text.stats.map((stat, index) => ({ ...stat, index }))
     .filter(({ visible, label, value }) => visible && (label.trim() || value.trim()));
   const width = Math.min(HEADER_WIDTH, Math.max(620, headerSize?.width ?? HEADER_WIDTH));
@@ -448,13 +488,15 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
   const metricTextWidth = metricWidth - 36;
   const metricText = visibleStats.map(({ label, value, index }) => ({
     index,
-    label: metricLines(ctx, label, metricTextWidth, 19),
-    value: metricLines(ctx, value, metricTextWidth, 30, true),
+    label: metricLines(ctx, label, metricTextWidth, 17),
+    value: metricLines(ctx, value, metricTextWidth, 28, true),
   }));
-  const metricHeight = Math.max(88, ...metricText.map(({ label, value }) => 88 + (label.length - 1) * 22 + (value.length - 1) * 34));
-  const { lines, size, lineHeight, headerOffset: titleOffset } = layoutReportTitle(ctx, [text.title, text.subtitle], titleWidth);
-  const titleHeight = 124 + titleOffset;
-  const contentHeight = stackMetrics ? titleHeight + metricHeight + 8 : Math.max(titleHeight, metricHeight + 36);
+  const metricHeight = Math.max(82, ...metricText.map(({ label, value }) => 82 + (label.length - 1) * 20 + (value.length - 1) * 32));
+  const cleanedSubtitle = cleanReportSubtitle(text.subtitle);
+  const { lines, size, lineHeight, headerOffset: titleOffset } = layoutReportTitle(ctx, [text.title, cleanedSubtitle], titleWidth);
+  const titleHeight = 122 + titleOffset;
+  const statsBlockHeight = visibleStats.length ? metricHeight + 16 : 0;
+  const contentHeight = stackMetrics ? titleHeight + statsBlockHeight + 8 : Math.max(titleHeight, statsBlockHeight + 32);
   const height = Math.max(contentHeight, Math.min(320, headerSize?.height ?? 0));
   const headerOffset = height - 124;
   const headerBox = { x: 24, y: 24, width, height };
@@ -464,97 +506,232 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
     ctx.font = `${style.bold ? 700 : 400} ${style.size}px Arial, sans-serif`;
     const displayed = fit ? fitBannerLine(ctx, value, style.width) : value;
     labels.push({ field, value: displayed, x, y, style });
-    const width = Math.min(style.width, Math.max(48, ctx.measureText(displayed).width + 6));
+    const measuredWidth = Math.min(style.width, Math.max(48, ctx.measureText(displayed).width + 6));
     const top = y - style.size;
     const first = hitAreas.get(field);
-    hitAreas.set(field, { field, x, y: first?.y ?? top, width: Math.max(first?.width ?? 0, width), height: y + 4 - (first?.y ?? top) });
+    hitAreas.set(field, { field, x, y: first?.y ?? top, width: Math.max(first?.width ?? 0, measuredWidth), height: y + 4 - (first?.y ?? top) });
   }
   const titleY = (height - contentHeight) / 2 + (stackMetrics ? 0 : (contentHeight - titleHeight) / 2);
-  add('kicker', text.kicker, 50, 56 + titleY, { size: 17, bold: true, color: '#047857', width: titleWidth }, true);
-  lines.forEach((line, index) => add('title', line, 50, 97 + titleY + index * lineHeight, { size, bold: true, color: '#0f172a', width: titleWidth }));
-  add('subtitle', text.subtitle, 50, 126 + titleOffset + titleY, { size: 22, color: '#475569', width: titleWidth }, true);
+  add('kicker', String(text.kicker || 'PLOTTED AREA REPORT').toUpperCase(), 50, 52 + titleY, { size: 14, bold: true, color: '#047857', width: titleWidth }, true);
+  lines.forEach((line, index) => add('title', line, 50, 92 + titleY + index * lineHeight, { size: Math.min(size, 34), bold: true, color: '#0f172a', width: titleWidth }));
+  if (cleanedSubtitle) {
+    add('subtitle', cleanedSubtitle, 50, 121 + titleOffset + titleY, { size: 18, bold: false, color: '#64748b', width: titleWidth }, true);
+  }
 
+  const metricsTopY = headerBox.y + (stackMetrics ? titleY + titleHeight - 4 : (height - statsBlockHeight) / 2);
   const metrics = metricText.map(({ label, value, index }, position) => {
     const x = headerBox.x + (stackMetrics ? 26 : titleWidth + 58) + position * (metricWidth + metricGap);
-    const y = headerBox.y + (stackMetrics ? titleY + titleHeight - 4 : (height - metricHeight) / 2);
+    const y = metricsTopY;
     const warning = index === 2 && exceedsParcelArea;
-    label.forEach((line, row) => add(`stats.${index}.label`, line, x + 18, y + 31 + row * 22,
-      { size: 19, color: '#475569', width: metricTextWidth }));
-    const valueY = y + 70 + (label.length - 1) * 22;
-    value.forEach((line, row) => add(`stats.${index}.value`, line, x + 18, valueY + row * 34,
-      { size: 30, bold: true, color: warning ? '#9a3412' : '#064e3b', width: metricTextWidth }));
+    label.forEach((line, row) => add(`stats.${index}.label`, line, x + 18, y + 28 + row * 20,
+      { size: 16, color: '#475569', width: metricTextWidth }));
+    const valueY = y + 64 + (label.length - 1) * 20;
+    value.forEach((line, row) => add(`stats.${index}.value`, line, x + 18, valueY + row * 32,
+      { size: 28, bold: true, color: warning ? '#9a3412' : '#064e3b', width: metricTextWidth }));
     return { x, y, width: metricWidth, height: metricHeight, color: warning ? '#fff7ed' : '#f0f7f4' };
   });
 
+  const progressBar = metrics.length > 0 ? {
+    x: metrics[0].x,
+    y: metricsTopY + metricHeight + 8,
+    width: metrics[metrics.length - 1].x + metrics[metrics.length - 1].width - metrics[0].x,
+    height: 6,
+    ratio: Math.min(1, Math.max(0, Number.isFinite(harvestRatio) ? harvestRatio : 0)),
+    warning: exceedsParcelArea,
+  } : null;
+
   let legendBox = null;
-  const legendMinimum = { width: legend.columns === 2 ? 420 : 240, height: legend.height };
+  const rawLegendSub = String(text.legendSubtitle ?? '').trim();
+  const displayLegendSub = rawLegendSub &&
+    rawLegendSub !== 'Plot color shows harvest status' &&
+    (showCustomLegendNote || (rawLegendSub !== 'Custom plot colors' && rawLegendSub !== 'Includes custom plot colors'))
+    ? rawLegendSub
+    : '';
+  const defaultLegendWidth = legend.columns === 2 ? 440 : (displayLegendSub ? 320 : 250);
+  const legendMinimum = { width: legend.columns === 2 ? 380 : 220, height: legend.height };
   if (text.showLegend) {
-    const legendWidth = Math.max(legendMinimum.width, Math.min(WIDTH - 8, legendSize?.width ?? legend.width));
+    const legendWidth = Math.max(legendMinimum.width, Math.min(WIDTH - 8, legendSize?.width ?? defaultLegendWidth));
     const legendHeight = Math.max(legendMinimum.height, Math.min(HEIGHT - 156 - headerOffset, legendSize?.height ?? legend.height));
-    const box = { x: (WIDTH - legendWidth) / 2, y: 172 + headerOffset, width: legendWidth, height: legendHeight };
+    // Default position sits in the top-left corner below the header so it doesn't cover the centered plots.
+    const box = { x: 24, y: headerBox.y + headerBox.height + 16, width: legendWidth, height: legendHeight };
     legendBox = legendCenter ? moveBox(box, legendCenter, 152 + headerOffset) : box;
-    const subtitleOffset = Math.round(legendBox.width * 0.4);
-    add('legendTitle', text.legendTitle, legendBox.x + 24, legendBox.y + 31, { size: 21, bold: true, color: '#064e3b', width: subtitleOffset - 12 });
-    add('legendSubtitle', text.legendSubtitle, legendBox.x + 24 + subtitleOffset, legendBox.y + 31, { size: 16, color: '#64748b', width: legendBox.width - subtitleOffset - 48 });
-    const columnWidth = (legendBox.width - 48) / legend.columns;
+    const subtitleOffset = displayLegendSub ? Math.round(legendBox.width * 0.44) : legendBox.width - 36;
+    add('legendTitle', text.legendTitle, legendBox.x + 18, legendBox.y + 27, { size: 18, bold: true, color: '#064e3b', width: subtitleOffset - 12 });
+    if (displayLegendSub) {
+      add('legendSubtitle', displayLegendSub, legendBox.x + 18 + subtitleOffset, legendBox.y + 27, { size: 13, color: '#64748b', width: legendBox.width - subtitleOffset - 32 }, true);
+    }
+    const columnWidth = (legendBox.width - 36) / legend.columns;
     legend.items.forEach((item, index) => {
       if (!item.field) return;
-      const x = legendBox.x + 64 + Math.floor(index / legend.perColumn) * columnWidth;
-      const y = legendBox.y + 63 + (index % legend.perColumn) * 31;
+      const x = legendBox.x + 48 + Math.floor(index / legend.perColumn) * columnWidth;
+      const y = legendBox.y + 56 + (index % legend.perColumn) * 28;
       const label = text[item.field]?.trim() || item.text;
-      add(item.field, label + item.suffix, x, y, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+      add(item.field, label + item.suffix, x, y, { size: 16, color: '#0f172a', width: columnWidth - 36 });
     });
   }
-  return { headerBox, headerOffset, metrics, labels, textAreas: [...hitAreas.values()], legendBox, legendMinimum };
+  return { headerBox, headerOffset, metrics, progressBar, labels, textAreas: [...hitAreas.values()], legendBox, legendMinimum };
+}
+
+function chooseNiceScaleBar(metersPerPixel) {
+  const candidates = [10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000];
+  const mpp = Number.isFinite(metersPerPixel) && metersPerPixel > 0 ? metersPerPixel : 2.2;
+  let chosen = 100;
+  for (const dist of candidates) {
+    const px = dist / mpp;
+    chosen = dist;
+    if (px >= 56 && px <= 135) break;
+  }
+  const barPx = Math.min(140, Math.max(48, Math.round(chosen / mpp)));
+  const label = chosen >= 1000 ? `${chosen / 1000} km` : `${chosen} m`;
+  return { barPx, label };
+}
+
+function drawScaleAndNorth(ctx, metersPerPixel) {
+  const { barPx, label } = chooseNiceScaleBar(metersPerPixel);
+  ctx.save();
+  // 1. North arrow circular badge at bottom-right
+  const northR = 15;
+  const northCx = WIDTH - 24 - northR;
+  const northCy = HEIGHT - 28;
+  ctx.beginPath();
+  ctx.arc(northCx, northCy, northR, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.fill();
+  ctx.lineWidth = 1.25;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+  ctx.stroke();
+
+  // North needle (top emerald triangle + bottom slate triangle)
+  ctx.beginPath();
+  ctx.moveTo(northCx, northCy - 9);
+  ctx.lineTo(northCx + 4.5, northCy + 5);
+  ctx.lineTo(northCx, northCy + 2);
+  ctx.closePath();
+  ctx.fillStyle = '#047857';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(northCx, northCy - 9);
+  ctx.lineTo(northCx - 4.5, northCy + 5);
+  ctx.lineTo(northCx, northCy + 2);
+  ctx.closePath();
+  ctx.fillStyle = '#64748b';
+  ctx.fill();
+
+  // 2. Scale bar pill to the left of the North arrow
+  ctx.font = '700 12px Arial, sans-serif';
+  const textWidth = ctx.measureText(label).width;
+  const pillWidth = barPx + textWidth + 28;
+  const pillHeight = 24;
+  const pillX = northCx - northR - 8 - pillWidth;
+  const pillY = HEIGHT - 40;
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillWidth, pillHeight, 8);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+  ctx.stroke();
+
+  const barX = pillX + 10;
+  const barY = pillY + 15;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(barX, barY - 4);
+  ctx.lineTo(barX, barY);
+  ctx.lineTo(barX + barPx, barY);
+  ctx.lineTo(barX + barPx, barY - 4);
+  ctx.stroke();
+
+  write(ctx, label, barX + barPx + 8, pillY + 16, { size: 12, bold: true, color: '#0f172a' });
+  ctx.restore();
 }
 
 function drawReportLabels(ctx, layout, legend, notes) {
-  const { headerBox, metrics, labels, legendBox } = layout;
+  const { headerBox, metrics, progressBar, labels, legendBox } = layout;
   const { x, y, width, height } = headerBox;
   panel(ctx, x, y, width, height, '#ffffff');
   panel(ctx, x, y, 8, height, '#047857');
-  metrics.forEach(({ x, y, width, height, color }) => panel(ctx, x, y, width, height, color));
+  metrics.forEach(({ x: mx, y: my, width: mw, height: mh, color }) => panel(ctx, mx, my, mw, mh, color));
+  if (progressBar) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(progressBar.x, progressBar.y, progressBar.width, progressBar.height, 3);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fill();
+    if (progressBar.ratio > 0) {
+      const fillW = Math.max(8, Math.round(progressBar.width * progressBar.ratio));
+      ctx.beginPath();
+      ctx.roundRect(progressBar.x, progressBar.y, fillW, progressBar.height, 3);
+      ctx.fillStyle = progressBar.warning ? '#ea580c' : '#047857';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   if (legendBox) drawReportLegend(ctx, legendBox, legend, notes, layout.appearance);
-  labels.forEach(({ field, value, x, y, style }) => {
+  labels.forEach(({ field, value, x: lx, y: ly, style }) => {
     const transform = layout.transforms[`text:${field}`];
     drawTransformed(ctx, layout.textAreas.find((area) => area.field === field), transform,
-      () => write(ctx, value, x, y, style));
+      () => write(ctx, value, lx, ly, style));
   });
 
+  // Smaller, cleaner imagery attribution pill at bottom-left
   const creditLabel = 'Imagery';
-  ctx.font = '700 16px Arial, sans-serif';
+  ctx.font = '700 12px Arial, sans-serif';
   const labelWidth = ctx.measureText(creditLabel).width;
-  ctx.font = '400 16px Arial, sans-serif';
+  ctx.font = '400 12px Arial, sans-serif';
   const creditWidth = ctx.measureText(IMAGERY_CREDIT).width;
-  panel(ctx, 24, HEIGHT - 55, labelWidth + creditWidth + 44, 35, '#ffffff');
-  write(ctx, creditLabel, 40, HEIGHT - 32, { size: 16, bold: true, color: '#064e3b' });
-  write(ctx, IMAGERY_CREDIT, 52 + labelWidth, HEIGHT - 32, { size: 16, color: '#334155' });
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(24, HEIGHT - 40, labelWidth + creditWidth + 28, 24, 8);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
+  ctx.stroke();
+  ctx.restore();
+  write(ctx, creditLabel, 34, HEIGHT - 24, { size: 12, bold: true, color: '#064e3b' });
+  write(ctx, IMAGERY_CREDIT, 42 + labelWidth, HEIGHT - 24, { size: 12, color: '#475569' });
+
+  drawScaleAndNorth(ctx, layout.metersPerPixel);
 }
 
 function drawReportLegend(ctx, box, { items, columns, perColumn }, notes, appearance) {
-  const left = box.x + 24;
-  const columnWidth = (box.width - 48) / columns;
+  const left = box.x + 18;
+  const columnWidth = (box.width - 36) / columns;
   panel(ctx, box.x, box.y, box.width, box.height, '#ffffff');
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.width, box.height, 12);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.stroke();
+  ctx.restore();
   items.forEach((item, index) => {
     const x = left + Math.floor(index / perColumn) * columnWidth;
-    const baseline = box.y + 63 + (index % perColumn) * 31;
+    const baseline = box.y + 56 + (index % perColumn) * 28;
     if (item.kind === 'cut') {
       const swatch = new Path2D();
-      swatch.rect(x, baseline - 16, 27, 17);
+      swatch.rect(x, baseline - 13, 20, 14);
       drawHatch(ctx, swatch, swatch);
     } else {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, baseline - 13, 20, 14, 4);
       ctx.globalAlpha = appearance.fillColor || appearance.fillOpacity !== DEFAULT_PLOT_APPEARANCE.fillOpacity ? appearance.fillOpacity : 0.85;
       ctx.fillStyle = appearance.fillColor ?? item.style.polygonFill;
-      ctx.fillRect(x, baseline - 16, 27, 17);
+      ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.75;
       ctx.strokeStyle = appearance.outlineColor ?? item.style.polygonStroke;
-      ctx.strokeRect(x, baseline - 16, 27, 17);
+      ctx.stroke();
+      ctx.restore();
     }
-    if (!item.field) write(ctx, item.text + (item.suffix ?? ''), x + 40, baseline, { size: 19, color: '#0f172a', width: columnWidth - 48 });
+    if (!item.field) write(ctx, item.text + (item.suffix ?? ''), x + 30, baseline, { size: 16, color: '#0f172a', width: columnWidth - 36 });
   });
   notes.forEach(({ text, color }, index) => {
-    write(ctx, text, left, box.y + 63 + (perColumn + index) * 31, { size: 17, color, width: box.width - 48 });
+    write(ctx, text, left, box.y + 56 + (perColumn + index) * 28, { size: 15, color, width: box.width - 36 });
   });
 }
 
@@ -663,7 +840,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       Promise.all(photoUrls.map((url, index) => loadImage(url, signal, `Photo ${index + 1} could not be opened. Try a JPG or PNG file.`))),
     ]);
     const plots = selected.map((parcel) => {
-      const style = getStatusStyles(parcel.lot.status);
+      const style = getSatelliteStatusStyle(parcel.lot.status);
       const path = polygonPath(parcel.polygons.flat(), view.project);
       const bounds = parcel.polygons.flat(2).reduce(([left, top, right, bottom], point) => {
         const { x, y } = view.project(point);
@@ -689,9 +866,16 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       const cuts = layers.flatMap(({ parcelCuts }) => parcelCuts);
       const entries = layers.flatMap(({ harvestEntries }) => harvestEntries);
       const area = layers.length === plots.length ? parcelAreaHa : sumParcelAreaHa(currentParcels.map(({ lot }) => lot));
+      const harvestedArea = entries.reduce((sum, entry) => sum + (entry.areaHa ?? 0), 0);
+      const harvestRatio = area > 0 ? harvestedArea / area : 0;
+      const showCustomLegendNote = Boolean(
+        appearance.fillColor ||
+        appearance.outlineColor ||
+        layers.some(({ id }) => plotStyles[id]?.fillColor || plotStyles[id]?.outlineColor)
+      );
       const { notes, exceedsParcelArea } = getReportNotes(area, entries, cuts);
       const legendContent = getLegendContent(buildStatusLegend(currentParcels), cuts, layers.length, notes);
-      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize, legendSize);
+      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize, legendSize, harvestRatio, showCustomLegendNote);
       const photoBoxes = images.map((image, index) =>
         layoutPhoto(image, placements[index] ?? { slot: index }, labels.headerOffset));
       const callouts = defaultArrows.map((fallback, index) => {
@@ -700,6 +884,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
         return arrow.attachToPhoto ? anchorArrow(arrow, photoBoxes[index], transforms[`photo:${index}`]) : arrow;
       });
       return { ...labels, mapScale, mapBox, photoBoxes, arrows: callouts, appearance, transforms, legendContent, notes,
+        metersPerPixel: (view.metersPerPixel ?? 2.2) / Math.max(0.25, mapScale),
         plotLayers: layers.map((plot) => ({ ...plot, appearance: { ...appearance, ...plotStyles[plot.id] },
           displayBox: { x: mapBox.x + plot.box.x * mapScale, y: mapBox.y + plot.box.y * mapScale,
             width: plot.box.width * mapScale, height: plot.box.height * mapScale },
@@ -721,25 +906,34 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
     }
 
     let previewAssets;
+    const outputWidth = Math.round(WIDTH * outputScale);
+    const outputHeight = Math.round(HEIGHT * outputScale);
+
     function makePreviewAssets() {
-      const scaledCanvas = (source, width, height) => {
+      const scaledCanvas = (source, targetWidth, targetHeight) => {
         const target = document.createElement('canvas');
-        target.width = Math.max(1, Math.ceil(width));
-        target.height = Math.max(1, Math.ceil(height));
+        target.width = Math.max(1, Math.ceil(targetWidth));
+        target.height = Math.max(1, Math.ceil(targetHeight));
         const context = target.getContext('2d');
         context.imageSmoothingQuality = 'high';
         context.drawImage(source, 0, 0, target.width, target.height);
         return target;
       };
       return {
-        map: scaledCanvas(base, WIDTH, HEIGHT),
+        map: scaledCanvas(base, outputWidth, outputHeight),
         appearance: null,
-        photos: images.map((image, index) => scaledCanvas(image, layouts[index].width, layouts[index].height)),
+        photos: images.map((image, index) =>
+          scaledCanvas(image, layouts[index].width * outputScale, layouts[index].height * outputScale)
+        ),
       };
     }
 
-    // Both outputs composite the same layout. The live canvas reuses smaller rasters.
+    // Both outputs composite the same layout at the selected output resolution.
     const draw = (target, layout, interactive = true) => {
+      if (interactive && (target.width !== outputWidth || target.height !== outputHeight)) {
+        target.width = outputWidth;
+        target.height = outputHeight;
+      }
       const out = target.getContext('2d');
       if (!out) throw new Error('This browser cannot create a map image.');
       if (interactive) previewAssets ??= makePreviewAssets();
@@ -751,6 +945,8 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
           return plot.id !== cached.id || plot.override !== cached.override || plot.transform !== cached.transform;
         }))) {
         const mapContext = previewAssets.map.getContext('2d');
+        mapContext.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+        mapContext.imageSmoothingQuality = 'high';
         if (previewAssets.appearance) mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
         drawPlots(mapContext, layout.plotLayers);
         previewAssets.appearance = layout.appearance;
@@ -777,13 +973,13 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       drawReportLabels(out, layout, layout.legendContent, layout.notes);
     };
 
-    const render = async (arrows, layout = getLayout({ arrows })) => {
+    const render = async (arrows, layout = getLayout({ arrows }), exportDpi = dpi) => {
       const { canvas } = makeCanvas();
       draw(canvas, layout, false);
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
       });
-      return setPngDpi(png, dpi);
+      return setPngDpi(png, exportDpi);
     };
     return { arrows: defaultArrows, getLayout, hitPlot, draw, render, dispose };
   } catch (error) {

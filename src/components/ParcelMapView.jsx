@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import MapActionBar, { CountChip } from './MapActionBar.jsx';
 import {
   ArrowRight,
   Calendar,
@@ -15,6 +16,7 @@ import {
   Copy,
   Crosshair,
   Download,
+  Eraser,
   ExternalLink,
   Eye,
   EyeOff,
@@ -34,6 +36,8 @@ import {
   RotateCw,
   Search,
   SlidersHorizontal,
+  Trash2,
+  Undo2,
   Upload,
   X,
   Zap,
@@ -4184,6 +4188,7 @@ export default React.memo(function ParcelMapView({
   const handleStartDrawNew = () => {
     if (isSplittingPlot) return;
     if (isMergeMode && onToggleMergeMode) onToggleMergeMode();
+    window.dispatchEvent(new CustomEvent('caneready:map-mode-start', { detail: { mode: 'draw' } }));
     setActivePopupLotId(null);
     setActiveKmlFeature(null);
     clearMultiSelection();
@@ -4196,6 +4201,7 @@ export default React.memo(function ParcelMapView({
   const handleStartDrawCut = (targetLot) => {
     if (!targetLot) return;
     if (isMergeMode && onToggleMergeMode) onToggleMergeMode();
+    window.dispatchEvent(new CustomEvent('caneready:map-mode-start', { detail: { mode: 'draw' } }));
     setCuttingLotId(targetLot.id);
     setEditingLotId(null);
     setActivePopupLotId(null);
@@ -4269,9 +4275,21 @@ export default React.memo(function ParcelMapView({
     setDraftCoords([]);
   };
 
+  useEffect(() => {
+    const onOtherMode = (event) => {
+      const nextMode = event.detail?.mode;
+      if (nextMode && nextMode !== 'draw' && mapMode !== 'view') {
+        handleCancelDigitize();
+      }
+    };
+    window.addEventListener('caneready:map-mode-start', onOtherMode);
+    return () => window.removeEventListener('caneready:map-mode-start', onOtherMode);
+  }, [mapMode]);
+
   const handleMergeButtonClick = () => {
     if (isSplittingPlot) return;
     if (mapMode !== 'view') handleCancelDigitize();
+    window.dispatchEvent(new CustomEvent('caneready:map-mode-start', { detail: { mode: 'merge' } }));
     if (onToggleMergeMode) onToggleMergeMode();
   };
 
@@ -4958,13 +4976,13 @@ export default React.memo(function ParcelMapView({
           <MapToolsOverflow {...mapToolsProps}>
             {isPhone && !isReadOnly && (
               <header className="shrink-0">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 id="mobile-map-tools-title" className="text-lg font-semibold">Map tools</h2>
+                <div className="flex items-center justify-between gap-3 px-1 pb-1">
+                  <h2 id="mobile-map-tools-title" className="whitespace-nowrap text-base font-bold">Map tools</h2>
                   <button
                     type="button"
                     aria-label="Close map tools"
                     onClick={() => mapToolsRef.current.close()}
-                    className="harvest-table-control grid size-12 place-items-center"
+                    className="harvest-table-control grid size-10 shrink-0 place-items-center rounded-lg"
                   >
                     <X className="size-5" aria-hidden="true" />
                   </button>
@@ -5094,92 +5112,91 @@ export default React.memo(function ParcelMapView({
         )}
       </div>
 
-      {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
+      {/* UNIFIED FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT */}
       {!isReadOnly && mapMode !== 'view' && (
-        <div {...overlayEvents} className="cane-map-tool-banner cane-map-digitizer fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-emerald-500/60 shadow-2xl text-xs select-none">
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px]">
-            {mapMode === 'edit'
+        <MapActionBar
+          mode={mapMode === 'cut' ? 'cutHole' : 'draw'}
+          title={
+            mapMode === 'edit'
               ? 'Reshaping ' + (editingLot ? editingLot.id : 'Polygon')
               : mapMode === 'cut'
               ? 'Drawing Cut Area'
-              : 'Drawing New Lot'}
-          </span>
-          <span className="px-1.5 font-mono font-bold text-xs text-emerald-300">
-            {draftCoords.length} pts • {draftAreaHa} ha
-          </span>
-          {mapMode === 'draw' && (
-            <span className="cane-map-draw-instruction md:hidden">Tap the map to add corners.</span>
-          )}
-          {mapMode === 'edit' && (
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-1.5 cursor-pointer text-slate-300">
-              <input
-                type="checkbox"
-                checked={autoUpdateArea}
-                onChange={(e) => setAutoUpdateArea(e.target.checked)}
-                className="rounded border-slate-600 text-emerald-500"
-              />
-              <span>Sync Area</span>
-            </label>
-          )}
-          <div className="w-px h-4 bg-slate-700 mx-0.5" />
-          <button
-            type="button"
-            onClick={undoDraftVertex}
-            disabled={draftCoords.length === 0}
-            title="Undo last vertex"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Undo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDraftCoords([])}
-            disabled={draftCoords.length === 0}
-            title="Clear all vertices"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-rose-300 font-semibold disabled:opacity-40 cursor-pointer"
-          >
-            Clear
-          </button>
-          {mapMode === 'edit' && editingLot && (
-            <button
-              type="button"
-              disabled={draftCoords.length < 3}
-              onClick={handleSaveEditedBoundary}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
-            >
-              Save {editingLot.id}
-            </button>
-          )}
-          {mapMode === 'cut' && cuttingLot && (
-            <button
-              type="button"
-              disabled={draftCoords.length < 3}
-              onClick={handleSaveDrawnCut}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold disabled:opacity-40 cursor-pointer"
-            >
-              Save Cut ({draftAreaHa} ha)
-            </button>
-          )}
-          {mapMode === 'draw' && (
-            <button
-              type="button"
-              disabled={draftCoords.length < 3}
-              onClick={handleCreateNewLotFromDrawn}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-40 cursor-pointer"
-            >
-              <span className="md:hidden">Apply</span>
-              <span className="hidden md:inline">Register Lot ({draftAreaHa} ha)</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleCancelDigitize}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
-          >
-            Cancel
-          </button>
-        </div>
+              : 'Drawing New Lot'
+          }
+          status={
+            <CountChip
+              count={draftCoords.length}
+              label="pts"
+              detail={`${draftAreaHa} ha`}
+              ready={draftCoords.length >= 3}
+            />
+          }
+          hint={
+            draftCoords.length === 0
+              ? 'Click or tap the map to add corners'
+              : draftCoords.length < 3
+              ? `Add ${3 - draftCoords.length} more point${3 - draftCoords.length === 1 ? '' : 's'}`
+              : 'Ready to save boundary'
+          }
+          extraControls={
+            mapMode === 'edit' ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300/80 bg-slate-100/70 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={autoUpdateArea}
+                  onChange={(e) => setAutoUpdateArea(e.target.checked)}
+                  className="rounded border-slate-400 accent-[#047857]"
+                />
+                <span>Sync Area</span>
+              </label>
+            ) : undefined
+          }
+          onUndo={undoDraftVertex}
+          secondaryActions={[
+            {
+              key: 'undo',
+              icon: Undo2,
+              label: 'Undo last point',
+              shortcut: 'Ctrl+Z',
+              onClick: undoDraftVertex,
+              disabled: draftCoords.length === 0,
+              disabledReason: 'No points to undo',
+            },
+            {
+              key: 'clear',
+              icon: Eraser,
+              label: 'Clear points',
+              destructive: true,
+              onClick: () => setDraftCoords([]),
+              disabled: draftCoords.length === 0,
+              disabledReason: 'No points to clear',
+            },
+          ]}
+          primaryAction={
+            mapMode === 'edit' && editingLot
+              ? {
+                  label: `Save ${editingLot.id}`,
+                  onClick: handleSaveEditedBoundary,
+                  disabled: draftCoords.length < 3,
+                  disabledReason: 'Add at least 3 points',
+                }
+              : mapMode === 'cut' && cuttingLot
+              ? {
+                  label: `Save Cut (${draftAreaHa} ha)`,
+                  onClick: handleSaveDrawnCut,
+                  disabled: draftCoords.length < 3,
+                  disabledReason: 'Add at least 3 points',
+                }
+              : {
+                  label: 'Register Lot',
+                  onClick: handleCreateNewLotFromDrawn,
+                  disabled: draftCoords.length < 3,
+                  disabledReason: 'Add at least 3 points',
+                }
+          }
+          onCancel={handleCancelDigitize}
+          overlayProps={overlayEvents}
+        />
       )}
 
       {/* FULL-SCREEN SPLIT WORKSPACE */}

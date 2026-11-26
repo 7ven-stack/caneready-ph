@@ -100,6 +100,7 @@ export default function AuthGate({ children }) {
     return (
       <div className="cr-login">
         <link rel="preload" as="image" href="/images/login-bg.webp" type="image/webp" />
+        <div className="cr-login-bg" aria-hidden="true" />
 
         <header className="cr-topbar">
           <div className="cr-page-brand">

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import L from 'leaflet';
 import { lineString } from '@turf/turf';
+import { Eraser, Undo2 } from 'lucide-react';
 import { parcelRingsToGeoJSON, splitPolygon } from '../utils/splitPolygonEngine.js';
 import { splitFarmLot } from '../services/lotService.js';
+import MapActionBar, { SplitStepIndicator } from './MapActionBar.jsx';
 
 const colors = ['#047857', '#2563eb'];
-const action = 'inline-flex min-h-9 items-center rounded-md px-3 text-xs font-semibold focus-visible:outline-emerald-600 disabled:opacity-50';
 const boundarySnapPixels = 12;
 
 function snapToPlotEdge(map, latLng, outerRing) {
@@ -120,34 +121,69 @@ export default function SplitPlotTool({ map, lot, rings, onCancel, onSaved, onEr
     }
   }
 
+  const currentStep = points.length === 0 ? 1 : points.length === 1 ? 2 : 3;
+  const inlineError = !preview?.needsEnd && (error || (preview && !preview.ok ? preview.error : '')) ? (error || preview.error) : '';
+
   return (
-    <section data-gis-toolbar="true" aria-label="Split plot" className="cane-map-tool-banner fixed left-1/2 top-[58px] z-[1100] w-96 max-w-[calc(100%_-_1.5rem)] -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-      <h3 className="text-sm font-bold">Split plot {lot.id}</h3>
-      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-        {ready ? 'Review both areas, then confirm the split.' : 'Click one edge, then draw across the plot to the opposite edge. Nearby clicks snap to the edge.'}
-      </p>
-      {preview?.ok && (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold" role="status">
-          {preview.areasHa.map((hectares, index) => <span key={index} className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: colors[index] }} />
-            {index === 0 ? 'A · Original lot' : 'B · New lot'} · {hectares.toFixed(2)} ha
-          </span>)}
-        </div>
-      )}
-      {preview?.needsEnd && !error ? (
-        <p role="status" className="mt-2 text-xs text-slate-600 dark:text-slate-300">{preview.error}</p>
-      ) : (error || (preview && !preview.ok)) && (
-        <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">{error || preview.error}</p>
-      )}
-      <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-        The larger piece keeps the original lot ID and its harvest logs.
-      </p>
-      <div className="mt-2 flex flex-wrap justify-end gap-2">
-        <button type="button" disabled={!points.length || saving} onClick={() => { setError(''); setPoints((current) => current.slice(0, -1)); }} className={action + ' border border-slate-300 dark:border-slate-700'}>Undo point</button>
-        <button type="button" disabled={!points.length || saving} onClick={() => { setError(''); setPoints([]); }} className={action + ' border border-slate-300 dark:border-slate-700'}>Start over</button>
-        <button type="button" disabled={saving} onClick={onCancel} className={action + ' border border-slate-300 dark:border-slate-700'}>Cancel</button>
-        <button type="button" disabled={!preview?.ok || saving} onClick={() => void save()} className={action + ' bg-emerald-700 text-white enabled:hover:bg-emerald-800'}>{saving ? 'Saving…' : 'Confirm & save'}</button>
-      </div>
-    </section>
+    <MapActionBar
+      mode="split"
+      title={`Split plot ${lot.id}`}
+      status={
+        <SplitStepIndicator
+          currentStep={currentStep}
+          ready={ready}
+          areasHa={preview?.ok ? preview.areasHa : []}
+          colors={colors}
+        />
+      }
+      hint={preview?.needsEnd && !error ? preview.error : undefined}
+      infoTooltip="The larger piece keeps the original lot ID and its harvest logs."
+      error={inlineError}
+      busy={saving}
+      onUndo={() => {
+        if (points.length && !saving) {
+          setError('');
+          setPoints((current) => current.slice(0, -1));
+        }
+      }}
+      secondaryActions={[
+        {
+          key: 'undo',
+          icon: Undo2,
+          label: 'Undo point',
+          shortcut: 'Ctrl+Z',
+          disabled: !points.length || saving,
+          disabledReason: 'No points to undo',
+          onClick: () => {
+            setError('');
+            setPoints((current) => current.slice(0, -1));
+          },
+        },
+        {
+          key: 'clear',
+          icon: Eraser,
+          label: 'Start over',
+          destructive: true,
+          disabled: !points.length || saving,
+          disabledReason: 'No points to clear',
+          onClick: () => {
+            setError('');
+            setPoints([]);
+          },
+        },
+      ]}
+      primaryAction={{
+        label: 'Confirm & save',
+        loadingLabel: 'Saving…',
+        loading: saving,
+        disabled: !preview?.ok || saving,
+        disabledReason:
+          points.length === 0
+            ? 'Click an edge of the plot to start'
+            : preview?.error || 'Draw across the plot to the opposite edge',
+        onClick: () => void save(),
+      }}
+      onCancel={onCancel}
+    />
   );
 }
