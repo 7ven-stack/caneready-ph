@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  ArrowRight,
   Calendar,
   CalendarDays,
   Camera,
@@ -17,11 +18,14 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileDown,
   Folder,
   FolderOpen,
   GripVertical,
   Layers,
   MapPin,
+  Maximize2,
+  Merge,
   MoreHorizontal,
   Pencil,
   Phone,
@@ -53,6 +57,7 @@ import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
 import YieldHeatmapControls, { YieldDetails } from './YieldHeatmapControls.jsx';
 import TodaysMappingPanel from './TodaysMappingPanel.jsx';
+import { IconButton, ButtonGroup, Tooltip } from './IconButton.jsx';
 import { getTodaysMapping } from '../utils/todaysMapping.js';
 import { YIELD_CLASSES, aggregateYield, classifyYield } from '../utils/harvestYield.js';
 
@@ -1513,6 +1518,30 @@ export default React.memo(function ParcelMapView({
   const [mappingHighlight, setMappingHighlight] = useState(null);
   const todayMappingButtonRef = useRef(null);
   const todayMappingPanelRef = useRef(null);
+  const [isLayersPopoverOpen, setIsLayersPopoverOpen] = useState(false);
+  const layersButtonRef = useRef(null);
+  const layersPopoverRef = useRef(null);
+
+  useEffect(() => {
+    if (!isLayersPopoverOpen) return undefined;
+    const handlePointerDown = (e) => {
+      if (layersPopoverRef.current && !layersPopoverRef.current.contains(e.target)) {
+        setIsLayersPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsLayersPopoverOpen(false);
+        layersButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isLayersPopoverOpen]);
   const yieldRequest = useRef(0);
   const canUseReportTool = isActive && canExportMapReport && !isMergeMode && !isSplittingPlot && mapMode === 'view';
   const isPickingReportPlots = isReportSelectionMode && canUseReportTool;
@@ -4546,23 +4575,17 @@ export default React.memo(function ParcelMapView({
   );
 
   const drawButton = !isReadOnly && (
-    <button
-      type="button"
-      onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
+    <IconButton
+      icon={Pencil}
+      variant="primary"
+      isToggle
+      active={mapMode === 'draw'}
       disabled={isSplittingPlot}
-      title={mapMode === 'draw' ? 'Cancel Drawing' : 'Draw New Polygon'}
-      aria-label={mapMode === 'draw' ? 'Cancel drawing' : 'Draw new polygon'}
-      className={
-        'cane-map-draw h-8 sm:h-7 px-3 rounded-md border font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
-        (isPhone ? 'harvest-table-control harvest-table-primary'
-          : mapMode === 'draw'
-          ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-600 shadow-2xs'
-          : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-2xs')
-      }
-    >
-      <Plus className="w-3.5 h-3.5 shrink-0" />
-      <span className="hidden md:inline">Draw</span>
-    </button>
+      disabledReason="Finish splitting plot first"
+      label={mapMode === 'draw' ? 'Cancel drawing' : 'Draw new polygon'}
+      onClick={mapMode === 'draw' ? handleCancelDigitize : handleStartDrawNew}
+      className="cane-map-draw"
+    />
   );
 
   const fieldPolygonSheet = !isDesktop && (
@@ -4744,14 +4767,19 @@ export default React.memo(function ParcelMapView({
       }</style>
 
       {/* GIS toolbar */}
-      <div {...overlayEvents} className="cane-map-toolbar min-h-[46px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
+      <div
+        {...overlayEvents}
+        role="toolbar"
+        aria-label="Map tools"
+        className="cane-map-toolbar min-h-[52px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-[var(--cr-border)] flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none"
+      >
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
-          className="cane-map-search-form relative w-full shrink-0 sm:w-[340px] lg:w-[390px]"
+          className="cane-map-search-form relative w-full shrink-0 sm:w-[320px] lg:w-[370px]"
         >
-          <div className="relative flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-100/80 dark:bg-slate-800/80 focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500/40 transition-colors">
-            <SearchIcon className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
+          <div className="relative flex items-center h-10 rounded-[10px] border border-[var(--cr-border)] bg-[var(--harvest-surface)] focus-within:border-[var(--harvest-teal)] focus-within:ring-2 focus-within:ring-emerald-500/25 transition-colors">
+            <SearchIcon className="w-4 h-4 text-slate-400 dark:text-slate-400 ml-3 shrink-0 pointer-events-none" aria-hidden="true" />
             <input
               type="text"
               aria-label="Search by coordinates or planter"
@@ -4761,28 +4789,32 @@ export default React.memo(function ParcelMapView({
                 if (coordError) setCoordError('');
               }}
               placeholder={isPhone ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
-              className="cane-map-search w-full h-full min-w-0 pl-2 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
+              className="cane-map-search w-full h-full min-w-0 pl-2.5 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
             {coordQuery && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => {
                   setCoordQuery('');
                   setCoordError('');
                   setSearchedPin(null);
                 }}
                 title="Clear search"
-                className="p-2 sm:p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                className="p-2 sm:p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
-            <button
-              type="submit"
-              className="h-7 sm:h-6 px-2.5 mr-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 transition-colors cursor-pointer"
-            >
-              Go
-            </button>
+            <Tooltip label="Search coordinates or planter">
+              <button
+                type="submit"
+                aria-label="Search coordinates or planter"
+                className="inline-flex items-center justify-center w-8 h-8 mr-1 rounded-[8px] bg-[var(--harvest-primary-solid)] hover:bg-[var(--harvest-primary-hover)] text-white shrink-0 transition-colors cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </Tooltip>
           </div>
           {coordError && (
             <div className="absolute inset-x-0 top-full z-20 mt-1.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-rose-800 shadow-lg dark:border-rose-900 dark:bg-slate-900 dark:text-rose-200">
@@ -4796,12 +4828,10 @@ export default React.memo(function ParcelMapView({
 
         {isPhone && (
           <details className="cane-map-layers md:hidden">
-            <summary className="list-none [&::-webkit-details-marker]:hidden" aria-label="Map layers" title="Map layers">
-              <Layers className="w-5 h-5" />
+            <summary className="list-none [&::-webkit-details-marker]:hidden" aria-label="Basemap layers" title="Basemap layers">
+              <Layers className="w-5 h-5" aria-hidden="true" />
             </summary>
-            <div
-              className="cane-map-layers-options"
-            >
+            <div className="cane-map-layers-options">
               <div className="contents" onClick={(e) => { e.currentTarget.closest('details').open = false; }}>
                 {basemapOptions}
               </div>
@@ -4810,63 +4840,108 @@ export default React.memo(function ParcelMapView({
           </details>
         )}
 
-        {/* Right: Basemap, topology and drawing groups */}
-        <div ref={toolbarActionsRef} className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
-          <button ref={todayMappingButtonRef} type="button" disabled={!canUseTodayMapping} aria-label="Today’s mapping" title="Today’s mapping"
-            onClick={() => setIsTodayMappingOpen((open) => !open)} aria-expanded={Boolean(canUseTodayMapping && isTodayMappingOpen)}
-            aria-controls={canUseTodayMapping && isTodayMappingOpen ? 'todays-mapping' : undefined}
-            className={'inline-flex h-9 !w-auto !basis-auto shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border !px-2 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 ' +
-              (highlightedLots?.length ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200'
-                : 'border-slate-200 bg-white text-slate-700 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800')}>
-            <CalendarDays className="h-4 w-4" aria-hidden="true" />
-            <span className="md:hidden">Today</span><span className="hidden md:inline">Today’s mapping</span>
-          </button>
-          {canExportMapReport && (
-            <button
-              ref={reportButtonRef}
-              type="button"
-              disabled={!canUseReportTool}
-              aria-disabled={isPickingReportPlots && reportPlotCount === 0 ? true : undefined}
-              aria-describedby={isPickingReportPlots ? 'map-report-selection-help' : undefined}
-              onClick={handleReportAction}
-              title={reportActionLabel}
-              aria-label={reportActionLabel}
-              className={'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 sm:w-8 ' +
-                (reportPlotCount
-                  ? 'border-emerald-700 bg-emerald-700 text-white enabled:hover:bg-emerald-800'
-                  : isPickingReportPlots
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                  : 'border-slate-200 bg-white text-emerald-800 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300 dark:enabled:hover:bg-slate-800')}
-            >
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              <span className="md:hidden">Report</span>
-            </button>
-          )}
-          {/* Group 1: Basemap Switcher + Fit All View */}
-          <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
+        {/* Right: [today's mapping, camera] [layers, fit] [merge, split, unmerge, cut hole, reset, delete] [import, export KML] [draw] */}
+        <div
+          ref={toolbarActionsRef}
+          className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 sm:ml-auto"
+        >
+          {/* Group 1: [today's mapping, camera] */}
+          <ButtonGroup ariaLabel="Mapping and reports">
+            <IconButton
+              buttonRef={todayMappingButtonRef}
+              icon={CalendarDays}
+              label="Today’s mapping"
+              disabled={!canUseTodayMapping}
+              disabledReason="Finish or cancel the active map tool first"
+              active={Boolean(canUseTodayMapping && (isTodayMappingOpen || highlightedLots?.length))}
+              onClick={() => setIsTodayMappingOpen((open) => !open)}
+              aria-expanded={Boolean(canUseTodayMapping && isTodayMappingOpen)}
+              aria-controls={canUseTodayMapping && isTodayMappingOpen ? 'todays-mapping' : undefined}
+            />
+            {canExportMapReport && (
+              <IconButton
+                buttonRef={reportButtonRef}
+                icon={Camera}
+                label={reportActionLabel}
+                disabled={!canUseReportTool}
+                active={Boolean(reportPlotCount || isPickingReportPlots)}
+                aria-disabled={isPickingReportPlots && reportPlotCount === 0 ? true : undefined}
+                aria-describedby={isPickingReportPlots ? 'map-report-selection-help' : undefined}
+                onClick={handleReportAction}
+              />
+            )}
+          </ButtonGroup>
+
+          {/* Group 2: [layers, fit] */}
+          <ButtonGroup ariaLabel="Basemaps and view">
             {!isPhone && (
-              <>
-                {basemapOptions}
-                <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
-              </>
+              <div ref={layersPopoverRef} className="relative inline-flex">
+                <IconButton
+                  buttonRef={layersButtonRef}
+                  icon={Layers}
+                  label="Basemap layers"
+                  active={isLayersPopoverOpen}
+                  aria-haspopup="menu"
+                  aria-expanded={isLayersPopoverOpen}
+                  onClick={() => setIsLayersPopoverOpen((prev) => !prev)}
+                />
+                {isLayersPopoverOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Basemap layers"
+                    className="harvest-table-menu harvest-table-control absolute right-0 top-full z-[1300] mt-2 w-44 p-1.5 text-xs font-semibold"
+                  >
+                    {[
+                      { key: 'googleHybrid', label: 'Google Earth' },
+                      { key: 'esriWorld', label: 'Esri' },
+                      { key: 'googleSat', label: 'Clean Sat' },
+                    ].map((bm) => {
+                      const active = basemapKey === bm.key;
+                      return (
+                        <button
+                          key={bm.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => {
+                            setBasemapKey(bm.key);
+                            setIsLayersPopoverOpen(false);
+                            layersButtonRef.current?.focus();
+                          }}
+                          className={
+                            'harvest-table-focus-inset flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ' +
+                            (active ? 'harvest-table-selected font-bold' : 'harvest-table-hover font-medium')
+                          }
+                        >
+                          <span>{bm.label}</span>
+                          {active && <Check className="w-4 h-4 harvest-table-accent shrink-0" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
-            <button
-              type="button"
+            <IconButton
+              icon={Maximize2}
+              label="Fit all polygons in view"
               onClick={handleFitAllBounds}
-              title="Fit all polygons in view"
-              aria-label="Fit All Polygons"
-              className="h-8 sm:h-7 px-2 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Crosshair className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden max-md:inline xl:inline">Fit</span>
-            </button>
-          </div>
+            />
+          </ButtonGroup>
+
+          {isPhone && !isReadOnly && drawButton}
 
           {isPhone && !isReadOnly && (
-            <button ref={moreMapToolsRef} type="button" aria-haspopup="dialog" aria-expanded={mapToolsOpen}
-              aria-controls="mobile-map-tools" aria-label="More map tools"
-              className="cane-map-more-tools harvest-table-control relative inline-flex min-w-0 items-center justify-center font-semibold"
+            <IconButton
+              buttonRef={moreMapToolsRef}
+              icon={MoreHorizontal}
+              label="More map tools"
+              active={mapToolsOpen}
+              aria-haspopup="dialog"
+              aria-expanded={mapToolsOpen}
+              aria-controls="mobile-map-tools"
+              className="cane-map-more-tools"
               onClick={(event) => {
                 const trigger = event.currentTarget.getBoundingClientRect();
                 const menu = mapToolsRef.current;
@@ -4874,113 +4949,134 @@ export default React.memo(function ParcelMapView({
                 menu.style.setProperty('--cane-map-tools-right', `${window.innerWidth - trigger.right}px`);
                 menu.showModal();
                 setMapToolsOpen(true);
-              }}>
-              <MoreHorizontal className="size-5" aria-hidden="true" />
+              }}
+            >
               <span className="cane-map-tool-indicator absolute right-2 top-2 size-2 rounded-full bg-[var(--harvest-primary-solid)]" aria-hidden="true" />
-              <span>More</span>
-            </button>
+            </IconButton>
           )}
 
           <MapToolsOverflow {...mapToolsProps}>
-          {isPhone && !isReadOnly && (
-            <header className="shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <h2 id="mobile-map-tools-title" className="text-lg font-semibold">Map tools</h2>
-                <button type="button" aria-label="Close map tools" onClick={() => mapToolsRef.current.close()}
-                  className="harvest-table-control grid size-12 place-items-center">
-                  <X className="size-5" aria-hidden="true" />
-                </button>
-              </div>
-              <button type="button" data-map-overflow-action disabled={mapMode === 'view' || !draftCoords.length}
-                onClick={undoDraftVertex}
-                className="harvest-table-control flex min-h-12 items-center font-semibold">
-                <RotateCcw className="size-4" aria-hidden="true" />Undo last vertex
-              </button>
-            </header>
-          )}
-
-          {/* Group 2: Unified Parcel Topology Dock (Merge + Unmerge + Cut Hole + Reset + Delete) */}
-          {!isReadOnly && (
-            <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
-              <button
-                type="button"
-                data-map-overflow-action={isPhone || undefined}
-                onClick={handleMergeButtonClick}
-                disabled={isSplittingPlot}
-                title={
-                  isMergeMode
-                    ? 'Exit Merge Mode'
-                    : 'Merge Fields (Combine road-sliced polygons)'
-                }
-                aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
-                className={
-                  'h-8 sm:h-7 px-2.5 rounded-md border font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
-                  (isMergeMode
-                    ? 'bg-violet-600 text-white border-violet-600 shadow-2xs'
-                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700/80 hover:text-violet-600 dark:hover:text-violet-400')
-                }
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="w-3.5 h-3.5 shrink-0"
+            {isPhone && !isReadOnly && (
+              <header className="shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 id="mobile-map-tools-title" className="text-lg font-semibold">Map tools</h2>
+                  <button
+                    type="button"
+                    aria-label="Close map tools"
+                    onClick={() => mapToolsRef.current.close()}
+                    className="harvest-table-control grid size-12 place-items-center"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-map-overflow-action
+                  disabled={mapMode === 'view' || !draftCoords.length}
+                  onClick={undoDraftVertex}
+                  className="harvest-table-control flex min-h-12 items-center font-semibold"
                 >
-                  <rect x="3" y="4" width="8" height="16" rx="1.5" />
-                  <rect x="13" y="4" width="8" height="16" rx="1.5" />
-                  <path d="M8 12h8" />
-                </svg>
-                <span>{isPhone ? (isMergeMode ? 'Exit merge mode' : 'Merge fields') : 'Merge'}</span>
-              </button>
+                  <RotateCcw className="size-4" aria-hidden="true" />
+                  <span>Undo last vertex</span>
+                </button>
+              </header>
+            )}
 
-              <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
+            {/* Group 3: [merge, split, unmerge, cut hole, reset, delete] */}
+            {!isReadOnly &&
+              (isPhone ? (
+                <div className="inline-flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    data-map-overflow-action
+                    disabled={isSplittingPlot}
+                    onClick={handleMergeButtonClick}
+                    aria-pressed={isMergeMode}
+                    aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
+                    className={
+                      'harvest-table-control flex min-h-12 items-center font-semibold ' +
+                      (isMergeMode ? 'harvest-table-selected' : '')
+                    }
+                  >
+                    <Merge className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{isMergeMode ? 'Exit merge mode' : 'Merge fields'}</span>
+                  </button>
+                  <div id="gis-toolbar-slot" className="inline-flex items-center shrink-0" />
+                </div>
+              ) : (
+                <ButtonGroup ariaLabel="Parcel editing tools">
+                  <IconButton
+                    icon={Merge}
+                    label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields (Combine road-sliced polygons)'}
+                    isToggle
+                    active={isMergeMode}
+                    disabled={isSplittingPlot}
+                    disabledReason="Finish splitting plot first"
+                    onClick={handleMergeButtonClick}
+                  />
+                  <div id="gis-toolbar-slot" className="inline-flex items-center shrink-0" />
+                </ButtonGroup>
+              ))}
 
-              <div id="gis-toolbar-slot" className="inline-flex items-center shrink-0" />
-            </div>
-          )}
+            {/* Group 4: [import, export KML] */}
+            {!isReadOnly && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  data-map-import
+                  accept=".kml,.geojson,.json,.xml"
+                  onChange={handleKmlOrGeoJsonUpload}
+                  className="hidden"
+                />
+                {isPhone ? (
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      data-map-overflow-action
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={Boolean(importStatus)}
+                      aria-label="Import KML / GeoJSON"
+                      className="harvest-table-control flex min-h-12 items-center font-semibold"
+                    >
+                      <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Import KML or GeoJSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-map-overflow-action
+                      onClick={handleExportKml}
+                      disabled={isMergeMode || mapMode !== 'view' || Boolean(importStatus) || (!lots.length && !importedFeatures.length)}
+                      aria-label={kmlExportLabel}
+                      className="harvest-table-control flex min-h-12 items-center font-semibold"
+                    >
+                      <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Export KML</span>
+                    </button>
+                  </div>
+                ) : (
+                  <ButtonGroup ariaLabel="Import and export">
+                    <IconButton
+                      icon={Upload}
+                      label="Import KML / GeoJSON file"
+                      disabled={Boolean(importStatus)}
+                      disabledReason="Import in progress"
+                      onClick={() => fileInputRef.current?.click()}
+                    />
+                    <IconButton
+                      icon={FileDown}
+                      label={kmlExportLabel}
+                      disabled={isMergeMode || mapMode !== 'view' || Boolean(importStatus) || (!lots.length && !importedFeatures.length)}
+                      disabledReason="No lots or KML features available to export"
+                      onClick={handleExportKml}
+                    />
+                  </ButtonGroup>
+                )}
+              </>
+            )}
 
-          {/* Group 3: File & Draw Actions */}
-          {!isReadOnly && (
-            <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-1 shrink-0">
-              <input
-                ref={fileInputRef}
-                type="file"
-                data-map-import
-                accept=".kml,.geojson,.json,.xml"
-                onChange={handleKmlOrGeoJsonUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                data-map-overflow-action={isPhone || undefined}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={Boolean(importStatus)}
-                title="Import KML / GeoJSON file"
-                aria-label="Import KML / GeoJSON"
-                className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5 shrink-0" />
-                <span>{isPhone ? 'Import KML or GeoJSON' : 'Import'}</span>
-              </button>
-              <button
-                type="button"
-                data-map-overflow-action={isPhone || undefined}
-                onClick={handleExportKml}
-                disabled={isMergeMode || mapMode !== 'view' || Boolean(importStatus) || (!lots.length && !importedFeatures.length)}
-                title={kmlExportLabel}
-                aria-label={kmlExportLabel}
-                className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Export KML</span>
-              </button>
-
-              {!isPhone && drawButton}
-            </div>
-          )}
+            {/* Group 5: [draw] */}
+            {!isReadOnly && !isPhone && drawButton}
           </MapToolsOverflow>
         </div>
         {isPhone && (

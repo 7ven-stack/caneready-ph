@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient.js';
 import NotificationPanel from './NotificationPanel.jsx';
+import { IconButton, ButtonGroup } from './IconButton.jsx';
 import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import {
   buildNotificationData,
@@ -286,28 +287,19 @@ const handleInstallClick = async () => {
                 </span>
               )}
               {SHOW_STATUS_BADGES && (
-              <button
-                onClick={onRefresh}
-                title="Click to re-sync database"
-                className={
-                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ' +
-                  (isOnline
-                    ? 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/60'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700')
-                }
-              >
-                <span
-                  className={
-                    'w-1.5 h-1.5 rounded-full ' +
-                    (isOnline ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-amber-500')
-                  }
-                />
-                <Database className="w-3 h-3 hidden sm:inline" />
-                <span className="truncate max-w-[140px] sm:max-w-none">
-                  {dataSource}
-                </span>
-                <RefreshCw className="w-2.5 h-2.5 opacity-70" />
-              </button>
+                <IconButton
+                  icon={RefreshCw}
+                  label={`Re-sync database (${dataSource})`}
+                  onClick={onRefresh}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={
+                      'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ' +
+                      (isOnline ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-amber-500')
+                    }
+                  />
+                </IconButton>
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
@@ -317,78 +309,62 @@ const handleInstallClick = async () => {
         </div>
 
         {/* Right Controls: Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
-        <div className="cane-navbar-actions flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Phone-only sync button: status dot + refresh icon (full pill shows from sm up) */}
+        <div className="cane-navbar-actions flex items-center gap-2 shrink-0">
+          {/* Phone-only sync button: status dot + refresh icon */}
           {SHOW_STATUS_BADGES && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            title={'Data source: ' + dataSource + ' (tap to re-sync)'}
-            aria-label={'Re-sync database. Data source: ' + dataSource}
-            className={
-              'sm:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ' +
-              (isOnline
-                ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700')
-            }
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span
-              className={
-                'absolute top-1 right-1 w-1.5 h-1.5 rounded-full ' +
-                (isOnline ? 'bg-emerald-400' : 'bg-amber-500')
-              }
-            />
-          </button>
+            <IconButton
+              icon={RefreshCw}
+              label={'Re-sync database. Data source: ' + dataSource}
+              onClick={onRefresh}
+              className="sm:hidden"
+            >
+              <span
+                aria-hidden="true"
+                className={
+                  'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ' +
+                  (isOnline ? 'bg-emerald-400' : 'bg-amber-500')
+                }
+              />
+            </IconButton>
           )}
 
           {onViewModeChange && (
-            <nav aria-label="Main views" className="cane-desktop-nav inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
-              {MAIN_VIEWS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-current={viewMode === id ? 'page' : undefined}
-                  onClick={() => onViewModeChange(id)}
-                  className={
-                    'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-[7px] text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 sm:px-3 sm:py-1.5 ' +
-                    (viewMode === id
-                      ? 'bg-emerald-700 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white')
-                  }
-                >
-                  <Icon className="hidden h-3.5 w-3.5 lg:block" aria-hidden="true" />
-                  {label}
-                </button>
-              ))}
+            <nav aria-label="Main views" className="cane-desktop-nav cane-icon-group inline-flex items-center gap-0.5">
+              {MAIN_VIEWS.map(({ id, label, icon: ViewIcon }) => {
+                const isActive = viewMode === id;
+                return (
+                  <IconButton
+                    key={id}
+                    icon={ViewIcon}
+                    label={label}
+                    variant={isActive ? 'primary' : 'default'}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onViewModeChange(id)}
+                  />
+                );
+              })}
             </nav>
           )}
 
           {/* NOTIFICATION BELL & POPOVER */}
-          <div ref={notifRef} className="relative">
+          <div ref={notifRef} className="relative inline-flex">
             <span className="sr-only" aria-live="polite" aria-atomic="true">
               {notifAnnouncement}
             </span>
-            <button
-              ref={bellButtonRef}
-              type="button"
-              onClick={() => setIsNotifOpen((prev) => !prev)}
-              title="Notifications"
-              aria-label={
+            <IconButton
+              buttonRef={bellButtonRef}
+              icon={<Bell className={'w-5 h-5' + (isBellPulsing ? ' cane-bell-pulse' : '')} strokeWidth={2} aria-hidden="true" />}
+              label={
                 unreadCount > 0
                   ? `Notifications (${unreadCount} unread)`
                   : 'Notifications'
               }
+              active={isNotifOpen}
+              onClick={() => setIsNotifOpen((prev) => !prev)}
               aria-expanded={isNotifOpen}
               aria-haspopup="dialog"
-              className={
-                'cane-notification-trigger relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ' +
-                (isNotifOpen
-                  ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-500/15'
-                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200')
-              }
+              className="cane-notification-trigger"
             >
-              <Bell className={'w-4 h-4' + (isBellPulsing ? ' cane-bell-pulse' : '')} />
               {unreadCount > 0 && (
                 <span
                   aria-hidden="true"
@@ -401,7 +377,7 @@ const handleInstallClick = async () => {
                   {badgeText}
                 </span>
               )}
-            </button>
+            </IconButton>
 
             <NotificationPanel
               isOpen={isNotifOpen}
@@ -425,65 +401,43 @@ const handleInstallClick = async () => {
             />
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            aria-pressed={darkMode}
-            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-          >
-            {darkMode ? (
-              <>
-                <Sun className="w-3.5 h-3.5 text-amber-400" style={{ animation: 'themeIconIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both' }} />
-                <span className="hidden md:inline">Light</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-slate-600" style={{ animation: 'themeIconIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both' }} />
-                <span className="hidden md:inline">Dark</span>
-              </>
-            )}
-          </button>
-
-          {canExport && (
-            <button
-              type="button"
-              onClick={() => onExport()}
-              disabled={!showExport}
-              title="Export planter harvest schedule & coordinates"
-              className={
-                'hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors' +
-                (showExport ? '' : ' invisible')
+          <ButtonGroup ariaLabel="Utilities and account" className="hidden md:inline-flex">
+            <IconButton
+              icon={
+                darkMode ? (
+                  <Sun className="w-5 h-5 text-amber-400" strokeWidth={2} style={{ animation: 'themeIconIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both' }} aria-hidden="true" />
+                ) : (
+                  <Moon className="w-5 h-5" strokeWidth={2} style={{ animation: 'themeIconIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both' }} aria-hidden="true" />
+                )
               }
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          )}
+              label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              isToggle
+              active={darkMode}
+              onClick={onToggleDarkMode}
+            />
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            title="Sign out"
-            aria-label="Sign out"
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Sign out</span>
-          </button>
-            
+            {canExport && showExport && (
+              <IconButton
+                icon={Download}
+                label="Export planter harvest schedule & coordinates"
+                onClick={() => onExport()}
+              />
+            )}
+
             {isInstallable && (
-  <button
-    type="button"
-    onClick={handleInstallClick}
-    title="Install HPCO Harvest Profile on your PC or mobile device"
-    className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 transition-colors"
-  >
-    <Download className="w-3.5 h-3.5" />
-    <span>Install App</span>
-  </button>
-)}
+              <IconButton
+                icon={Download}
+                label="Install HPCO Harvest Profile"
+                onClick={handleInstallClick}
+              />
+            )}
+
+            <IconButton
+              icon={LogOut}
+              label="Sign out"
+              onClick={handleSignOut}
+            />
+          </ButtonGroup>
           <details ref={overflowRef} className="relative md:hidden"
             onKeyDown={event => {
               if (event.key !== 'Escape' || !event.currentTarget.open) return;

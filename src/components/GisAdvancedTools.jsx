@@ -2,7 +2,8 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 're
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import SplitPlotTool from './SplitPlotTool.jsx';
-import { Scissors, Ungroup, Trash2, RotateCcw, Check, X, Eraser, Magnet } from 'lucide-react';
+import { IconButton } from './IconButton.jsx';
+import { Scissors, Unlink, CircleMinus, Trash2, RotateCcw, Check, X, Magnet } from 'lucide-react';
 import {
   unmergeFarmLot,
   cutHoleInFarmLot,
@@ -693,26 +694,27 @@ export default function GisAdvancedTools({
     setSplit({ map, lot: activeLot, rings: [outer[0], ...lotHoleRings(activeLot, savedHolesMap)] });
   }
 
-  const dock = (
+  const isMobileSheet = Boolean(slot?.closest('.cane-map-tools-sheet'));
+
+  const dock = isMobileSheet ? (
     <div
       data-gis-toolbar="true"
       onClick={(event) => {
         if (event.target.closest('button:enabled')) slot?.closest('.cane-map-tools-sheet')?.close();
       }}
-      className={
-        slot
-          ? 'inline-flex items-center gap-0.5 text-[11px]'
-          : 'cane-gis-actions inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 gap-0.5 text-[11px]'
-      }
+      className="inline-flex items-center gap-0.5 text-[11px]"
     >
-      <button type="button" onClick={startSplit} disabled={locked || !canSplit}
+      <button
+        type="button"
+        onClick={startSplit}
+        disabled={locked || !canSplit}
         aria-label="Split Plot"
         title={canSplit ? 'Draw a line to divide this lot' : 'Select a saved, unmerged lot to split'}
-        className={btnBase + ' ' + (canSplit ? btnIdle : btnOff)}>
-        <Scissors className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        className={btnBase + ' ' + (canSplit ? btnIdle : btnOff)}
+      >
+        <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>Split Plot</span>
       </button>
-      <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-300 dark:bg-slate-700" />
       <button
         type="button"
         onClick={handleUnmerge}
@@ -731,17 +733,15 @@ export default function GisAdvancedTools({
             : btnOff)
         }
       >
-        <Ungroup className="w-3.5 h-3.5 shrink-0" />
+        <Unlink className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Unmerge</span>
       </button>
-
-      <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
-
       <button
         type="button"
         onClick={handleStartCutHole}
         disabled={locked || !activeLot}
         aria-label="Cut Hole"
+        aria-pressed={isCuttingHole}
         title={
           activeLot
             ? 'Cut an interior hole or edge notch on ' + activeLot.id
@@ -751,16 +751,15 @@ export default function GisAdvancedTools({
           btnBase +
           ' ' +
           (isCuttingHole
-            ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+            ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
             : activeLot
-            ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/25'
+            ? btnIdle
             : btnOff)
         }
       >
-        <Scissors className="w-3.5 h-3.5 shrink-0" />
+        <CircleMinus className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Cut Hole</span>
       </button>
-
       <button
         type="button"
         onClick={handleClearHoles}
@@ -771,20 +770,11 @@ export default function GisAdvancedTools({
             ? 'Remove holes / edge cuts and restore full parcel boundary'
             : 'No holes or cuts on this lot to reset'
         }
-        className={
-          btnBase +
-          ' ' +
-          (canResetCut
-            ? 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600'
-            : btnOff)
-        }
+        className={btnBase + ' ' + (canResetCut ? btnIdle : btnOff)}
       >
-        <Eraser className="w-3.5 h-3.5 shrink-0" />
+        <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Reset</span>
       </button>
-
-      <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
-
       <button
         type="button"
         onClick={handleDeleteLot}
@@ -803,9 +793,53 @@ export default function GisAdvancedTools({
             : btnOff)
         }
       >
-        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+        <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Delete</span>
       </button>
+    </div>
+  ) : (
+    <div
+      data-gis-toolbar="true"
+      className="inline-flex items-center gap-0.5"
+    >
+      <IconButton
+        icon={Scissors}
+        label="Split Plot"
+        onClick={startSplit}
+        disabled={locked || !canSplit}
+        disabledReason="Select a saved, unmerged lot to split"
+      />
+      <IconButton
+        icon={Unlink}
+        label="Unmerge"
+        onClick={handleUnmerge}
+        disabled={locked || !isActiveLotMerged}
+        disabledReason="Click a merged lot on the map to unmerge it"
+      />
+      <IconButton
+        icon={CircleMinus}
+        label="Cut Hole"
+        isToggle
+        active={isCuttingHole}
+        onClick={handleStartCutHole}
+        disabled={locked || !activeLot}
+        disabledReason="Click a plotted area on the map first to cut a hole"
+      />
+      <IconButton
+        icon={RotateCcw}
+        label="Reset Cut"
+        onClick={handleClearHoles}
+        disabled={locked || !canResetCut}
+        disabledReason="No holes or cuts on this lot to reset"
+      />
+      <IconButton
+        icon={Trash2}
+        label={activeLot ? `Delete ${activeLot.id}` : 'Delete Lot'}
+        variant="danger"
+        onClick={handleDeleteLot}
+        disabled={locked || !activeLot}
+        disabledReason="Click a plotted area on the map first to delete it"
+      />
     </div>
   );
 
