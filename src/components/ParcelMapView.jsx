@@ -22,6 +22,7 @@ import {
   GripVertical,
   Layers,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
@@ -1365,6 +1366,14 @@ export default React.memo(function ParcelMapView({
   const isDesktop = viewportW >= 1024;
   const isPhone = viewportW < 768;
   const overlayEvents = isPhone ? MOBILE_MAP_OVERLAY_EVENTS : undefined;
+  const mapToolsRef = useRef(null);
+  const moreMapToolsRef = useRef(null);
+  const [mapToolsOpen, setMapToolsOpen] = useState(false);
+  useEffect(() => {
+    if (isPhone && isActive && !isReadOnly) return;
+    if (mapToolsRef.current?.open) mapToolsRef.current.close();
+    setMapToolsOpen(false);
+  }, [isPhone, isActive, isReadOnly]);
   // The initial open/closed state is only read once at mount. If the screen later crosses
   // the breakpoint (rotating a phone, resizing, DevTools device mode) re-apply the default.
   // ---- Phones/tablets: Google Earth-style bottom sheet instead of a side drawer ----------
@@ -1469,6 +1478,14 @@ export default React.memo(function ParcelMapView({
   const searchPopupRef = useRef(null);
 
   const [activePopupLotId, setActivePopupLotId] = useState(null);
+  const [expandedMobileLotId, setExpandedMobileLotId] = useState(null);
+  const [mobileLotFocusRequest, setMobileLotFocusRequest] = useState(0);
+  const mobileLotSheetRef = useRef(null);
+  const mobileLotZoomRef = useRef(null);
+  const mobileLotOpenerRef = useRef(null);
+  const mobileLotDragStart = useRef(null);
+  const toolbarActionsRef = useRef(null);
+  const toolbarChipsRef = useRef(null);
   const [mapReport, setMapReport] = useState(null);
   const reportButtonRef = useRef(null);
   const reportOpenerRef = useRef(null);
@@ -1503,6 +1520,7 @@ export default React.memo(function ParcelMapView({
   const [editingLotId, setEditingLotId] = useState(null);
   const [cuttingLotId, setCuttingLotId] = useState(null);
   const [draftCoords, setDraftCoords] = useState([]);
+  const undoDraftVertex = () => setDraftCoords((vertices) => vertices.slice(0, -1));
   const [autoUpdateArea, setAutoUpdateArea] = useState(true);
 
   const splitWrapperRef = useRef(null);
@@ -2755,6 +2773,16 @@ export default React.memo(function ParcelMapView({
 
       const center = polyBounds.getCenter();
       const targetZoom = Math.max(map.getZoom(), 17);
+      clearMultiSelection();
+      setActiveKmlFeature(null);
+      setActivePopupLotId(targetLot.id);
+      lastClickedLotIdRef.current = targetLot.id;
+      if (isPhone) {
+        // Apply the existing selection zoom after the mobile sheet can be measured.
+        mobileLotZoomRef.current = { id: targetLot.id, zoom: targetZoom, bounds: polyBounds };
+        setMobileLotFocusRequest((request) => request + 1);
+        return;
+      }
       const targetPoint = map.project(center, targetZoom);
       const rad = (-(bearingRef.current || 0) * Math.PI) / 180;
       const screenDx = -Math.round((leftInsetRef.current || 0) / 2);
@@ -2764,17 +2792,13 @@ export default React.memo(function ParcelMapView({
       const offsetPoint = L.point(targetPoint.x + offsetX, targetPoint.y + offsetY);
       const offsetLatLng = map.unproject(offsetPoint, targetZoom);
 
-      clearMultiSelection();
-      setActiveKmlFeature(null);
-      setActivePopupLotId(targetLot.id);
-      lastClickedLotIdRef.current = targetLot.id;
       map.flyTo(offsetLatLng, targetZoom, { animate: true, duration: 0.42 });
 
       setTimeout(() => {
         updatePopupPixelPosition(targetLot);
       }, 100);
     },
-    [updatePopupPixelPosition, clearMultiSelection]
+    [updatePopupPixelPosition, clearMultiSelection, isPhone]
   );
 
   const handlePlanterTreeLotClick = useCallback(
@@ -2815,9 +2839,10 @@ export default React.memo(function ParcelMapView({
         return;
       }
 
+      if (isPhone) mobileLotOpenerRef.current = event?.currentTarget.querySelector('button');
       focusPolygonWithPopupOffset(lot);
     },
-    [focusPolygonWithPopupOffset, toggleLotInMultiSelection]
+    [focusPolygonWithPopupOffset, isPhone, toggleLotInMultiSelection]
   );
 
   const focusKmlFeature = useCallback(
@@ -3387,15 +3412,77 @@ export default React.memo(function ParcelMapView({
     return () => clearTimeout(timer);
   }, [isActive, scheduleLabelRefresh, syncSearchPopupPosition]);
 
+  const showLotPopup = Boolean(activePopupLot && !isSplittingPlot && !multiSelectionSummary && mapMode === 'view' && !isMergeMode);
+  const showMobileLot = isPhone && showLotPopup;
+  const mobileLotExpanded = showMobileLot && expandedMobileLotId === activePopupLotId;
+  const mobileLotId = showMobileLot ? activePopupLotId : null;
+
+  React.useLayoutEffect(() => {
+    if (!isActive) return;
+    if (!showMobileLot) {
+      const opener = mobileLotOpenerRef.current;
+      mobileLotOpenerRef.current = null;
+      if (!isPhone || !opener) return;
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        const target = opener !== document.body && opener.getClientRects().length ? opener : sheetHandleRef.current;
+        target?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    const sheet = mobileLotSheetRef.current;
+    mobileLotOpenerRef.current ??= document.activeElement;
+    sheet?.focus({ preventScroll: true });
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      setActivePopupLotId(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [showMobileLot, isActive, isPhone]);
+
+  React.useLayoutEffect(() => {
+    setExpandedMobileLotId(null);
+    if (!mobileLotId) mobileLotZoomRef.current = null;
+  }, [mobileLotId]);
+
   useEffect(() => {
-    if (activePopupLot && mapMode === 'view') {
+    if (!mobileLotId || !isActive) return;
+    const frame = requestAnimationFrame(() => {
+      const map = mapInstanceRef.current;
+      const viewport = mapViewportRef.current?.getBoundingClientRect();
+      const sheet = mobileLotSheetRef.current?.getBoundingClientRect();
+      const requested = mobileLotZoomRef.current?.id === mobileLotId ? mobileLotZoomRef.current : null;
+      const bounds = lotLayersRef.current.get(mobileLotId)?.bounds ?? requested?.bounds;
+      if (!map || !viewport || !sheet || !bounds?.isValid()) return;
+      const toolbarBottom = Math.max(
+        viewport.top,
+        toolbarActionsRef.current?.getBoundingClientRect().bottom ?? 0,
+        toolbarChipsRef.current?.getBoundingClientRect().bottom ?? 0
+      );
+      const visibleTop = Math.min(toolbarBottom, sheet.top);
+      const screenOffset = (viewport.top + viewport.bottom - visibleTop - sheet.top) / 2;
+      const zoom = requested?.zoom ?? map.getZoom();
+      mobileLotZoomRef.current = null;
+      const bearing = (bearingRef.current * Math.PI) / 180;
+      const target = map.project(bounds.getCenter(), zoom).add(
+        L.point(screenOffset * Math.sin(bearing), screenOffset * Math.cos(bearing))
+      );
+      map.setView(map.unproject(target, zoom), zoom, { animate: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isActive, mobileLotId, mobileLotFocusRequest]);
+
+  useEffect(() => {
+    if (!isPhone && activePopupLot && mapMode === 'view') {
       updatePopupPixelPosition(activePopupLot);
     }
-  }, [activePopupLot, mapMode, updatePopupPixelPosition]);
+  }, [activePopupLot, isPhone, mapMode, updatePopupPixelPosition]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !activePopupLot || mapMode !== 'view') return;
+    if (isPhone || !map || !activePopupLot || mapMode !== 'view') return;
 
     let raf = 0;
     const syncLive = () => {
@@ -3418,7 +3505,7 @@ export default React.memo(function ParcelMapView({
       map.off('moveend', syncFinal);
       map.off('zoomend', syncFinal);
     };
-  }, [activePopupLot, mapMode, updatePopupPixelPosition]);
+  }, [activePopupLot, isPhone, mapMode, updatePopupPixelPosition]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -4403,7 +4490,9 @@ export default React.memo(function ParcelMapView({
                   onToggleAllFolders={handleToggleAllPlanterFolders}
                   onLotClick={(lot, e, list) => {
                     handlePlanterTreeLotClick(lot, e, list);
-                    closePanelAfterPick(e);
+                    if (!isPhone || mapMode !== 'view' || isMergeMode || isSplittingPlot || isPickingReportPlots) {
+                      closePanelAfterPick(e);
+                    }
                   }}
                   onToggleHideLot={handleToggleHideLot}
                   onToggleHideLotFolder={handleToggleHideLotFolder}
@@ -4465,7 +4554,8 @@ export default React.memo(function ParcelMapView({
       aria-label={mapMode === 'draw' ? 'Cancel drawing' : 'Draw new polygon'}
       className={
         'cane-map-draw h-8 sm:h-7 px-3 rounded-md border font-bold text-[11px] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ' +
-        (mapMode === 'draw'
+        (isPhone ? 'harvest-table-control harvest-table-primary'
+          : mapMode === 'draw'
           ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-600 shadow-2xs'
           : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-2xs')
       }
@@ -4475,7 +4565,149 @@ export default React.memo(function ParcelMapView({
     </button>
   );
 
+  const fieldPolygonSheet = !isDesktop && (
+    <div
+      {...overlayEvents}
+      role={isPhone ? 'dialog' : undefined}
+      aria-label={isPhone ? 'Field polygons' : undefined}
+      hidden={showMobileLot}
+      style={{
+        height: sheetHeight + 'px',
+        transition: isPhone ? undefined
+          : sheetDragH != null ? 'none' : 'height 240ms cubic-bezier(0.16, 1, 0.3, 1)',
+      }}
+      className={'cane-map-sheet flex flex-col rounded-t-3xl border-t overflow-hidden ' +
+        (isPhone ? 'relative w-full shrink-0 border-[var(--harvest-divider)] bg-[var(--harvest-surface)] shadow-[var(--cane-map-shadow)]'
+          : 'absolute inset-x-0 bottom-0 z-[430] bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)]')}
+    >
+      <div
+        ref={sheetHandleRef}
+        role="button"
+        tabIndex={0}
+        aria-label={showSheetBody ? 'Collapse the polygon list or drag to resize' : 'Open the polygon list'}
+        aria-expanded={isPhone ? showSheetBody : undefined}
+        onPointerDown={startSheetDrag}
+        onPointerMove={moveSheetDrag}
+        onPointerUp={(e) => finishSheetDrag(e, false)}
+        onPointerCancel={(e) => finishSheetDrag(e, true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
+          } else if (isPhone && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+            e.preventDefault();
+            const current = sheetSnapPoints.findIndex(([name]) => name === sheetSnap);
+            const next = { ArrowUp: current + 1, ArrowDown: current - 1, Home: 0, End: 2 }[e.key];
+            setSheetSnap(sheetSnapPoints[Math.max(0, Math.min(sheetSnapPoints.length - 1, next))][0]);
+          }
+        }}
+        className="cane-map-sheet-handle relative min-h-8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
+      >
+        <div className="flex justify-center pt-2.5 pb-2">
+          <span className="block w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+        </div>
+        {showSheetBody && (
+          <span className="absolute right-[max(1rem,env(safe-area-inset-right,0px))] top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            Collapse <ChevronDown className="w-4 h-4" />
+          </span>
+        )}
+        {!showSheetBody && (
+          <div className="px-4 pb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Layers className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                Field polygons
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 tabular-nums">
+                {(lots.length + importedFeatures.length).toLocaleString()} items
+              </span>
+              <ChevronDown className="w-4 h-4 text-slate-400 rotate-180" />
+            </div>
+          </div>
+        )}
+      </div>
+      {showSheetBody && (
+        <div className="relative flex-1 min-h-0">
+          <div className="absolute inset-0">{panelBody}</div>
+        </div>
+      )}
+    </div>
+  );
+
+  const compassButton = (
+    <button
+      ref={compassBtnRef}
+      type="button"
+      onPointerDown={handleCompassPointerDown}
+      onClick={isPhone ? (event) => {
+        if (event.detail !== 0) return;
+        animateBearingTo(0);
+        scheduleLabelRefresh();
+      } : undefined}
+      title="Compass: Drag to rotate manually • Click to reset North (0°) • Right-click + drag on map"
+      aria-label={isPhone ? 'Compass, reset north' : undefined}
+      className={isPhone
+        ? 'cane-map-compass harvest-table-control grid size-12 shrink-0 place-items-center !rounded-full touch-none shadow-[var(--cane-map-shadow)]'
+        : 'cane-map-compass w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors'}
+    >
+      <svg
+        ref={compassNeedleRef}
+        style={isPhone ? { transform: 'rotate(' + bearingRef.current + 'deg)' } : undefined}
+        viewBox="0 0 24 24"
+        className="w-5 h-5"
+      >
+        <polygon points="12,2 15.2,12 8.8,12" fill={isPhone ? 'var(--harvest-orange)' : '#ea4335'} />
+        <polygon points="12,2 15.2,12 12,12" fill={isPhone ? 'var(--harvest-orange)' : '#c5221f'} />
+        <polygon points="12,22 15.2,12 8.8,12" fill={isPhone ? 'var(--harvest-muted)' : '#e2e8f0'} />
+        <polygon points="12,22 15.2,12 12,12" fill={isPhone ? 'var(--harvest-muted)' : '#94a3b8'} />
+        <circle cx="12" cy="12" r="1.2" fill={isPhone ? 'var(--harvest-surface)' : '#475569'} />
+      </svg>
+    </button>
+  );
+  const MobileBottomStack = isPhone ? 'div' : React.Fragment;
+  const mobileStackProps = isPhone ? { ...overlayEvents, className: 'cane-map-mobile-stack md:hidden' } : {};
+  const openLotDetails = () => {
+    const target = activePopupLot;
+    setActivePopupLotId(null);
+    onSelectLot(target);
+  };
+  const reshapeBlockedReason = 'Reshape is not available for merged lots (several polygons)';
+  const reshapeLotButton = (
+    <button type="button" disabled={activePopupIsMerged}
+      title={activePopupIsMerged ? reshapeBlockedReason : undefined}
+      aria-describedby={isPhone && activePopupIsMerged ? 'mobile-map-reshape-reason' : undefined}
+      onClick={() => handleStartEditLot(activePopupLot)}
+      className={isPhone ? 'harvest-table-control flex w-full items-center justify-center gap-2 font-semibold' : POPUP_BTN_OUTLINE}>
+      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+      <span>Reshape Area</span>
+    </button>
+  );
   const SearchIcon = isPhone ? Search : Compass;
+  const activeMapTool = isSplittingPlot ? 'Split Plot'
+    : isMergeMode ? 'Merge fields'
+    : isPickingReportPlots ? 'Select report plots'
+    : { draw: 'Draw new lot', edit: 'Reshape Area', cut: 'Draw cut area' }[mapMode];
+  const MapToolsOverflow = isPhone ? 'dialog' : React.Fragment;
+  const mapToolsProps = isPhone ? {
+    ref: mapToolsRef,
+    id: 'mobile-map-tools',
+    'aria-labelledby': 'mobile-map-tools-title',
+    className: 'cane-table-filter-sheet cane-map-tools-sheet m-0 overflow-hidden rounded-xl border',
+    onKeyDown: (event) => {
+      if (event.key === 'Escape') event.stopPropagation();
+    },
+    onClick: (event) => {
+      if (event.target === event.currentTarget || event.target.closest('[data-map-overflow-action]:enabled')) {
+        event.currentTarget.close();
+      }
+    },
+    onClose: () => {
+      setMapToolsOpen(false);
+      if (moreMapToolsRef.current?.getClientRects().length) moreMapToolsRef.current.focus({ preventScroll: true });
+    },
+  } : {};
   const continueToReportButton = (
     <button
       type="button"
@@ -4491,12 +4723,13 @@ export default React.memo(function ParcelMapView({
   return (
     <div
       className="cane-map-view flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
-      style={isPhone ? { '--cane-sheet-height': `${sheetHeight}px`, '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms' } : undefined}
-      data-sheet-crowded={isPhone && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
-      data-dock-covered={isPhone && (
+      style={isPhone ? { '--cane-sheet-height': showMobileLot ? '152px' : `${sheetHeight}px`, '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms' } : undefined}
+      data-sheet-crowded={isPhone && !showMobileLot && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
+      data-dock-covered={isPhone && !showMobileLot && (
         (canUseTodayMapping && isTodayMappingOpen) ||
-        (workH > 0 && workH - sheetHeight < (isYieldEnabled ? 424 : 312))
+        (workH > 0 && workH - sheetHeight < 280)
       ) ? 'true' : undefined}
+      data-has-map-tool={isPhone && activeMapTool ? 'true' : undefined}
     >
       <style>{
         '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; white-space: nowrap; text-align: center; line-height: 1.15; }' +
@@ -4568,22 +4801,25 @@ export default React.memo(function ParcelMapView({
             </summary>
             <div
               className="cane-map-layers-options"
-              onClick={(e) => { e.currentTarget.parentElement.open = false; }}
             >
-              {basemapOptions}
+              <div className="contents" onClick={(e) => { e.currentTarget.closest('details').open = false; }}>
+                {basemapOptions}
+              </div>
+              <YieldHeatmapControls enabled={isYieldEnabled} onToggle={toggleYield} status={yieldStatus} inLayers />
             </div>
           </details>
         )}
 
         {/* Right: Basemap, topology and drawing groups */}
-        <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
+        <div ref={toolbarActionsRef} className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end md:justify-start 2xl:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 xl:min-w-0 xl:shrink sm:ml-auto md:overflow-x-auto 2xl:overflow-visible">
           <button ref={todayMappingButtonRef} type="button" disabled={!canUseTodayMapping} aria-label="Today’s mapping" title="Today’s mapping"
             onClick={() => setIsTodayMappingOpen((open) => !open)} aria-expanded={Boolean(canUseTodayMapping && isTodayMappingOpen)}
             aria-controls={canUseTodayMapping && isTodayMappingOpen ? 'todays-mapping' : undefined}
             className={'inline-flex h-9 !w-auto !basis-auto shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border !px-2 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 sm:h-8 ' +
               (highlightedLots?.length ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200'
                 : 'border-slate-200 bg-white text-slate-700 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800')}>
-            <CalendarDays className="h-4 w-4" aria-hidden="true" /><span className="hidden md:inline">Today’s mapping</span>
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            <span className="md:hidden">Today</span><span className="hidden md:inline">Today’s mapping</span>
           </button>
           {canExportMapReport && (
             <button
@@ -4603,6 +4839,7 @@ export default React.memo(function ParcelMapView({
                   : 'border-slate-200 bg-white text-emerald-800 enabled:hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-300 dark:enabled:hover:bg-slate-800')}
             >
               <Camera className="h-4 w-4" aria-hidden="true" />
+              <span className="md:hidden">Report</span>
             </button>
           )}
           {/* Group 1: Basemap Switcher + Fit All View */}
@@ -4622,15 +4859,52 @@ export default React.memo(function ParcelMapView({
               className="h-8 sm:h-7 px-2 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Crosshair className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xl:inline">Fit</span>
+              <span className="hidden max-md:inline xl:inline">Fit</span>
             </button>
           </div>
+
+          {isPhone && !isReadOnly && (
+            <button ref={moreMapToolsRef} type="button" aria-haspopup="dialog" aria-expanded={mapToolsOpen}
+              aria-controls="mobile-map-tools" aria-label="More map tools"
+              className="cane-map-more-tools harvest-table-control relative inline-flex min-w-0 items-center justify-center font-semibold"
+              onClick={(event) => {
+                const trigger = event.currentTarget.getBoundingClientRect();
+                const menu = mapToolsRef.current;
+                menu.style.setProperty('--cane-map-tools-top', `${trigger.bottom + 8}px`);
+                menu.style.setProperty('--cane-map-tools-right', `${window.innerWidth - trigger.right}px`);
+                menu.showModal();
+                setMapToolsOpen(true);
+              }}>
+              <MoreHorizontal className="size-5" aria-hidden="true" />
+              <span className="cane-map-tool-indicator absolute right-2 top-2 size-2 rounded-full bg-[var(--harvest-primary-solid)]" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          )}
+
+          <MapToolsOverflow {...mapToolsProps}>
+          {isPhone && !isReadOnly && (
+            <header className="shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="mobile-map-tools-title" className="text-lg font-semibold">Map tools</h2>
+                <button type="button" aria-label="Close map tools" onClick={() => mapToolsRef.current.close()}
+                  className="harvest-table-control grid size-12 place-items-center">
+                  <X className="size-5" aria-hidden="true" />
+                </button>
+              </div>
+              <button type="button" data-map-overflow-action disabled={mapMode === 'view' || !draftCoords.length}
+                onClick={undoDraftVertex}
+                className="harvest-table-control flex min-h-12 items-center font-semibold">
+                <RotateCcw className="size-4" aria-hidden="true" />Undo last vertex
+              </button>
+            </header>
+          )}
 
           {/* Group 2: Unified Parcel Topology Dock (Merge + Unmerge + Cut Hole + Reset + Delete) */}
           {!isReadOnly && (
             <div className="inline-flex items-center h-9 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700/90 p-0.5 bg-slate-100/90 dark:bg-slate-800/90 text-[11px] gap-0.5 shrink-0">
               <button
                 type="button"
+                data-map-overflow-action={isPhone || undefined}
                 onClick={handleMergeButtonClick}
                 disabled={isSplittingPlot}
                 title={
@@ -4659,7 +4933,7 @@ export default React.memo(function ParcelMapView({
                   <rect x="13" y="4" width="8" height="16" rx="1.5" />
                   <path d="M8 12h8" />
                 </svg>
-                <span className="hidden md:inline">Merge</span>
+                <span>{isPhone ? (isMergeMode ? 'Exit merge mode' : 'Merge fields') : 'Merge'}</span>
               </button>
 
               <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
@@ -4681,6 +4955,7 @@ export default React.memo(function ParcelMapView({
               />
               <button
                 type="button"
+                data-map-overflow-action={isPhone || undefined}
                 onClick={() => fileInputRef.current?.click()}
                 disabled={Boolean(importStatus)}
                 title="Import KML / GeoJSON file"
@@ -4688,10 +4963,11 @@ export default React.memo(function ParcelMapView({
                 className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Import</span>
+                <span>{isPhone ? 'Import KML or GeoJSON' : 'Import'}</span>
               </button>
               <button
                 type="button"
+                data-map-overflow-action={isPhone || undefined}
                 onClick={handleExportKml}
                 disabled={isMergeMode || mapMode !== 'view' || Boolean(importStatus) || (!lots.length && !importedFeatures.length)}
                 title={kmlExportLabel}
@@ -4699,14 +4975,27 @@ export default React.memo(function ParcelMapView({
                 className="h-8 sm:h-7 px-2.5 rounded-md border border-transparent hover:bg-white dark:hover:bg-slate-700/80 inline-flex items-center justify-center gap-1 font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">Export KML</span>
+                <span>Export KML</span>
               </button>
 
               {!isPhone && drawButton}
             </div>
           )}
+          </MapToolsOverflow>
         </div>
-        {isPhone && drawButton}
+        {isPhone && (
+          <div ref={toolbarChipsRef} className="cane-map-toolbar-chips flex flex-wrap items-center gap-2">
+            {isYieldEnabled && (
+              <button type="button" onClick={toggleYield} aria-label="Turn off yield heatmap"
+                className="harvest-table-control flex items-center gap-2 rounded-full px-3 text-xs font-semibold">
+                Yield heatmap <X className="size-4" aria-hidden="true" />
+              </button>
+            )}
+            <span role="status" className="cane-map-active-tool harvest-table-control rounded-full px-3 py-1 text-xs font-semibold">
+              <span>{activeMapTool}</span><span className="cane-map-active-cut">Cut Hole</span>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* FLOATING BOTTOM DIGITIZER BAR FOR DRAW / RESHAPE / CUT (Zero top-bar shift) */}
@@ -4739,7 +5028,7 @@ export default React.memo(function ParcelMapView({
           <div className="w-px h-4 bg-slate-700 mx-0.5" />
           <button
             type="button"
-            onClick={() => setDraftCoords((prev) => prev.slice(0, -1))}
+            onClick={undoDraftVertex}
             disabled={draftCoords.length === 0}
             title="Undo last vertex"
             className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
@@ -4867,72 +5156,7 @@ export default React.memo(function ParcelMapView({
         </div>
         )}
 
-        {/* BOTTOM SHEET (phones and tablets): drag the handle up for the list, down to see the map */}
-        {!isDesktop && (
-          <div
-            {...overlayEvents}
-            style={{
-              height: sheetHeight + 'px',
-              transition: isPhone ? undefined
-                : sheetDragH != null ? 'none' : 'height 240ms cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-            className="cane-map-sheet absolute inset-x-0 bottom-0 z-[430] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.25)] overflow-hidden"
-          >
-            <div
-              ref={sheetHandleRef}
-              role="button"
-              tabIndex={0}
-              aria-label={showSheetBody ? 'Collapse the polygon list or drag to resize' : 'Open the polygon list'}
-              aria-expanded={isPhone ? showSheetBody : undefined}
-              onPointerDown={startSheetDrag}
-              onPointerMove={moveSheetDrag}
-              onPointerUp={(e) => finishSheetDrag(e, false)}
-              onPointerCancel={(e) => finishSheetDrag(e, true)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
-                } else if (isPhone && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
-                  e.preventDefault();
-                  const current = sheetSnapPoints.findIndex(([name]) => name === sheetSnap);
-                  const next = { ArrowUp: current + 1, ArrowDown: current - 1, Home: 0, End: 2 }[e.key];
-                  setSheetSnap(sheetSnapPoints[Math.max(0, Math.min(sheetSnapPoints.length - 1, next))][0]);
-                }
-              }}
-              className="cane-map-sheet-handle relative min-h-8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
-            >
-              <div className="flex justify-center pt-2.5 pb-2">
-                <span className="block w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
-              </div>
-              {showSheetBody && (
-                <span className="absolute right-[max(1rem,env(safe-area-inset-right,0px))] top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Collapse <ChevronDown className="w-4 h-4" />
-                </span>
-              )}
-              {!showSheetBody && (
-                <div className="px-4 pb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Layers className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">
-                      Field polygons
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 tabular-nums">
-                      {(lots.length + importedFeatures.length).toLocaleString()} items
-                    </span>
-                    <ChevronDown className="w-4 h-4 text-slate-400 rotate-180" />
-                  </div>
-                </div>
-              )}
-            </div>
-            {showSheetBody && (
-              <div className="relative flex-1 min-h-0">
-                <div className="absolute inset-0">{panelBody}</div>
-              </div>
-            )}
-          </div>
-        )}
+        {!isPhone && fieldPolygonSheet}
 
         {/* Right Side: Interactive Rotatable Satellite Map Viewport */}
         <div
@@ -4966,7 +5190,7 @@ export default React.memo(function ParcelMapView({
           {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
             day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
-          {searchedPin && isSearchPopupOpen && (
+          {searchedPin && isSearchPopupOpen && !showMobileLot && (
             <div
               {...overlayEvents}
               ref={searchPopupRef}
@@ -5015,13 +5239,12 @@ export default React.memo(function ParcelMapView({
             </button>
           </div>
 
-          {/* UNIFIED BOTTOM-RIGHT MAP NAVIGATION DOCK (Rotate + Compass + Zoom) */}
-          <div
-            {...overlayEvents}
+          {/* Tablet and desktop navigation dock */}
+          {!isPhone && <div
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             style={
-              isDesktop || isPhone
+              isDesktop
                 ? undefined
                 : {
                     bottom: `max(${sheetHeight + 16}px, calc(1rem + env(safe-area-inset-bottom, 0px)))`,
@@ -5042,31 +5265,7 @@ export default React.memo(function ParcelMapView({
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
 
-            {/* Compass Needle (Drag to Rotate, Click to Reset North) */}
-            <button
-              ref={compassBtnRef}
-              type="button"
-              onPointerDown={handleCompassPointerDown}
-              onClick={isPhone ? (event) => {
-                if (event.detail !== 0) return;
-                animateBearingTo(0);
-                scheduleLabelRefresh();
-              } : undefined}
-              title="Compass: Drag to rotate manually • Click to reset North (0°) • Right-click + drag on map"
-              className="cane-map-compass w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors"
-            >
-              <svg
-                ref={compassNeedleRef}
-                viewBox="0 0 24 24"
-                className="w-5 h-5"
-              >
-                <polygon points="12,2 15.2,12 8.8,12" fill="#ea4335" />
-                <polygon points="12,2 15.2,12 12,12" fill="#c5221f" />
-                <polygon points="12,22 15.2,12 8.8,12" fill="#e2e8f0" />
-                <polygon points="12,22 15.2,12 12,12" fill="#94a3b8" />
-                <circle cx="12" cy="12" r="1.2" fill="#475569" />
-              </svg>
-            </button>
+            {compassButton}
 
             {/* Rotate Right (+15°) */}
             <button
@@ -5099,7 +5298,7 @@ export default React.memo(function ParcelMapView({
             >
               +
             </button>
-          </div>
+          </div>}
 
           {(importStatus || renderProgress) && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[460] px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold shadow-lg pointer-events-none">
@@ -5625,26 +5824,79 @@ export default React.memo(function ParcelMapView({
             </div>
           )}
 
-          {activePopupLot && !isSplittingPlot && !multiSelectionSummary && mapMode === 'view' && !isMergeMode && (
+          <MobileBottomStack {...mobileStackProps}>
+          {isPhone && !showMobileLot && (
+            <div className="cane-map-mobile-controls flex flex-col items-end gap-2">
+              {drawButton}
+              {compassButton}
+            </div>
+          )}
+          {isPhone && fieldPolygonSheet}
+          {showLotPopup && (
             <div
-              ref={popupCardRef}
-              key={activePopupLot.id}
-              style={{
+              ref={isPhone ? mobileLotSheetRef : popupCardRef}
+              key={isPhone ? 'mobile-lot' : activePopupLot.id}
+              role={isPhone ? 'dialog' : undefined}
+              aria-label={isPhone ? `Lot details for ${activePopupLot.planter}` : undefined}
+              tabIndex={isPhone ? -1 : undefined}
+              style={isPhone ? undefined : {
                 left: Math.round(popupPos.x) + 'px',
                 top: Math.round(popupPos.y) + 'px',
               }}
               onClick={(e) => e.stopPropagation()}
-              className="absolute z-[450] w-[340px] sm:w-[360px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-1.75rem)] select-none"
+              className={isPhone
+                ? 'cane-map-mobile-lot flex w-full min-h-0 flex-col overflow-hidden rounded-t-2xl border-t border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-[var(--cane-map-shadow)]'
+                : 'absolute z-[450] w-[340px] sm:w-[360px] max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-y-auto overscroll-contain max-h-[calc(100%-1.75rem)] select-none'}
             >
-              <div
+              {isPhone ? (
+                <div className="shrink-0 touch-pan-x"
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || event.target.closest('button')) return;
+                    mobileLotDragStart.current = event.clientY;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={() => { mobileLotDragStart.current = null; }}
+                  onPointerUp={(event) => {
+                    const start = mobileLotDragStart.current;
+                    mobileLotDragStart.current = null;
+                    if (start === null) return;
+                    if (event.clientY < start - 36) setExpandedMobileLotId(activePopupLotId);
+                    if (event.clientY > start + 36) setExpandedMobileLotId(null);
+                  }}>
+                  <span className="mx-auto mt-1 block h-[3px] w-8 rounded-full bg-[var(--harvest-muted)]" aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                      <LotHeaderBadges lot={activePopupLot} />
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      <button type="button" aria-expanded={mobileLotExpanded} aria-controls="mobile-map-lot-details"
+                        aria-label={mobileLotExpanded ? 'Collapse lot details' : 'Expand lot details'}
+                        onClick={() => setExpandedMobileLotId(mobileLotExpanded ? null : activePopupLotId)}
+                        className="grid size-12 place-items-center rounded-lg">
+                        <ChevronDown aria-hidden="true" className={mobileLotExpanded ? 'size-5' : 'size-5 rotate-180'} />
+                      </button>
+                      <button type="button" aria-label="Close lot details" onClick={() => setActivePopupLotId(null)}
+                        className="grid size-12 place-items-center rounded-lg">
+                        <X aria-hidden="true" className="size-5" />
+                      </button>
+                    </div>
+                  </div>
+                  <h4 className="truncate text-base font-bold leading-5">{activePopupLot.planter}</h4>
+                  <p className="truncate text-xs leading-4 text-[var(--harvest-muted)]">
+                    {[activePopupLot.association, activePopupLot.hacienda].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+              ) : <div
                 className={
                   'h-1.5 w-full ' + getStatusStyles(activePopupLot.status).bar
                 }
-              />
+              />}
 
-              <div className="space-y-3.5 p-4">
+              <div id={isPhone ? 'mobile-map-lot-details' : undefined}
+                hidden={isPhone && !mobileLotExpanded}
+                className={isPhone ? 'min-h-0 space-y-2 overflow-y-auto overscroll-contain pt-2' : 'space-y-3.5 p-4'}>
                 {/* Header: identity */}
-                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+                {!isPhone && <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <LotHeaderBadges lot={activePopupLot} />
@@ -5705,7 +5957,20 @@ export default React.memo(function ParcelMapView({
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
-                </div>
+                </div>}
+                {isPhone && <>
+                  {activePopupLot.contactNumber && (
+                    <a href={'tel:' + String(activePopupLot.contactNumber).replace(/[^\d+]/g, '')}
+                      className="harvest-table-control flex min-h-12 items-center gap-2 px-3 text-sm font-semibold">
+                      <Phone className="size-4" aria-hidden="true" />{activePopupLot.contactNumber}
+                    </a>
+                  )}
+                  <p className="flex items-start gap-2 break-words text-sm text-[var(--harvest-muted)]">
+                    <MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">{[activePopupLot.hacienda, activePopupLot.barangay, activePopupLot.city].filter(Boolean).join(', ')}</span>
+                  </p>
+                  {activePopupIsMerged && <span className="harvest-table-control inline-flex rounded-full px-2 py-1 text-xs font-semibold">{activePopupLot.multiCoordinates.length} slices</span>}
+                </>}
 
                 {/* Key facts: area + harvest progress */}
                 {(() => {
@@ -5796,19 +6061,27 @@ export default React.memo(function ParcelMapView({
                 </div>}
 
                 {!isReadOnly && activePopupLot.rowVersion && !activePopupLot.pendingSync && onUseSavedLot && (
-                  <button type="button" onClick={() => onUseSavedLot(activePopupLot)} className={POPUP_BTN_OUTLINE}>
+                  <button type="button" onClick={() => onUseSavedLot(activePopupLot)}
+                    className={isPhone ? 'harvest-table-control w-full font-semibold' : POPUP_BTN_OUTLINE}>
                     Use saved lot
                   </button>
                 )}
 
-                {isReadOnly ? (
+                {isPhone ? (
+                  <>
+                    {!isReadOnly && reshapeLotButton}
+                    {!isReadOnly && activePopupIsMerged && (
+                      <p id="mobile-map-reshape-reason" className="text-xs text-[var(--harvest-muted)]">{reshapeBlockedReason}</p>
+                    )}
+                    <button type="button" onClick={() => handleToggleHideLot(activePopupLot)}
+                      className="harvest-table-control flex w-full items-center justify-center gap-2 font-semibold">
+                      <EyeOff className="size-4" aria-hidden="true" />Hide this plotted area on map
+                    </button>
+                  </>
+                ) : isReadOnly ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      const target = activePopupLot;
-                      setActivePopupLotId(null);
-                      onSelectLot(target);
-                    }}
+                    onClick={openLotDetails}
                     className={POPUP_BTN_PRIMARY}
                   >
                     <span>View Lot Details</span>
@@ -5816,27 +6089,10 @@ export default React.memo(function ParcelMapView({
                   </button>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
+                    {reshapeLotButton}
                     <button
                       type="button"
-                      disabled={activePopupIsMerged}
-                      title={
-                        activePopupIsMerged
-                          ? 'Reshape is not available for merged lots (several polygons)'
-                          : undefined
-                      }
-                      onClick={() => handleStartEditLot(activePopupLot)}
-                      className={POPUP_BTN_OUTLINE}
-                    >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Reshape Area</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = activePopupLot;
-                        setActivePopupLotId(null);
-                        onSelectLot(target);
-                      }}
+                      onClick={openLotDetails}
                       className={POPUP_BTN_PRIMARY}
                     >
                       <span>Edit / Schedule</span>
@@ -5845,8 +6101,16 @@ export default React.memo(function ParcelMapView({
                   </div>
                 )}
               </div>
+              {isPhone && (
+                <button type="button" onClick={openLotDetails}
+                  className="harvest-table-primary harvest-table-control mt-1 flex w-full shrink-0 items-center justify-center gap-2 font-semibold">
+                  {isReadOnly ? 'View Lot Details' : 'Edit / Schedule'}
+                  <ExternalLink className="size-4" aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
+          </MobileBottomStack>
         </div>
       </div>
       {isActive && canExportMapReport && mapReport && (

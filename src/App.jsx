@@ -80,10 +80,10 @@ export default function App({ session, user, isReadOnly = false }) {
   const savePendingOperations = (ops) => writePendingOperations(ops, storageScope);
   const [darkMode, setDarkMode] = useState(() => {
     try {
-      return localStorage.getItem('caneready_theme') === 'dark';
-    } catch {
-      return false;
-    }
+      const stored = localStorage.getItem('caneready_theme');
+      if (stored === 'dark' || stored === 'light') return stored === 'dark';
+    } catch {}
+    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   });
 
   const [rawLots, setRawLots] = useState(() => loadCachedLots({ includeGeometry: false }).lots);
@@ -169,21 +169,65 @@ export default function App({ session, user, isReadOnly = false }) {
 
   useEffect(() => {
     const rootEl = document.documentElement;
+    rootEl.classList.toggle('dark', darkMode);
+    rootEl.style.colorScheme = darkMode ? 'dark' : 'light';
+    let meta = document.querySelector('meta[name="color-scheme"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'color-scheme';
+      document.head.appendChild(meta);
+    }
     try {
-      if (darkMode) {
-        rootEl.classList.add('dark');
-        localStorage.setItem('caneready_theme', 'dark');
-      } else {
-        rootEl.classList.remove('dark');
-        localStorage.setItem('caneready_theme', 'light');
-      }
-    } catch {}
+      const stored = localStorage.getItem('caneready_theme');
+      meta.content = stored === 'dark' || stored === 'light' ? stored : 'light dark';
+    } catch {
+      meta.content = darkMode ? 'dark' : 'light';
+    }
   }, [darkMode]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const handleMediaChange = (event) => {
+      try {
+        const stored = localStorage.getItem('caneready_theme');
+        if (stored === 'dark' || stored === 'light') return;
+      } catch {}
+      setDarkMode(event.matches);
+    };
+    const handleStorage = (event) => {
+      if (event.key !== 'caneready_theme') return;
+      if (event.newValue === 'dark' || event.newValue === 'light') {
+        setDarkMode(event.newValue === 'dark');
+      } else {
+        setDarkMode(Boolean(mql?.matches));
+      }
+    };
+    mql?.addEventListener?.('change', handleMediaChange);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      mql?.removeEventListener?.('change', handleMediaChange);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
 
   // Toggle with View Transitions API for a smooth GPU-composited cross-fade.
   // Falls back to instant switch on browsers without support.
   const toggleDarkMode = useCallback(() => {
-    const applyTheme = () => setDarkMode((prev) => !prev);
+    const applyTheme = () =>
+      setDarkMode((prev) => {
+        const next = !prev;
+        const systemDark =
+          typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+        try {
+          if (next === systemDark) {
+            localStorage.removeItem('caneready_theme');
+          } else {
+            localStorage.setItem('caneready_theme', next ? 'dark' : 'light');
+          }
+        } catch {}
+        return next;
+      });
 
     if (document.startViewTransition) {
       document.startViewTransition(applyTheme);
@@ -1244,8 +1288,8 @@ export default function App({ session, user, isReadOnly = false }) {
   return (
     <div
       className={
-        'flex flex-col text-slate-900 transition-colors ' +
-        (viewMode === 'table' || viewMode === 'analytics' ? 'bg-[var(--harvest-canvas)] ' : 'bg-slate-50 ') +
+        'flex flex-col text-slate-900 dark:text-slate-100 transition-colors ' +
+        (viewMode === 'table' || viewMode === 'analytics' ? 'bg-[var(--harvest-canvas)] ' : 'bg-slate-50 dark:bg-slate-950 ') +
         'cane-app-shell h-[100dvh] overflow-hidden' +
         (viewMode === 'map' ? ' cane-app-map' : ' cane-app-workspace')
       }
@@ -1274,8 +1318,14 @@ export default function App({ session, user, isReadOnly = false }) {
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
         lots={evaluatedLots}
+        isLoading={isLoading}
+        hasLoadError={dataSource === 'Sync failed'}
         onQuickScheduleCut={handleQuickScheduleCut}
         onSelectLot={openLotDetails}
+        onReviewUnscheduled={() => {
+          setStatusFilter('No Date Set');
+          handleViewModeChange('table');
+        }}
       />
 
       {toast && (
@@ -1610,7 +1660,9 @@ export default function App({ session, user, isReadOnly = false }) {
           onAssociationChange={(value) => setAssociationFilter(value || 'ALL')}
           hasTableSearchOrStatus={Boolean(searchQuery || statusFilter !== 'ALL')}
           isLoading={isLoading}
+          loadError={dataSource === 'Sync failed'}
           chartLoadError={dataSource === 'Sync failed'}
+          onRetry={syncLots}
           onSelectLot={openLotDetails}
         />
       )}

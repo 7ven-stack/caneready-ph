@@ -12,7 +12,7 @@ const MONTH_NAMES = [
 ];
 
 const FIELD_CLASS =
-  'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
+  'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
 
 const BAR_FIELD_CLASS =
   'px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-white font-medium focus:outline-none focus:border-emerald-500';
@@ -164,8 +164,8 @@ export default function HarvestDatePicker({
             className={
               'h-9 rounded-lg text-sm font-semibold transition-all ' +
               (v.precision === key
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-500 hover:text-slate-800')
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm ring-1 ring-slate-200/70 dark:ring-slate-700'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200')
             }
           >
             {label}
@@ -230,9 +230,9 @@ export default function HarvestDatePicker({
                       required={required}
                       className="sr-only peer"
                     />
-                    <span className="flex flex-col items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white py-2 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:border-emerald-600 peer-checked:bg-emerald-50 peer-checked:text-emerald-800 dark:peer-checked:bg-emerald-950 dark:peer-checked:text-emerald-300 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500/40">
+                    <span className="flex flex-col items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800/90 py-2 text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800 peer-checked:border-emerald-600 dark:peer-checked:border-emerald-500 peer-checked:bg-emerald-50 peer-checked:text-emerald-800 dark:peer-checked:bg-emerald-950 dark:peer-checked:text-emerald-300 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500/40">
                       <span className="text-sm font-semibold">{short}</span>
-                      <span className="text-[10px] tabular-nums text-slate-500">
+                      <span className="text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
                         {win.startDay}–{win.endDay}
                       </span>
                     </span>

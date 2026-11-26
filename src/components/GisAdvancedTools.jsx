@@ -696,6 +696,9 @@ export default function GisAdvancedTools({
   const dock = (
     <div
       data-gis-toolbar="true"
+      onClick={(event) => {
+        if (event.target.closest('button:enabled')) slot?.closest('.cane-map-tools-sheet')?.close();
+      }}
       className={
         slot
           ? 'inline-flex items-center gap-0.5 text-[11px]'
@@ -707,7 +710,7 @@ export default function GisAdvancedTools({
         title={canSplit ? 'Draw a line to divide this lot' : 'Select a saved, unmerged lot to split'}
         className={btnBase + ' ' + (canSplit ? btnIdle : btnOff)}>
         <Scissors className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden md:inline">Split Plot</span>
+        <span>Split Plot</span>
       </button>
       <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-300 dark:bg-slate-700" />
       <button
@@ -729,7 +732,7 @@ export default function GisAdvancedTools({
         }
       >
         <Ungroup className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden md:inline">Unmerge</span>
+        <span>Unmerge</span>
       </button>
 
       <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
@@ -755,7 +758,7 @@ export default function GisAdvancedTools({
         }
       >
         <Scissors className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden md:inline">Cut Hole</span>
+        <span>Cut Hole</span>
       </button>
 
       <button
@@ -777,7 +780,7 @@ export default function GisAdvancedTools({
         }
       >
         <Eraser className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden md:inline">Reset</span>
+        <span>Reset</span>
       </button>
 
       <div className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5 shrink-0" />
@@ -801,7 +804,7 @@ export default function GisAdvancedTools({
         }
       >
         <Trash2 className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden md:inline">Delete</span>
+        <span>Delete</span>
       </button>
     </div>
   );

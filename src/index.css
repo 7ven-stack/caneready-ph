@@ -1,4 +1,4 @@
-﻿@tailwind base;
+@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
@@ -11,15 +11,17 @@
 
 @layer base {
   :root {
-    --harvest-canvas: #f8fafc;
+    color-scheme: light;
+    accent-color: var(--harvest-teal);
+    --harvest-canvas: #f4f7fb;
     --harvest-surface: #ffffff;
     --harvest-ink: #0f172a;
     --harvest-muted: #475569;
     --harvest-track: #f1f5f9;
-    --harvest-divider: #e2e8f0;
+    --harvest-divider: #dbe3ee;
     --harvest-primary-solid: #047857;
     --harvest-primary-hover: #065f46;
-    --harvest-on-primary: var(--harvest-canvas);
+    --harvest-on-primary: #f8fafc;
     --harvest-on-primary-muted: #d1fae5;
     --harvest-teal: var(--harvest-primary-solid);
     --harvest-orange: #c2410c;
@@ -28,27 +30,30 @@
     --harvest-slate: #64748b;
     --harvest-purple: #7e22ce;
     --harvest-tint-strength: 10%;
-    --harvest-green-tint: color-mix(in srgb, var(--harvest-teal) var(--harvest-tint-strength), var(--harvest-surface));
-    --harvest-orange-tint: color-mix(in srgb, var(--harvest-orange) var(--harvest-tint-strength), var(--harvest-surface));
-    --harvest-amber-tint: color-mix(in srgb, var(--harvest-amber) var(--harvest-tint-strength), var(--harvest-surface));
-    --harvest-blue-tint: color-mix(in srgb, var(--harvest-blue) var(--harvest-tint-strength), var(--harvest-surface));
+    --harvest-green-tint: color-mix(in oklab, var(--harvest-teal) var(--harvest-tint-strength), var(--harvest-surface));
+    --harvest-orange-tint: color-mix(in oklab, var(--harvest-orange) var(--harvest-tint-strength), var(--harvest-surface));
+    --harvest-amber-tint: color-mix(in oklab, var(--harvest-amber) var(--harvest-tint-strength), var(--harvest-surface));
+    --harvest-blue-tint: color-mix(in oklab, var(--harvest-blue) var(--harvest-tint-strength), var(--harvest-surface));
     --harvest-slate-tint: var(--harvest-track);
     --harvest-progress-partial: linear-gradient(90deg, var(--harvest-teal), var(--harvest-amber));
     --harvest-progress-complete: var(--harvest-slate);
     --harvest-card-radius: 0.75rem;
     --harvest-control-radius: 0.5rem;
-    --harvest-card-shadow: 0 1px 2px color-mix(in srgb, var(--harvest-ink) 6%, transparent);
+    --harvest-card-shadow: 0 1px 3px color-mix(in oklab, var(--harvest-ink) 7%, transparent), 0 1px 2px -1px color-mix(in oklab, var(--harvest-ink) 5%, transparent);
     --harvest-focus: var(--harvest-teal);
     --harvest-selected: var(--harvest-green-tint);
   }
 
   html.dark {
-    --harvest-canvas: #0f172a;
-    --harvest-surface: #1e293b;
+    color-scheme: dark;
+    --harvest-canvas: #0b1120;
+    --harvest-surface: #131f33;
     --harvest-ink: #f8fafc;
-    --harvest-muted: #cbd5e1;
-    --harvest-track: #334155;
-    --harvest-divider: #3b4b60;
+    --harvest-muted: #9fb0c7;
+    --harvest-track: #1e293b;
+    --harvest-divider: #2a3a4e;
+    --harvest-primary-solid: #059669;
+    --harvest-primary-hover: #047857;
     --harvest-on-primary: var(--harvest-ink);
     --harvest-teal: #34d399;
     --harvest-orange: #fb923c;
@@ -57,7 +62,7 @@
     --harvest-slate: #94a3b8;
     --harvest-purple: #c084fc;
     --harvest-tint-strength: 16%;
-    --harvest-card-shadow: none;
+    --harvest-card-shadow: 0 2px 8px -2px rgba(2, 6, 23, 0.6), 0 1px 3px -1px rgba(2, 6, 23, 0.45);
   }
 
   html {
@@ -190,16 +195,15 @@ html.dark .harvest-table-theme { color-scheme: dark; }
    ========================================================= */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 0.35s;
+  animation-duration: 0.26s;
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* The new snapshot sits on top and fades in */
-::view-transition-new(root) {
-  animation-name: none;       /* no extra animation — just opacity */
-}
-::view-transition-old(root) {
-  animation-name: none;
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms;
+  }
 }
 
 /* =========================================================
@@ -453,6 +457,24 @@ html.dark .border-rose-200 {
   animation: drawerFadeUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes caneBellPulse {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(1.16); }
+  65% { transform: scale(0.96); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cane-bell-pulse {
+    animation: caneBellPulse 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cane-bell-pulse {
+    animation: none;
+  }
+}
+
 .animate-map-popup {
   animation: mapPopupSpring 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -591,8 +613,8 @@ summary,
   }
 
   html.dark .cane-app-map {
-    --cane-map-surface: #1f2a1c;
-    --cane-map-border: #334155;
+    --cane-map-surface: #0f172a;
+    --cane-map-border: #2a3a4e;
     background: var(--cane-map-surface) !important;
   }
 
@@ -603,15 +625,6 @@ summary,
   .cane-app-shell .cane-navbar > div {
     padding-left: var(--cane-map-left);
     padding-right: var(--cane-map-right);
-  }
-
-  .cane-app-shell .cane-navbar-notifications {
-    position: fixed;
-    top: calc(60px + env(safe-area-inset-top, 0px));
-    left: var(--cane-map-left);
-    right: var(--cane-map-right);
-    width: auto;
-    margin: 0;
   }
 
   .cane-app-shell :is(.cane-navbar, .cane-map-view, [data-gis-toolbar="true"], .cane-map-tool-banner)
@@ -626,9 +639,6 @@ summary,
     min-height: 0;
     overscroll-behavior: none;
     /* The shell already ends the map above --mobile-nav-h and the bottom safe area. */
-    --cane-map-dock-gap: 0.5rem;
-    --cane-map-dock-bottom: calc(var(--cane-sheet-height, 64px) + var(--cane-map-dock-gap));
-    --cane-map-control-bar-h: 3.375rem;
     --cane-map-fab-size: 3.5rem;
     --cane-map-sheet-ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
@@ -702,7 +712,7 @@ summary,
     top: calc(100% + 6px);
     right: 0;
     display: grid;
-    width: 10.5rem;
+    width: 14rem;
     gap: 2px;
     padding: 4px;
     border: 1px solid var(--cane-map-border);
@@ -719,24 +729,42 @@ summary,
     text-align: left;
   }
 
+  .cane-map-yield-switch {
+    border-color: var(--harvest-muted);
+    background: var(--harvest-track);
+  }
+
+  .cane-map-yield-switch::before {
+    content: "";
+    position: absolute;
+    inset: 3px auto 3px 3px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--harvest-muted);
+  }
+
+  [aria-checked="true"] > .cane-map-yield-switch {
+    border-color: var(--harvest-primary-solid);
+    background: var(--harvest-primary-solid);
+  }
+
+  [aria-checked="true"] > .cane-map-yield-switch::before {
+    inset-inline: auto 3px;
+    background: var(--harvest-on-primary);
+  }
+
   .cane-app-map .cane-map-toolbar-actions {
     position: absolute;
     top: 72px;
     left: var(--cane-map-left);
-    width: max-content;
-    max-width: calc(100% - var(--cane-map-left) - var(--cane-map-right));
+    right: var(--cane-map-right);
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    width: auto;
     margin: 0;
-    padding: 2px 1rem 2px 2px;
+    padding: 2px;
     gap: 0.25rem;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    scroll-padding-inline: 0.25rem 1rem;
-    mask-image: linear-gradient(to right, var(--harvest-ink) calc(100% - 1rem), transparent);
-    touch-action: pan-x;
     border: 1px solid var(--cane-map-border);
     border-radius: 14px;
     background: var(--cane-map-surface);
@@ -752,44 +780,126 @@ summary,
     background: transparent !important;
   }
 
-  .cane-map-toolbar-actions [data-gis-toolbar="true"] {
-    gap: 0.25rem;
+  .cane-map-toolbar-actions > button,
+  .cane-map-toolbar-actions > div > button {
+    flex-direction: column;
+    width: 100% !important;
+    height: 3rem;
+    gap: 0.125rem;
+    font-size: 0.6875rem;
+    padding: 0 !important;
   }
 
-  .cane-map-toolbar-actions button {
-    flex: 0 0 3rem !important;
-    width: 3rem !important;
-    height: 3rem;
-    padding: 0 !important;
+  .cane-table-filter-sheet.cane-map-tools-sheet {
+    inset: var(--cane-map-tools-top) var(--cane-map-tools-right) auto auto;
+    width: min(19rem, calc(100% - var(--cane-map-left) - var(--cane-map-tools-right)));
+    max-block-size: calc(100dvh - var(--cane-map-tools-top) - var(--mobile-nav-h) - env(safe-area-inset-bottom, 0px) - 8px);
+    padding: 0.5rem;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    pointer-events: auto;
+    border-color: var(--harvest-divider);
+    background: var(--harvest-surface);
+    color: var(--harvest-ink);
+  }
+
+  .cane-map-tools-sheet[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .cane-map-toolbar-chips {
+    position: absolute;
+    inset-inline: var(--cane-map-left) var(--cane-map-right);
+    inset-block-start: 128px;
+  }
+
+  .cane-map-toolbar-chips > button { pointer-events: auto; }
+
+  .cane-map-tool-indicator,
+  .cane-map-active-tool,
+  .cane-map-active-cut,
+  .cane-app-map:has(.cane-map-cut-banner) .cane-map-active-tool > span:first-child {
+    display: none;
+  }
+
+  [data-has-map-tool] :is(.cane-map-tool-indicator, .cane-map-active-tool),
+  .cane-app-map:has(.cane-map-cut-banner) :is(.cane-map-tool-indicator, .cane-map-active-tool, .cane-map-active-cut) {
+    display: block;
+  }
+
+  .cane-map-tools-sheet :is(#gis-toolbar-slot, [data-gis-toolbar="true"]),
+  .cane-map-tools-sheet > div {
+    display: grid;
+    min-width: 0;
+    height: auto;
+    gap: 0.25rem;
+    padding: 0;
+    border: 0;
+    background: transparent !important;
+  }
+
+  .cane-map-tools-sheet :is([data-map-overflow-action], [data-gis-toolbar="true"] button) {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+
+  .cane-map-view .cane-map-tools-sheet button:disabled {
+    opacity: 1;
+    color: var(--harvest-muted) !important;
+    background: var(--harvest-track);
   }
 
   .cane-map-view button:is(:disabled, [aria-disabled="true"]) {
     opacity: 0.45;
   }
 
-  .cane-map-view :is(button, summary, .cane-map-sheet-handle):focus-visible {
+  .cane-map-view :is(button, summary, a, .cane-map-sheet-handle):focus-visible {
     outline: 2px solid var(--harvest-focus);
     outline-offset: -2px;
   }
 
   .cane-map-view :is(button, summary):not(:disabled):active { filter: brightness(0.9); }
 
-  .cane-app-map :is(.cane-map-toolbar, .cane-map-nav, .cane-map-sheet, #todays-mapping) :is(button, summary) {
+  .cane-app-map :is(.cane-map-toolbar, .cane-map-mobile-stack, #todays-mapping) :is(button, summary) {
     min-width: 3rem;
     min-height: 3rem;
   }
-
-  .cane-map-toolbar-actions::-webkit-scrollbar { display: none; }
 
   .cane-map-toolbar-actions .w-px,
   .cane-map-tool-banner > .w-px {
     display: none;
   }
 
-  .cane-map-draw {
+  .cane-map-mobile-stack {
+    /* The map viewport already ends above the shell's bottom nav and safe area. */
     position: absolute;
-    right: var(--cane-map-right);
-    bottom: calc(var(--cane-map-dock-bottom) + var(--cane-map-control-bar-h) + var(--cane-map-dock-gap));
+    z-index: 470;
+    inset: auto 0 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+    pointer-events: none;
+  }
+
+  .cane-map-mobile-stack > :is(.cane-map-mobile-lot, .cane-map-sheet),
+  .cane-map-mobile-controls > button { pointer-events: auto; }
+
+  .cane-map-mobile-controls { margin-inline-end: var(--cane-map-right); }
+  .cane-map-view[data-dock-covered] .cane-map-mobile-controls { display: none; }
+  .cane-app-map .cane-map-mobile-controls .cane-map-compass { touch-action: none; }
+
+  .cane-map-mobile-lot {
+    max-height: min(60dvh, calc(100dvh - var(--mobile-nav-h) - env(safe-area-inset-bottom, 0px)));
+    padding: 0 max(0.75rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.75rem, env(safe-area-inset-left, 0px));
+  }
+
+  .cane-map-mobile-stack .cane-map-draw {
     width: var(--cane-map-fab-size);
     height: var(--cane-map-fab-size);
     padding: 0;
@@ -803,54 +913,15 @@ summary,
     height: 24px;
   }
 
-  .cane-map-nav {
-    right: var(--cane-map-right);
-    bottom: var(--cane-map-dock-bottom);
-    height: var(--cane-map-control-bar-h);
-    padding: 2px;
-    gap: 0;
-  }
-
-  .cane-map-view:has(.cane-map-draw) {
-    --cane-map-fab-space: calc(var(--cane-map-fab-size) + var(--cane-map-dock-gap));
-  }
-
-  .cane-map-nav .cane-map-yield {
-    bottom: calc(100% + var(--cane-map-dock-gap) + var(--cane-map-fab-space, 0px));
-    margin-block-end: 0;
-    gap: var(--cane-map-dock-gap);
-  }
-
-  .cane-map-yield section {
-    max-block-size: 6.5rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .cane-map-view[data-dock-covered] :is(.cane-map-nav, .cane-map-draw) {
-    visibility: hidden;
-    transition-delay: 0s;
-  }
-
-  .cane-map-nav > button {
-    width: 48px;
-    height: 48px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-  }
-
-  .cane-map-nav .w-px {
-    margin: 0;
-  }
-
-  .cane-app-map .cane-map-nav .cane-map-compass { touch-action: none; }
-  .cane-map-heading { top: 8rem; }
+  .cane-map-heading { display: none !important; }
 
   .cane-map-sheet {
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
     transition: height var(--cane-sheet-duration) var(--cane-map-sheet-ease);
   }
+
+  .cane-map-mobile-stack > .cane-map-sheet[hidden] { display: none; }
 
   .cane-map-sheet-handle {
     min-height: 48px;
@@ -886,14 +957,16 @@ summary,
     top: min(128px, 35dvh);
   }
 
-  .cane-map-nav,
-  .cane-map-draw {
-    transition: bottom var(--cane-sheet-duration) var(--cane-map-sheet-ease),
-      visibility 0s var(--cane-sheet-duration);
+  .cane-app-map:has(.cane-map-tool-banner) .cane-map-toolbar-actions { top: 8px; }
+  .cane-app-map:has(.cane-map-tool-banner) .cane-map-toolbar-chips { inset-block-start: 64px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .cane-map-mobile-lot { animation: cane-mobile-enter 180ms ease-out; }
+    .cane-app-map .cane-map-tools-sheet[open] { animation: cane-mobile-enter 180ms ease-out; }
   }
 
-  .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions),
-  .cane-app-map:has(.cane-map-tool-banner) .cane-map-toolbar,
+  .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions, .cane-map-toolbar-chips),
+  .cane-app-map:has(.cane-map-tool-banner) :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-chips > button),
   .cane-app-map:has(.cane-map-cut-banner) :is(.cane-map-merge-banner, .cane-map-digitizer),
   .cane-app-map:has(.cane-map-merge-banner) .cane-map-digitizer {
     display: none;
@@ -909,7 +982,7 @@ summary,
   }
 
   .cane-app-map .cane-map-tool-banner {
-    top: calc(64px + env(safe-area-inset-top, 0px));
+    top: calc(152px + env(safe-area-inset-top, 0px));
     right: var(--cane-map-right);
     bottom: auto;
     left: var(--cane-map-left);
@@ -921,6 +994,11 @@ summary,
     flex-wrap: wrap;
     justify-content: flex-start;
     gap: 4px 6px;
+  }
+
+  .cane-app-map .cane-map-tool-banner button {
+    min-inline-size: 3rem;
+    min-block-size: 3rem;
   }
 
   .cane-app-map .cane-map-merge-banner {
@@ -1065,8 +1143,6 @@ body:has(.cane-app-workspace) {
   .cane-navbar .cane-mobile-overflow > .cane-mobile-menu-row { min-height: 3rem; }
   .cane-mobile-menu-row:enabled:active { background: var(--harvest-selected); }
   .cane-mobile-menu-row:disabled { color: var(--harvest-muted); opacity: 0.65; }
-
-  .cane-app-shell .cane-notification-list { max-height: min(340px, 55dvh); }
 
   .cane-mobile-nav {
     position: fixed;

@@ -1052,9 +1052,9 @@ export function RegisterLotModal({
         'items-end max-sm:bottom-auto max-sm:top-[var(--registration-top,0px)] max-sm:h-[var(--registration-height,100dvh)] sm:items-center sm:p-4')}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="register-lot-title"
         tabIndex={savedId ? undefined : -1} onKeyDown={savedId ? undefined : handleRegistrationKeyDown}
-        className={'relative flex w-full flex-col overflow-hidden border-slate-200 dark:border-slate-800 dark:bg-slate-900 ' +
-          (savedId ? 'max-h-[calc(100dvh_-_1rem)] max-w-2xl rounded-2xl border bg-white shadow-2xl sm:max-h-[calc(100dvh_-_2rem)]' :
-            'h-full bg-slate-50 sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] sm:max-w-[720px] sm:rounded-2xl sm:border')}>
+        className={'relative flex w-full flex-col overflow-hidden border-slate-200 dark:border-slate-800 ' +
+          (savedId ? 'max-h-[calc(100dvh_-_1rem)] max-w-2xl rounded-2xl border bg-white dark:bg-slate-900 shadow-2xl sm:max-h-[calc(100dvh_-_2rem)]' :
+            'h-full bg-slate-50 dark:bg-slate-900 sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] sm:max-w-[720px] sm:rounded-2xl sm:border')}>
         {/* Header */}
         <div className={'flex shrink-0 justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 dark:border-slate-800 ' +
           (savedId ? 'items-start py-4' : 'items-center pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:py-3')}>
@@ -1071,7 +1071,7 @@ export function RegisterLotModal({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close registration"
-            className={savedId ? 'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100' :
+            className={savedId ? 'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800' :
               'grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 ' + REGISTRATION_FOCUS}
           >
             <X className="w-5 h-5" />

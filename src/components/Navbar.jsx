@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   RefreshCw,
   Database,
@@ -9,12 +9,18 @@ import {
   Map,
   BarChart3,
   Bell,
-  CheckCircle2,
-  X,
   LogOut,
   MoreHorizontal,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient.js';
+import NotificationPanel from './NotificationPanel.jsx';
+import { checkIsReadOnly } from '../utils/lotPermissions.js';
+import {
+  buildNotificationData,
+  loadNotificationState,
+  pruneNotificationState,
+  saveNotificationState,
+} from '../utils/notificationState.js';
 
 // Hidden for now: the "View Only" badge and the database/sync status pill.
 // Change to true to show them again (the pill is also the re-sync button).
@@ -38,15 +44,60 @@ export default function Navbar({
   lots = [],
   onQuickScheduleCut,
   onSelectLot,
+  onReviewUnscheduled,
+  isLoading = false,
+  hasLoadError = false,
+  user = null,
   isReadOnly = false,
 }) {
-  const canExport = !isReadOnly && Boolean(onExport);
+  const effectiveReadOnly = isReadOnly || (user ? checkIsReadOnly(user) : false);
+  const canExport = !effectiveReadOnly && Boolean(onExport);
   const showExport = canExport && viewMode !== 'analytics';
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [notifTab, setNotifTab] = useState('ALL');
+  const [isBellPulsing, setIsBellPulsing] = useState(false);
+  const [notifAnnouncement, setNotifAnnouncement] = useState('');
   const notifRef = useRef(null);
+  const bellButtonRef = useRef(null);
   const overflowRef = useRef(null);
   const overflowTriggerRef = useRef(null);
+  const prevUnreadCountRef = useRef(null);
+
+  const validLotIds = useMemo(() => {
+    const ids = new Set();
+    for (const lot of lots) {
+      if (lot?.id) ids.add(String(lot.id));
+    }
+    return ids;
+  }, [lots]);
+
+  const userScopeKey = user?.id || user?.email || 'anon';
+  const [notifState, setNotifState] = useState(() =>
+    loadNotificationState(user, validLotIds)
+  );
+
+  useEffect(() => {
+    const loaded = loadNotificationState(user, validLotIds);
+    setNotifState(loaded);
+    if (validLotIds.size > 0) {
+      saveNotificationState(user, loaded, validLotIds);
+    }
+    prevUnreadCountRef.current = null;
+  }, [userScopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (validLotIds.size === 0) return;
+    setNotifState((prev) => {
+      const pruned = pruneNotificationState(prev, validLotIds);
+      if (
+        pruned.readKeys.size === prev.readKeys.size &&
+        pruned.hiddenKeys.size === prev.hiddenKeys.size
+      ) {
+        return prev;
+      }
+      saveNotificationState(user, pruned, validLotIds);
+      return pruned;
+    });
+  }, [validLotIds, user]);
 
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstallable, setIsInstallable] = useState(false);
@@ -71,59 +122,96 @@ const handleInstallClick = async () => {
   }
 };
 
-  // Build notification items (Harvest Due <= 7d & Unscheduled Planter Lots)
-  const attentionItems = useMemo(() => {
-    const items = [];
-    for (const lot of lots) {
-      if (lot.status === 'Harvest Due') {
-        items.push({
-          priority: 1,
-          category: 'DUE',
-          key: `${lot.id}-due`,
-          lot,
-          badge: lot.harvestTimelineLabel || 'Harvest Due',
-          dotClass: 'bg-emerald-500',
-          badgeTone:
-            'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/80',
-          subtext: `${lot.hacienda}, ${lot.barangay} • ${Number(lot.areaHa).toFixed(2)} ha`,
-          dateInfo: `Scheduled: ${lot.harvestPrecision === 'week' ? lot.formattedHarvestDate : lot.plannedHarvestDate}`,
-        });
-      } else if (!lot.plannedHarvestDate) {
-        items.push({
-          priority: 2,
-          category: 'UNSCHEDULED',
-          key: `${lot.id}-unscheduled`,
-          lot,
-          badge: 'No Date Set',
-          dotClass: 'bg-amber-500',
-          badgeTone:
-            'bg-amber-50/90 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/90 dark:border-amber-800/80',
-          subtext: `${lot.hacienda}, ${lot.barangay} • ${Number(lot.areaHa).toFixed(2)} ha`,
-          dateInfo: null,
-        });
+  const notificationData = useMemo(
+    () => buildNotificationData(lots, notifState.readKeys, notifState.hiddenKeys),
+    [lots, notifState.readKeys, notifState.hiddenKeys]
+  );
+
+  const {
+    items: notifItems,
+    unreadCount,
+    dueCount,
+    totalCount,
+    unscheduledCount,
+  } = notificationData;
+
+  const updateNotifState = (updater) => {
+    setNotifState((prev) => {
+      const next = updater(prev);
+      saveNotificationState(user, next, validLotIds);
+      return next;
+    });
+  };
+
+  const handleMarkRead = (key) => {
+    if (!key) return;
+    updateNotifState((prev) => {
+      if (prev.readKeys.has(key)) return prev;
+      const nextRead = new Set(prev.readKeys);
+      nextRead.add(key);
+      return { ...prev, readKeys: nextRead };
+    });
+  };
+
+  const handleToggleRead = (key) => {
+    if (!key) return;
+    updateNotifState((prev) => {
+      const nextRead = new Set(prev.readKeys);
+      if (nextRead.has(key)) nextRead.delete(key);
+      else nextRead.add(key);
+      return { ...prev, readKeys: nextRead };
+    });
+  };
+
+  const handleMarkAllRead = () => {
+    updateNotifState((prev) => {
+      const nextRead = new Set(prev.readKeys);
+      for (const item of notifItems) {
+        nextRead.add(item.key);
       }
-    }
-    return items.sort((a, b) => a.priority - b.priority);
-  }, [lots]);
+      return { ...prev, readKeys: nextRead };
+    });
+  };
 
-  const dueCount = useMemo(
-    () => attentionItems.filter((i) => i.category === 'DUE').length,
-    [attentionItems]
-  );
-  const unscheduledCount = useMemo(
-    () => attentionItems.filter((i) => i.category === 'UNSCHEDULED').length,
-    [attentionItems]
-  );
+  const handleHideNotification = (key) => {
+    if (!key) return;
+    updateNotifState((prev) => {
+      const nextHidden = new Set(prev.hiddenKeys);
+      nextHidden.add(key);
+      return { ...prev, hiddenKeys: nextHidden };
+    });
+  };
 
-  const visibleNotifItems = useMemo(() => {
-    if (notifTab === 'DUE') {
-      return attentionItems.filter((i) => i.category === 'DUE');
+  const closeNotifications = ({ restoreFocus = false } = {}) => {
+    setIsNotifOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        bellButtonRef.current?.focus();
+      });
     }
-    if (notifTab === 'UNSCHEDULED') {
-      return attentionItems.filter((i) => i.category === 'UNSCHEDULED');
+  };
+
+  useEffect(() => {
+    if (isLoading) return;
+    const prev = prevUnreadCountRef.current;
+    prevUnreadCountRef.current = unreadCount;
+
+    if (prev !== null && unreadCount !== prev) {
+      setNotifAnnouncement(
+        unreadCount === 0
+          ? 'All harvest notifications read'
+          : `${unreadCount} unread harvest ${unreadCount === 1 ? 'notification' : 'notifications'}`
+      );
     }
-    return attentionItems;
-  }, [attentionItems, notifTab]);
+
+    if (prev !== null && unreadCount > prev) {
+      setIsBellPulsing(true);
+      const timer = setTimeout(() => setIsBellPulsing(false), 700);
+      return () => clearTimeout(timer);
+    }
+  }, [unreadCount, isLoading]);
+
+  const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
 
   // Close notification popover on outside click or Escape key
   useEffect(() => {
@@ -134,7 +222,9 @@ const handleInstallClick = async () => {
       }
     };
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setIsNotifOpen(false);
+      if (e.key === 'Escape') {
+        closeNotifications({ restoreFocus: true });
+      }
     };
     document.addEventListener('pointerdown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
@@ -187,7 +277,7 @@ const handleInstallClick = async () => {
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                 HPCO Harvest Profile
               </h1>
-              <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
                 CY 2026-2027
               </span>
               {SHOW_STATUS_BADGES && isReadOnly && (
@@ -202,14 +292,14 @@ const handleInstallClick = async () => {
                 className={
                   'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ' +
                   (isOnline
-                    ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/60'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700')
                 }
               >
                 <span
                   className={
                     'w-1.5 h-1.5 rounded-full ' +
-                    (isOnline ? 'bg-emerald-400' : 'bg-amber-500')
+                    (isOnline ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-amber-500')
                   }
                 />
                 <Database className="w-3 h-3 hidden sm:inline" />
@@ -274,215 +364,74 @@ const handleInstallClick = async () => {
             </nav>
           )}
 
-          {/* NOTIFICATION BELL & REFINED ENTERPRISE POPOVER */}
+          {/* NOTIFICATION BELL & POPOVER */}
           <div ref={notifRef} className="relative">
+            <span className="sr-only" aria-live="polite" aria-atomic="true">
+              {notifAnnouncement}
+            </span>
             <button
+              ref={bellButtonRef}
               type="button"
               onClick={() => setIsNotifOpen((prev) => !prev)}
-              title="Planter Harvest Schedule Reminders"
-              aria-label={'Planter Harvest Schedule Reminders' + (attentionItems.length ? ` (${attentionItems.length})` : '')}
+              title="Notifications"
+              aria-label={
+                unreadCount > 0
+                  ? `Notifications (${unreadCount} unread)`
+                  : 'Notifications'
+              }
               aria-expanded={isNotifOpen}
+              aria-haspopup="dialog"
               className={
-                'cane-notification-trigger relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all ' +
+                'cane-notification-trigger relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ' +
                 (isNotifOpen
                   ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-500/15'
                   : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200')
               }
             >
-              <Bell className="w-4 h-4" />
-              {attentionItems.length > 0 && (
+              <Bell className={'w-4 h-4' + (isBellPulsing ? ' cane-bell-pulse' : '')} />
+              {unreadCount > 0 && (
                 <span
+                  aria-hidden="true"
                   className={
-                    'absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-white shadow-xs tabular-nums ' +
+                    'absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-slate-50 shadow-xs tabular-nums ' +
+                    (isBellPulsing ? 'cane-bell-pulse ' : '') +
                     (dueCount > 0 ? 'bg-rose-600' : 'bg-emerald-600')
                   }
                 >
-                  {attentionItems.length}
+                  {badgeText}
                 </span>
               )}
             </button>
 
-            {isNotifOpen && (
-              <div className="cane-navbar-notifications fixed inset-x-3 top-[3.75rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[430px] bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200/90 dark:border-slate-700 overflow-hidden z-[1300] animate-drawer-item">
-                {/* Header & Segmented Filter Tabs */}
-                <div className="px-4 pt-3.5 pb-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
-                        Harvest Schedule Reminders
-                      </h3>
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-slate-200/80 dark:bg-slate-700 text-slate-800 dark:text-slate-200 tabular-nums">
-                        {attentionItems.length}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsNotifOpen(false)}
-                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Interactive Filter Pills */}
-                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-[11px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setNotifTab('ALL')}
-                      className={
-                        'py-1 px-2 rounded-md transition-all flex items-center justify-center gap-1.5 ' +
-                        (notifTab === 'ALL'
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900')
-                      }
-                    >
-                      <span>All</span>
-                      <span className="font-mono text-[10px] opacity-75">
-                        ({attentionItems.length})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifTab('DUE')}
-                      className={
-                        'py-1 px-2 rounded-md transition-all flex items-center justify-center gap-1.5 ' +
-                        (notifTab === 'DUE'
-                          ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900')
-                      }
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      <span>Due ≤7d</span>
-                      <span className="font-mono text-[10px] opacity-75">
-                        ({dueCount})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifTab('UNSCHEDULED')}
-                      className={
-                        'py-1 px-2 rounded-md transition-all flex items-center justify-center gap-1.5 ' +
-                        (notifTab === 'UNSCHEDULED'
-                          ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-2xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900')
-                      }
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      <span>No Date</span>
-                      <span className="font-mono text-[10px] opacity-75">
-                        ({unscheduledCount})
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Notification List Body */}
-                {visibleNotifItems.length === 0 ? (
-                  <div className="p-8 text-center space-y-1.5">
-                    <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-                    <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      No reminders in this category
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      All matching planter lots are already scheduled.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="cane-notification-list max-h-[min(340px,55vh)] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {visibleNotifItems.map((item) => {
-                      const lot = item.lot;
-                      return (
-                        <div
-                          key={item.key}
-                          onClick={() => {
-                            setIsNotifOpen(false);
-                            if (onSelectLot) onSelectLot(lot);
-                          }}
-                          className="group px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/90 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
-                        >
-                          {/* Left Content */}
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={
-                                  'w-2 h-2 rounded-full shrink-0 ' + item.dotClass
-                                }
-                              />
-                              <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded font-mono font-semibold text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
-                                {lot.id}
-                              </span>
-                              <span className="font-bold text-xs text-slate-900 dark:text-white truncate group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors">
-                                {lot.planter}
-                              </span>
-                              <span
-                                className={
-                                  'shrink-0 whitespace-nowrap px-2 py-0.2 rounded-full text-[10px] font-semibold border ' +
-                                  item.badgeTone
-                                }
-                              >
-                                {item.badge}
-                              </span>
-                            </div>
-
-                            <div className="pl-4 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                              <span className="truncate">{item.subtext}</span>
-                              {item.dateInfo && (
-                                <>
-                                  <span>•</span>
-                                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
-                                    {item.dateInfo}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Right Action: Only shown for Admin */}
-                          {!isReadOnly && (
-                            <div
-                              className="shrink-0"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsNotifOpen(false);
-                                  if (onQuickScheduleCut) onQuickScheduleCut(lot);
-                                }}
-                                className={
-                                  'min-w-[78px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all ' +
-                                  (lot.plannedHarvestDate
-                                    ? 'bg-white dark:bg-slate-800 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs')
-                                }
-                              >
-                                {lot.plannedHarvestDate ? 'Reschedule' : 'Set Date'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Subtle Footer Hint */}
-                <div className="px-4 py-2 bg-slate-50/80 dark:bg-slate-800/60 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
-                  <span>Click any row to inspect lot details</span>
-                  <span className="font-mono tabular-nums">
-                    {visibleNotifItems.length} shown
-                  </span>
-                </div>
-              </div>
-            )}
+            <NotificationPanel
+              isOpen={isNotifOpen}
+              items={notifItems}
+              unreadCount={unreadCount}
+              dueCount={dueCount}
+              totalCount={totalCount}
+              unscheduledCount={unscheduledCount}
+              isLoading={isLoading}
+              hasLoadError={hasLoadError}
+              isReadOnly={effectiveReadOnly}
+              onRetry={onRefresh}
+              onClose={closeNotifications}
+              onMarkRead={handleMarkRead}
+              onToggleRead={handleToggleRead}
+              onMarkAllRead={handleMarkAllRead}
+              onHideNotification={handleHideNotification}
+              onSelectLot={onSelectLot}
+              onRescheduleLot={onQuickScheduleCut}
+              onReviewUnscheduled={onReviewUnscheduled}
+            />
           </div>
 
           <button
             type="button"
             onClick={onToggleDarkMode}
+            aria-pressed={darkMode}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all active:scale-95"
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
             {darkMode ? (
               <>
@@ -547,6 +496,7 @@ const handleInstallClick = async () => {
             <div className="cane-mobile-overflow absolute right-0 top-full z-[1300] mt-2 w-48 overflow-y-auto rounded-xl border p-2 text-sm font-medium">
               <button
                 type="button"
+                aria-pressed={darkMode}
                 onClick={() => {
                   closeMobileOverflow();
                   onToggleDarkMode();
