@@ -144,17 +144,61 @@ export default function AuthGate({ children }) {
   if (!session) {
     return (
       <div className="cr-login">
-        <aside className="cr-panel">
+        <aside className="cr-panel" aria-label="Product overview">
           <div className="cr-copy">
+            <div className="cr-panel-badge">
+              <span className="cr-panel-dot" aria-hidden="true" />
+              <span>CaneReadyPH • Field Operations</span>
+            </div>
             <h2 className="cr-headline">Track every lot from field to dispatch.</h2>
             <p className="cr-sub">Lot status, parcel maps, and planter records in one place.</p>
+            <ul className="cr-features" aria-label="Key capabilities">
+              <li className="cr-feature-item">
+                <span className="cr-feature-icon" aria-hidden="true">
+                  <Icon className="cr-feature-svg">
+                    <path d="M9 11l3 3L22 4" />
+                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                  </Icon>
+                </span>
+                <span>Lot status</span>
+              </li>
+              <li className="cr-feature-item">
+                <span className="cr-feature-icon" aria-hidden="true">
+                  <Icon className="cr-feature-svg">
+                    <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+                    <line x1="9" y1="3" x2="9" y2="18" />
+                    <line x1="15" y1="6" x2="15" y2="21" />
+                  </Icon>
+                </span>
+                <span>Parcel maps</span>
+              </li>
+              <li className="cr-feature-item">
+                <span className="cr-feature-icon" aria-hidden="true">
+                  <Icon className="cr-feature-svg">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </Icon>
+                </span>
+                <span>Planter records</span>
+              </li>
+            </ul>
           </div>
           <CaneArt />
         </aside>
 
         <main className="cr-main">
           <div className="cr-sign-in">
-            <p className="cr-form-brand">HPCO Harvest Profile</p>
+            <div className="cr-brand-row">
+              <div className="cr-brand-logo" aria-hidden="true">
+                <img src="/hpco-logo.png" alt="" className="cr-brand-img" draggable={false} />
+              </div>
+              <div className="cr-brand-meta">
+                <p className="cr-form-brand">HPCO Harvest Profile</p>
+                <span className="cr-brand-sub">Sugarcane Parcel &amp; Harvest System</span>
+              </div>
+            </div>
             <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
 
@@ -168,15 +212,19 @@ export default function AuthGate({ children }) {
                   </Icon>
                   <input
                     id="cr-email"
+                    name="email"
                     className="cr-input"
                     type="email"
                     inputMode="email"
+                    enterKeyHint="next"
                     autoCapitalize="none"
                     spellCheck={false}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
                     autoComplete="email"
+                    aria-invalid={Boolean(error) || undefined}
+                    aria-describedby={error ? 'cr-login-error' : undefined}
                     placeholder="you@example.com"
                   />
                 </div>
@@ -191,8 +239,10 @@ export default function AuthGate({ children }) {
                   </Icon>
                   <input
                     id="cr-password"
+                    name="password"
                     className="cr-input cr-input-pw"
                     type={showPassword ? 'text' : 'password'}
+                    enterKeyHint="done"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     onKeyDown={checkCaps}
@@ -200,6 +250,8 @@ export default function AuthGate({ children }) {
                     onBlur={() => setCapsOn(false)}
                     required
                     autoComplete="current-password"
+                    aria-invalid={Boolean(error) || undefined}
+                    aria-describedby={error ? 'cr-login-error' : undefined}
                     placeholder="Enter your password"
                   />
                   <button
@@ -207,6 +259,7 @@ export default function AuthGate({ children }) {
                     className="cr-toggle"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
                   >
                     {showPassword ? (
                       <Icon className="cr-eye">
@@ -228,14 +281,19 @@ export default function AuthGate({ children }) {
               </div>
 
               {error && (
-                <div className="cr-error" role="alert">
-                  {error}
+                <div id="cr-login-error" className="cr-error" role="alert" aria-live="polite">
+                  <Icon className="cr-error-icon">
+                    <circle cx="12" cy="12" r="9" />
+                    <line x1="12" y1="8" x2="12" y2="12.5" />
+                    <circle cx="12" cy="16" r="0.6" fill="currentColor" />
+                  </Icon>
+                  <span>{error}</span>
                 </div>
               )}
 
               <button type="submit" className="cr-submit" disabled={busy}>
                 {busy && <span className="cr-spinner" aria-hidden="true" />}
-                {busy ? 'Signing in…' : 'Sign in'}
+                <span>{busy ? 'Signing in...' : 'Sign in'}</span>
               </button>
             </form>
 
