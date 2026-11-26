@@ -6,51 +6,6 @@ import './AuthGate.css';
 
 export { checkIsReadOnly };
 
-// [x, width, top] for each cane stalk in the artwork
-const STALKS = [
-  [12, 30, 200], [70, 24, 280], [122, 36, 150], [184, 26, 250],
-  [236, 34, 110], [300, 28, 230], [356, 38, 170], [420, 26, 290],
-  [474, 34, 130], [536, 28, 240], [592, 36, 190], [652, 26, 300],
-];
-const STALK_FILLS = ['#1F4A38', '#276049', '#2E6C53'];
-
-function CaneArt() {
-  return (
-    <svg
-      className="cr-art"
-      viewBox="0 0 700 520"
-      preserveAspectRatio="xMidYMax meet"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <defs>
-        <path id="cr-leaf" d="M0 0 C 40 -46, 120 -64, 200 -34 C 130 -34, 55 -16, 0 0 Z" />
-      </defs>
-      {STALKS.map(([x, w, top], i) => {
-        const cx = x + w / 2;
-        const s = 0.45 + w / 90;
-        const nodes = [];
-        for (let y = 500; y > top + 36; y -= 66) nodes.push(y);
-        return (
-          <g key={x}>
-            <g fill="#2E6C53" opacity="0.55">
-              <use href="#cr-leaf" transform={`translate(${cx} ${top + 8}) rotate(-32) scale(${s.toFixed(2)})`} />
-              <use href="#cr-leaf" transform={`translate(${cx} ${top + 8}) rotate(32) scale(${(-s).toFixed(2)} ${s.toFixed(2)})`} />
-            </g>
-            <rect x={x} y={top} width={w} height={540 - top} rx={w / 2} fill={STALK_FILLS[i % 3]} />
-            {nodes.map((y) => (
-              <rect key={y} x={x - 2} y={y} width={w + 4} height="6" rx="3" fill="#16372A" />
-            ))}
-          </g>
-        );
-      })}
-      {/* One amber marker: a lot that is ready */}
-      <circle cx="253" cy="401" r="6" fill="#E3AE3F" />
-      <circle cx="253" cy="401" r="12" fill="none" stroke="#E3AE3F" strokeOpacity="0.35" strokeWidth="2" />
-    </svg>
-  );
-}
-
 function Icon({ className = 'cr-icon', children }) {
   return (
     <svg
@@ -144,60 +99,21 @@ export default function AuthGate({ children }) {
   if (!session) {
     return (
       <div className="cr-login">
-        <aside className="cr-panel" aria-label="Product overview">
-          <div className="cr-copy">
-            <div className="cr-panel-badge">
-              <span className="cr-panel-dot" aria-hidden="true" />
-              <span>CaneReadyPH • Field Operations</span>
-            </div>
-            <h2 className="cr-headline">Track every lot from field to dispatch.</h2>
-            <p className="cr-sub">Lot status, parcel maps, and planter records in one place.</p>
-            <ul className="cr-features" aria-label="Key capabilities">
-              <li className="cr-feature-item">
-                <span className="cr-feature-icon" aria-hidden="true">
-                  <Icon className="cr-feature-svg">
-                    <path d="M9 11l3 3L22 4" />
-                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                  </Icon>
-                </span>
-                <span>Lot status</span>
-              </li>
-              <li className="cr-feature-item">
-                <span className="cr-feature-icon" aria-hidden="true">
-                  <Icon className="cr-feature-svg">
-                    <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
-                    <line x1="9" y1="3" x2="9" y2="18" />
-                    <line x1="15" y1="6" x2="15" y2="21" />
-                  </Icon>
-                </span>
-                <span>Parcel maps</span>
-              </li>
-              <li className="cr-feature-item">
-                <span className="cr-feature-icon" aria-hidden="true">
-                  <Icon className="cr-feature-svg">
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                    <circle cx="9" cy="7" r="4" />
-                    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                  </Icon>
-                </span>
-                <span>Planter records</span>
-              </li>
-            </ul>
+        <link rel="preload" as="image" href="/images/login-bg.webp" type="image/webp" />
+
+        <header className="cr-topbar">
+          <div className="cr-page-brand">
+            <span className="cr-page-brand-mark" aria-hidden="true">
+              <img src="/hpco-logo.png" alt="" className="cr-page-brand-img" draggable={false} />
+            </span>
+            <span className="cr-page-brand-name">HPCO Harvest Profile</span>
           </div>
-          <CaneArt />
-        </aside>
+        </header>
 
         <main className="cr-main">
           <div className="cr-sign-in">
-            <div className="cr-brand-row">
-              <div className="cr-brand-logo" aria-hidden="true">
-                <img src="/hpco-logo.png" alt="" className="cr-brand-img" draggable={false} />
-              </div>
-              <div className="cr-brand-meta">
-                <p className="cr-form-brand">HPCO Harvest Profile</p>
-                <span className="cr-brand-sub">Sugarcane Parcel &amp; Harvest System</span>
-              </div>
+            <div className="cr-card-tile" aria-hidden="true">
+              <img src="/hpco-logo.png" alt="" className="cr-card-tile-img" draggable={false} />
             </div>
             <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
@@ -301,8 +217,9 @@ export default function AuthGate({ children }) {
               Contact your administrator for account access.
             </p>
           </div>
-          <p className="cr-footer">© {new Date().getFullYear()} HPCO Harvest Profile</p>
         </main>
+
+        <footer className="cr-footer">© {new Date().getFullYear()} HPCO Harvest Profile</footer>
       </div>
     );
   }
