@@ -235,7 +235,7 @@ function PhotoLightbox({ photos, index, source, senderName, categories, onClose,
       </div>
 
       {/* Main image stage: clicking dark backdrop outside image/buttons closes lightbox */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
+      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden px-16 py-6">
         {photos.length > 1 && (
           <button
             type="button"
@@ -244,41 +244,40 @@ function PhotoLightbox({ photos, index, source, senderName, categories, onClose,
               onNavigate((index - 1 + photos.length) % photos.length);
             }}
             aria-label="Previous photo"
-            className="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+            className="absolute left-4 top-1/2 -translate-y-1/2 z-20 inline-flex h-11 w-11 items-center justify-center rounded-sm border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
           >
             <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
 
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative flex max-h-full max-w-full items-center justify-center"
-        >
-          <DrivePhotoImage
-            key={photo.id}
-            photo={photo}
-            size="full"
-            alt={`${categoryLabel}: ${photo.name}`}
-            loading="eager"
-            skeletonClassName="h-64 w-80 sm:h-96 sm:w-[32rem] animate-pulse rounded-lg bg-slate-800/80"
-            imgClassName="max-h-[78dvh] max-w-[90vw] rounded-lg object-contain shadow-2xl transition-opacity duration-150"
-            fallbackNode={
-              <div className="flex flex-col items-center gap-2 rounded-lg border border-white/15 bg-slate-900 px-6 py-5 text-center text-sm text-slate-300">
-                <AlertCircle className="h-5 w-5 text-amber-400" aria-hidden="true" />
-                <p>Could not render preview in browser.</p>
-                <a
-                  href={photo.driveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-600"
-                >
-                  <span>Open in Google Drive</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              </div>
-            }
-          />
-        </div>
+        <DrivePhotoImage
+          key={photo.id}
+          photo={photo}
+          size="full"
+          alt={`${categoryLabel}: ${photo.name}`}
+          loading="eager"
+          onImgClick={(e) => e.stopPropagation()}
+          skeletonClassName="w-[min(760px,78vw)] h-[min(520px,68vh)] rounded-sm bg-slate-800/70 border border-slate-700/60 animate-pulse"
+          imgClassName="max-h-full max-w-full object-contain mx-auto rounded-sm shadow-2xl transition-opacity duration-150"
+          fallbackNode={
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex flex-col items-center gap-2 rounded-sm border border-white/15 bg-slate-900 px-6 py-5 text-center text-sm text-slate-300"
+            >
+              <AlertCircle className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <p>Could not render preview in browser.</p>
+              <a
+                href={photo.driveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-sm bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-600"
+              >
+                <span>Open in Google Drive</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+          }
+        />
 
         {photos.length > 1 && (
           <button
@@ -288,7 +287,7 @@ function PhotoLightbox({ photos, index, source, senderName, categories, onClose,
               onNavigate((index + 1) % photos.length);
             }}
             aria-label="Next photo"
-            className="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+            className="absolute right-4 top-1/2 -translate-y-1/2 z-20 inline-flex h-11 w-11 items-center justify-center rounded-sm border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
           >
             <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>

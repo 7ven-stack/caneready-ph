@@ -9,6 +9,7 @@ export default function DrivePhotoImage({
   skeletonClassName,
   imgClassName,
   fallbackNode,
+  onImgClick,
 }) {
   const candidates = useMemo(() => getPhotoCandidateUrls(photo, size), [photo, size]);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -33,7 +34,14 @@ export default function DrivePhotoImage({
 
   return (
     <>
-      {status === 'loading' && <div aria-hidden="true" className={skeletonClassName} />}
+      {status === 'loading' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <div className={skeletonClassName} />
+        </div>
+      )}
       <img
         key={`${photo.id}:${size}:${candidateIndex}`}
         src={currentSrc}
@@ -42,6 +50,7 @@ export default function DrivePhotoImage({
         loading={loading}
         decoding="async"
         draggable={true}
+        onClick={onImgClick}
         onDragStart={(event) => setPhotoDragData(event.dataTransfer, photo)}
         onLoad={() => setStatus('loaded')}
         onError={handleError}
