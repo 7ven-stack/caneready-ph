@@ -31,44 +31,47 @@
 var CONFIG = {
   // Root Google Drive folder URL or ID ("HARVEST SCHEDULE (File responses)")
   ROOT_FOLDER_URL:
-    'https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd',
+    "https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd",
 
   // Parent folder created inside the root folder for sender subfolders
-  ORGANIZED_PARENT_NAME: 'Organized by Sender',
+  ORGANIZED_PARENT_NAME: "Organized by Sender",
 
   // Subfolder names created inside each sender's folder
-  SENDER_GEOTAGGED_SUBFOLDER: 'Geotagged Photos',
-  SENDER_SCREENSHOTS_SUBFOLDER: 'Google Earth Screenshots',
+  SENDER_GEOTAGGED_SUBFOLDER: "Geotagged Photos",
+  SENDER_SCREENSHOTS_SUBFOLDER: "Google Earth Screenshots",
 
   // Existing form upload folders inside the root folder (optional reference)
-  GEOTAGGED_SOURCE_FOLDER: 'GEOTAGGED PHOTOS (File responses)',
-  SCREENSHOTS_SOURCE_FOLDER: 'Screenshot of the area plotted in Google Earth (File responses)',
+  GEOTAGGED_SOURCE_FOLDER: "GEOTAGGED PHOTOS (File responses)",
+  SCREENSHOTS_SOURCE_FOLDER:
+    "Screenshot of the area plotted in Google Earth (File responses)",
 
   // Leave blank to read the first sheet, or specify the Form Responses sheet name
-  FORM_SHEET_NAME: '',
+  FORM_SHEET_NAME: "",
 
   // Case-insensitive header keyword matches (first matching column is used)
   SENDER_HEADER_KEYWORDS: [
-    'sender',
-    'planter',
-    'submitted by',
-    'your name',
-    'full name',
-    'name',
+    "sender",
+    "planter",
+    "submitted by",
+    "your name",
+    "full name",
+    "name",
   ],
-  GEOTAGGED_HEADER_KEYWORDS: [
-    'geotagged',
-    'field photo',
-    'geotag',
+  GEOTAGGED_HEADER_KEYWORDS: ["geotagged", "field photo", "geotag"],
+  SCREENSHOT_HEADER_KEYWORDS: ["screenshot", "google earth", "plotted"],
+  TIMESTAMP_HEADER_KEYWORDS: ["timestamp", "date"],
+  EMAIL_HEADER_KEYWORDS: [
+    "email address",
+    "email",
+    "sender email",
+    "submitted by email",
   ],
-  SCREENSHOT_HEADER_KEYWORDS: [
-    'screenshot',
-    'google earth',
-    'plotted',
-  ],
-  TIMESTAMP_HEADER_KEYWORDS: [
-    'timestamp',
-    'date',
+  INSPECTOR_HEADER_KEYWORDS: [
+    "inspector",
+    "inspector name",
+    "submitted by",
+    "field inspector",
+    "enumerator",
   ],
 };
 
@@ -76,9 +79,9 @@ var CONFIG = {
  * Extracts a Google Drive folder or file ID from a URL or returns the raw ID.
  */
 function extractDriveId(input) {
-  if (!input) return '';
+  if (!input) return "";
   var str = String(input).trim();
-  if (!str) return '';
+  if (!str) return "";
 
   var patterns = [
     /\/folders\/([a-zA-Z0-9_-]{10,})/,
@@ -97,7 +100,7 @@ function extractDriveId(input) {
   if (/^[a-zA-Z0-9_-]{15,}$/.test(str)) {
     return str;
   }
-  return '';
+  return "";
 }
 
 /**
@@ -124,10 +127,10 @@ function extractDriveFileIds(cellValue) {
  * Normalizes a sender/planter name for consistent matching & deduplication.
  */
 function normalizeName(name) {
-  return String(name || '')
+  return String(name || "")
     .toLowerCase()
-    .replace(/[.,]/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -135,17 +138,19 @@ function normalizeName(name) {
  * Sanitizes a sender name so it is safe to use as a Google Drive folder name.
  */
 function sanitizeFolderName(name) {
-  var cleaned = String(name || '')
-    .replace(/[\\/:*?"<>|]/g, ' ')
-    .replace(/\s+/g, ' ')
+  var cleaned = String(name || "")
+    .replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
-  return cleaned || 'Unknown Sender';
+  return cleaned || "Unknown Sender";
 }
 
 function getRootFolder() {
   var rootId = extractDriveId(CONFIG.ROOT_FOLDER_URL);
   if (!rootId) {
-    throw new Error('Invalid CONFIG.ROOT_FOLDER_URL: could not parse folder ID.');
+    throw new Error(
+      "Invalid CONFIG.ROOT_FOLDER_URL: could not parse folder ID.",
+    );
   }
   return DriveApp.getFolderById(rootId);
 }
@@ -159,12 +164,20 @@ function getOrCreateSubfolder(parentFolder, folderName) {
 }
 
 function setPublicViewAccess(target, label) {
-  if (!target || typeof target.setSharing !== 'function') return false;
+  if (!target || typeof target.setSharing !== "function") return false;
   try {
-    target.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    target.setSharing(
+      DriveApp.Access.ANYONE_WITH_LINK,
+      DriveApp.Permission.VIEW,
+    );
     return true;
   } catch (err) {
-    Logger.log('Warning: could not set ANYONE_WITH_LINK VIEW on ' + (label || 'item') + ': ' + err);
+    Logger.log(
+      "Warning: could not set ANYONE_WITH_LINK VIEW on " +
+        (label || "item") +
+        ": " +
+        err,
+    );
     return false;
   }
 }
@@ -192,12 +205,24 @@ function getOrCreateSenderFolders(organizedRoot, senderName) {
     senderFolder = organizedRoot.createFolder(displayName);
   }
 
-  var geotaggedFolder = getOrCreateSubfolder(senderFolder, CONFIG.SENDER_GEOTAGGED_SUBFOLDER);
-  var screenshotsFolder = getOrCreateSubfolder(senderFolder, CONFIG.SENDER_SCREENSHOTS_SUBFOLDER);
+  var geotaggedFolder = getOrCreateSubfolder(
+    senderFolder,
+    CONFIG.SENDER_GEOTAGGED_SUBFOLDER,
+  );
+  var screenshotsFolder = getOrCreateSubfolder(
+    senderFolder,
+    CONFIG.SENDER_SCREENSHOTS_SUBFOLDER,
+  );
 
   setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
-  setPublicViewAccess(geotaggedFolder, 'geotagged folder for "' + displayName + '"');
-  setPublicViewAccess(screenshotsFolder, 'screenshots folder for "' + displayName + '"');
+  setPublicViewAccess(
+    geotaggedFolder,
+    'geotagged folder for "' + displayName + '"',
+  );
+  setPublicViewAccess(
+    screenshotsFolder,
+    'screenshots folder for "' + displayName + '"',
+  );
 
   return {
     senderFolder: senderFolder,
@@ -210,7 +235,9 @@ function findColumnIndex(headers, keywords) {
   for (var k = 0; k < keywords.length; k++) {
     var kw = String(keywords[k]).toLowerCase();
     for (var c = 0; c < headers.length; c++) {
-      var h = String(headers[c] || '').toLowerCase().trim();
+      var h = String(headers[c] || "")
+        .toLowerCase()
+        .trim();
       if (h && h.indexOf(kw) !== -1) {
         return c;
       }
@@ -222,7 +249,9 @@ function findColumnIndex(headers, keywords) {
 function getFormSheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) {
-    throw new Error('No active spreadsheet found. Open this script from the Form Responses Google Sheet.');
+    throw new Error(
+      "No active spreadsheet found. Open this script from the Form Responses Google Sheet.",
+    );
   }
   if (CONFIG.FORM_SHEET_NAME) {
     var named = ss.getSheetByName(CONFIG.FORM_SHEET_NAME);
@@ -250,35 +279,35 @@ function placeFileInSenderFolder(fileId, targetFolder) {
   if (!fileId) return false;
   try {
     var file = DriveApp.getFileById(fileId);
-    setPublicViewAccess(file, 'file ' + fileId);
+    setPublicViewAccess(file, "file " + fileId);
 
     if (folderContainsFile(targetFolder, fileId)) {
       return true;
     }
     try {
       file.moveTo(targetFolder);
-      setPublicViewAccess(file, 'moved file ' + fileId);
+      setPublicViewAccess(file, "moved file " + fileId);
       return true;
     } catch (moveErr) {
-      if (typeof targetFolder.createShortcut === 'function') {
+      if (typeof targetFolder.createShortcut === "function") {
         var shortcut = targetFolder.createShortcut(fileId);
-        setPublicViewAccess(shortcut, 'shortcut for ' + fileId);
+        setPublicViewAccess(shortcut, "shortcut for " + fileId);
         return true;
       }
-      Logger.log('Could not move or shortcut file ' + fileId + ': ' + moveErr);
+      Logger.log("Could not move or shortcut file " + fileId + ": " + moveErr);
       return false;
     }
   } catch (err) {
-    Logger.log('Skipping fileId ' + fileId + ': ' + err);
+    Logger.log("Skipping fileId " + fileId + ": " + err);
     return false;
   }
 }
 
 function processFormRow(organizedRoot, columnMap, rowValues) {
-  var senderRaw = columnMap.sender >= 0 ? rowValues[columnMap.sender] : '';
+  var senderRaw = columnMap.sender >= 0 ? rowValues[columnMap.sender] : "";
   var senderName = sanitizeFolderName(senderRaw);
-  var geoCell = columnMap.geotagged >= 0 ? rowValues[columnMap.geotagged] : '';
-  var ssCell = columnMap.screenshot >= 0 ? rowValues[columnMap.screenshot] : '';
+  var geoCell = columnMap.geotagged >= 0 ? rowValues[columnMap.geotagged] : "";
+  var ssCell = columnMap.screenshot >= 0 ? rowValues[columnMap.screenshot] : "";
 
   var geoIds = extractDriveFileIds(geoCell);
   var ssIds = extractDriveFileIds(ssCell);
@@ -308,7 +337,72 @@ function resolveColumnMap(headers) {
     geotagged: findColumnIndex(headers, CONFIG.GEOTAGGED_HEADER_KEYWORDS),
     screenshot: findColumnIndex(headers, CONFIG.SCREENSHOT_HEADER_KEYWORDS),
     timestamp: findColumnIndex(headers, CONFIG.TIMESTAMP_HEADER_KEYWORDS),
+    email: findColumnIndex(headers, CONFIG.EMAIL_HEADER_KEYWORDS),
+    inspector: findColumnIndex(headers, CONFIG.INSPECTOR_HEADER_KEYWORDS),
   };
+}
+
+function cleanOptionalText(value) {
+  var text = String(value == null ? "" : value).trim();
+  return text ? text : null;
+}
+
+/**
+ * Fallback parser for Google Forms uploaded filenames (`... - <Name>.ext` or `Inspector-<Name>`).
+ */
+function extractInspectorFromFilename(filename) {
+  var raw = String(filename || "").trim();
+  if (!raw) return null;
+
+  var base = raw.replace(/\.[^.]+$/, "").trim();
+  var tagged = base.match(/(?:^|[\s_-])inspector[-_\s]+(.+)$/i);
+  if (tagged && tagged[1]) {
+    var parsedTag = tagged[1].replace(/\s+/g, " ").trim();
+    if (parsedTag) return parsedTag;
+  }
+
+  var sepIdx = base.lastIndexOf(" - ");
+  if (sepIdx > -1) {
+    var candidate = base.slice(sepIdx + 3).replace(/\s+/g, " ").trim();
+    if (candidate && !/^\d+$/.test(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function buildFileMetaById() {
+  var map = {};
+  try {
+    var sheet = getFormSheet();
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) return map;
+
+    var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var col = resolveColumnMap(values[0]);
+
+    for (var r = 1; r < values.length; r++) {
+      var row = values[r];
+      var inspectorEmail = col.email >= 0 ? cleanOptionalText(row[col.email]) : null;
+      var inspectorName = col.inspector >= 0 ? cleanOptionalText(row[col.inspector]) : null;
+      if (!inspectorEmail && !inspectorName) continue;
+
+      var geoIds = col.geotagged >= 0 ? extractDriveFileIds(row[col.geotagged]) : [];
+      var ssIds = col.screenshot >= 0 ? extractDriveFileIds(row[col.screenshot]) : [];
+      var allIds = geoIds.concat(ssIds);
+
+      for (var i = 0; i < allIds.length; i++) {
+        map[allIds[i]] = {
+          inspectorName: inspectorName,
+          inspectorEmail: inspectorEmail,
+        };
+      }
+    }
+  } catch (err) {
+    Logger.log("Warning: could not index sheet inspector/email metadata: " + err);
+  }
+  return map;
 }
 
 /**
@@ -324,11 +418,16 @@ function organizeBySender(e) {
   var sheet = e.range.getSheet();
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var columnMap = resolveColumnMap(headers);
-  var rowValues = sheet.getRange(e.range.getRow(), 1, 1, sheet.getLastColumn()).getValues()[0];
+  var rowValues = sheet
+    .getRange(e.range.getRow(), 1, 1, sheet.getLastColumn())
+    .getValues()[0];
 
   var rootFolder = getRootFolder();
-  var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
-  setPublicViewAccess(rootFolder, 'root folder');
+  var organizedRoot = getOrCreateSubfolder(
+    rootFolder,
+    CONFIG.ORGANIZED_PARENT_NAME,
+  );
+  setPublicViewAccess(rootFolder, "root folder");
   setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
   return processFormRow(organizedRoot, columnMap, rowValues);
 }
@@ -342,22 +441,31 @@ function organizeExistingFiles() {
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 1) {
-    Logger.log('No form submission rows found.');
+    Logger.log("No form submission rows found.");
     return 0;
   }
 
   var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   var columnMap = resolveColumnMap(values[0]);
   var rootFolder = getRootFolder();
-  var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
-  setPublicViewAccess(rootFolder, 'root folder');
+  var organizedRoot = getOrCreateSubfolder(
+    rootFolder,
+    CONFIG.ORGANIZED_PARENT_NAME,
+  );
+  setPublicViewAccess(rootFolder, "root folder");
   setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
 
   var processedCount = 0;
   for (var r = 1; r < values.length; r++) {
     processedCount += processFormRow(organizedRoot, columnMap, values[r]);
   }
-  Logger.log('Organized ' + processedCount + ' photo file(s) across ' + (values.length - 1) + ' row(s).');
+  Logger.log(
+    "Organized " +
+      processedCount +
+      " photo file(s) across " +
+      (values.length - 1) +
+      " row(s).",
+  );
   return processedCount;
 }
 
@@ -367,7 +475,7 @@ function organizeExistingFiles() {
  */
 function makeOrganizedPhotosPublic() {
   var rootFolder = getRootFolder();
-  setPublicViewAccess(rootFolder, 'root folder');
+  setPublicViewAccess(rootFolder, "root folder");
 
   var updatedFiles = 0;
   var updatedFolders = 0;
@@ -383,7 +491,10 @@ function makeOrganizedPhotosPublic() {
       var file = files.next();
       if (file.isTrashed()) continue;
       var target = file;
-      if (typeof file.getTargetId === 'function' && file.getMimeType() === 'application/vnd.google-apps.shortcut') {
+      if (
+        typeof file.getTargetId === "function" &&
+        file.getMimeType() === "application/vnd.google-apps.shortcut"
+      ) {
         try {
           var targetId = file.getTargetId();
           if (targetId) target = DriveApp.getFileById(targetId);
@@ -410,13 +521,22 @@ function makeOrganizedPhotosPublic() {
     shareFolderTree(organizedIter.next(), CONFIG.ORGANIZED_PARENT_NAME);
   }
 
-  Logger.log('Updated sharing on ' + updatedFolders + ' folder(s) and ' + updatedFiles + ' file(s).');
+  Logger.log(
+    "Updated sharing on " +
+      updatedFolders +
+      " folder(s) and " +
+      updatedFiles +
+      " file(s).",
+  );
   return { folders: updatedFolders, files: updatedFiles };
 }
 
-function serializeDriveFile(file) {
+function serializeDriveFile(file, fileMetaMap) {
   var resolvedFile = file;
-  if (typeof file.getTargetId === 'function' && file.getMimeType() === 'application/vnd.google-apps.shortcut') {
+  if (
+    typeof file.getTargetId === "function" &&
+    file.getMimeType() === "application/vnd.google-apps.shortcut"
+  ) {
     try {
       var targetId = file.getTargetId();
       if (targetId) {
@@ -428,20 +548,31 @@ function serializeDriveFile(file) {
   }
 
   var fileId = resolvedFile.getId();
+  var fileName = resolvedFile.getName();
   var created = resolvedFile.getDateCreated();
+  var sheetMeta = fileMetaMap && fileMetaMap[fileId] ? fileMetaMap[fileId] : null;
+  var inspectorName =
+    (sheetMeta && sheetMeta.inspectorName) ||
+    extractInspectorFromFilename(fileName) ||
+    null;
+  var inspectorEmail = (sheetMeta && sheetMeta.inspectorEmail) || null;
+
   return {
     id: fileId,
-    name: resolvedFile.getName(),
-    thumbnailUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800',
-    fullUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w2000',
-    lh3ThumbnailUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w800',
-    lh3FullUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w2000',
-    driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
+    name: fileName,
+    thumbnailUrl:
+      "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w800",
+    fullUrl: "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w2000",
+    lh3ThumbnailUrl: "https://lh3.googleusercontent.com/d/" + fileId + "=w800",
+    lh3FullUrl: "https://lh3.googleusercontent.com/d/" + fileId + "=w2000",
+    driveUrl: "https://drive.google.com/file/d/" + fileId + "/view",
     uploadedAt: created ? created.toISOString() : new Date().toISOString(),
+    inspectorName: inspectorName,
+    inspectorEmail: inspectorEmail,
   };
 }
 
-function collectFilesFromFolder(folder) {
+function collectFilesFromFolder(folder, fileMetaMap) {
   var items = [];
   if (!folder) return items;
 
@@ -449,7 +580,7 @@ function collectFilesFromFolder(folder) {
   while (files.hasNext()) {
     var file = files.next();
     if (file.isTrashed()) continue;
-    items.push(serializeDriveFile(file));
+    items.push(serializeDriveFile(file, fileMetaMap));
   }
 
   items.sort(function (a, b) {
@@ -458,13 +589,38 @@ function collectFilesFromFolder(folder) {
   return items;
 }
 
+function collectDeduplicatedInspectors(geotaggedPhotos, googleEarthScreenshots) {
+  var list = [];
+  var seen = {};
+  var combined = (geotaggedPhotos || []).concat(googleEarthScreenshots || []);
+
+  for (var i = 0; i < combined.length; i++) {
+    var item = combined[i];
+    var name = item && item.inspectorName ? String(item.inspectorName).trim() : null;
+    var email = item && item.inspectorEmail ? String(item.inspectorEmail).trim() : null;
+    if (!name && !email) continue;
+
+    var key = String(name || "").toLowerCase() + "|" + String(email || "").toLowerCase();
+    if (seen[key]) continue;
+    seen[key] = true;
+    list.push({
+      name: name,
+      email: email,
+    });
+  }
+  return list;
+}
+
 /**
  * Web App GET endpoint returning CORS-friendly JSON grouped by sender.
  */
 function doGet(e) {
   try {
     var rootFolder = getRootFolder();
-    var organizedIter = rootFolder.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
+    var fileMetaMap = buildFileMetaById();
+    var organizedIter = rootFolder.getFoldersByName(
+      CONFIG.ORGANIZED_PARENT_NAME,
+    );
     var senders = [];
 
     if (organizedIter.hasNext()) {
@@ -476,12 +632,21 @@ function doGet(e) {
         if (senderFolder.isTrashed()) continue;
 
         var senderName = senderFolder.getName();
-        var geoIter = senderFolder.getFoldersByName(CONFIG.SENDER_GEOTAGGED_SUBFOLDER);
-        var ssIter = senderFolder.getFoldersByName(CONFIG.SENDER_SCREENSHOTS_SUBFOLDER);
+        var geoIter = senderFolder.getFoldersByName(
+          CONFIG.SENDER_GEOTAGGED_SUBFOLDER,
+        );
+        var ssIter = senderFolder.getFoldersByName(
+          CONFIG.SENDER_SCREENSHOTS_SUBFOLDER,
+        );
 
-        var geotaggedPhotos = geoIter.hasNext() ? collectFilesFromFolder(geoIter.next()) : [];
-        var googleEarthScreenshots = ssIter.hasNext() ? collectFilesFromFolder(ssIter.next()) : [];
-        var totalPhotos = geotaggedPhotos.length + googleEarthScreenshots.length;
+        var geotaggedPhotos = geoIter.hasNext()
+          ? collectFilesFromFolder(geoIter.next(), fileMetaMap)
+          : [];
+        var googleEarthScreenshots = ssIter.hasNext()
+          ? collectFilesFromFolder(ssIter.next(), fileMetaMap)
+          : [];
+        var totalPhotos =
+          geotaggedPhotos.length + googleEarthScreenshots.length;
 
         if (totalPhotos === 0) continue;
 
@@ -489,6 +654,10 @@ function doGet(e) {
           senderName: senderName,
           normalizedName: normalizeName(senderName),
           totalPhotos: totalPhotos,
+          inspectors: collectDeduplicatedInspectors(
+            geotaggedPhotos,
+            googleEarthScreenshots,
+          ),
           geotaggedPhotos: geotaggedPhotos,
           googleEarthScreenshots: googleEarthScreenshots,
         });
@@ -504,19 +673,17 @@ function doGet(e) {
       senders: senders,
     };
 
-    return ContentService
-      .createTextOutput(JSON.stringify(payload))
-      .setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
+      ContentService.MimeType.JSON,
+    );
   } catch (err) {
-    return ContentService
-      .createTextOutput(
-        JSON.stringify({
-          error: err && err.message ? err.message : 'Failed to read Drive photos.',
-          updatedAt: new Date().toISOString(),
-          senders: [],
-        })
-      )
-      .setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(
+      JSON.stringify({
+        error:
+          err && err.message ? err.message : "Failed to read Drive photos.",
+        updatedAt: new Date().toISOString(),
+        senders: [],
+      }),
+    ).setMimeType(ContentService.MimeType.JSON);
   }
 }
-

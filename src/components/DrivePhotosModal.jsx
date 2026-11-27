@@ -120,6 +120,14 @@ function PhotoThumbCard({ photo, categoryLabel, onOpen }) {
         >
           {photo.name}
         </span>
+        {(photo.inspectorName || photo.inspectorEmail) && (
+          <span
+            title={[photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ')}
+            className="truncate text-[11px] font-medium text-[var(--harvest-muted)]"
+          >
+            {photo.inspectorName || photo.inspectorEmail}
+          </span>
+        )}
         {photo.uploadedAt && (
           <span className="text-[11px] tabular-nums text-[var(--harvest-muted)]">
             {formatPhotoDate(photo.uploadedAt)}
@@ -190,6 +198,11 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
             {photo.name}
             {photo.uploadedAt ? ` · ${formatPhotoDate(photo.uploadedAt)}` : ''}
           </p>
+          {(photo.inspectorName || photo.inspectorEmail) && (
+            <p className="mt-0.5 truncate text-[11px] text-slate-400">
+              Inspector: {[photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ')}
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -342,11 +355,20 @@ export default function DrivePhotosModal({
         ? unmatchedSenders
         : allSenders;
 
-    const q = normalizeSenderName(searchQuery);
-    if (!q) return base;
-    return base.filter((s) =>
-      normalizeSenderName(s.senderName).includes(q)
-    );
+    const rawQuery = String(searchQuery || '').trim().toLowerCase();
+    const normQuery = normalizeSenderName(searchQuery);
+    if (!rawQuery) return base;
+    return base.filter((s) => {
+      if (normalizeSenderName(s.senderName).includes(normQuery)) return true;
+      if (Array.isArray(s.inspectors)) {
+        return s.inspectors.some(
+          (ins) =>
+            (ins.name && normalizeSenderName(ins.name).includes(normQuery)) ||
+            (ins.email && ins.email.toLowerCase().includes(rawQuery))
+        );
+      }
+      return false;
+    });
   }, [filterMode, matchedSenders, unmatchedSenders, allSenders, searchQuery]);
 
   const selectedSender = useMemo(() => {
@@ -405,10 +427,13 @@ export default function DrivePhotosModal({
           <div className="truncate text-xs font-bold" title={sender.senderName}>
             {sender.senderName}
           </div>
-          <div className="mt-0.5 text-[11px] text-[var(--harvest-muted)]">
+          <div className="mt-0.5 truncate text-[11px] text-[var(--harvest-muted)]">
             {sender.isMatched
               ? `${sender.matchedLots.length} registered lot${sender.matchedLots.length === 1 ? '' : 's'}`
               : 'Unmatched sender'}
+            {sender.inspectors?.length > 0 && (
+              <> · {sender.inspectors.map((i) => i.name || i.email).filter(Boolean).join(', ')}</>
+            )}
           </div>
         </div>
         <span className="shrink-0 rounded border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--harvest-ink)]">
@@ -541,8 +566,8 @@ export default function DrivePhotosModal({
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search sender..."
-                      aria-label="Search senders"
+                      placeholder="Search sender, inspector, email..."
+                      aria-label="Search senders, inspectors, or emails"
                       className="h-9 w-full rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] pl-8 pr-3 text-xs text-[var(--harvest-ink)] placeholder:text-[var(--harvest-muted)] focus:border-[var(--harvest-teal)] focus:outline-none"
                     />
                   </div>
@@ -624,6 +649,23 @@ export default function DrivePhotosModal({
                         <p className="text-xs text-[var(--harvest-muted)]">
                           {selectedSender.geotaggedPhotos.length} geotagged · {selectedSender.googleEarthScreenshots.length} Google Earth screenshot{selectedSender.googleEarthScreenshots.length === 1 ? '' : 's'}
                         </p>
+                        {selectedSender.inspectors?.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {selectedSender.inspectors.map((ins, i) => (
+                              <span
+                                key={`${ins.name || ''}-${ins.email || ''}-${i}`}
+                                className="inline-flex items-center gap-1 rounded border border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-2 py-0.5 text-[11px] font-medium text-[var(--harvest-ink)]"
+                              >
+                                {ins.name && <span className="font-semibold">{ins.name}</span>}
+                                {ins.email && (
+                                  <span className="text-[var(--harvest-muted)]">
+                                    {ins.name ? `(${ins.email})` : ins.email}
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       {selectedSender.primaryLot && onLocateLot && (

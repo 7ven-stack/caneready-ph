@@ -23,12 +23,37 @@ export function normalizeSenderName(name) {
     .trim();
 }
 
+function extractInspectorFromFilename(filename) {
+  const raw = String(filename || '').trim();
+  if (!raw) return null;
+  const base = raw.replace(/\.[^.]+$/, '').trim();
+  const tagged = base.match(/(?:^|[\s_-])inspector[-_\s]+(.+)$/i);
+  if (tagged?.[1]) {
+    const parsed = tagged[1].replace(/\s+/g, ' ').trim();
+    if (parsed) return parsed;
+  }
+  const sepIdx = base.lastIndexOf(' - ');
+  if (sepIdx > -1) {
+    const candidate = base.slice(sepIdx + 3).replace(/\s+/g, ' ').trim();
+    if (candidate && !/^\d+$/.test(candidate)) return candidate;
+  }
+  return null;
+}
+
 function normalizePhotoItem(raw, category) {
   const id = String(raw?.id || '').trim();
   if (!id) return null;
+  const name = String(raw?.name || 'Untitled image').trim();
+  const inspectorName = raw?.inspectorName
+    ? String(raw.inspectorName).trim()
+    : extractInspectorFromFilename(name);
+  const inspectorEmail = raw?.inspectorEmail
+    ? String(raw.inspectorEmail).trim()
+    : null;
+
   return {
     id,
-    name: String(raw?.name || 'Untitled image').trim(),
+    name,
     thumbnailUrl: String(
       raw?.thumbnailUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w800`
     ),
@@ -45,6 +70,8 @@ function normalizePhotoItem(raw, category) {
       raw?.driveUrl || `https://drive.google.com/file/d/${id}/view`
     ),
     uploadedAt: raw?.uploadedAt ? String(raw.uploadedAt) : '',
+    inspectorName: inspectorName || null,
+    inspectorEmail: inspectorEmail || null,
     category,
   };
 }
@@ -93,10 +120,31 @@ function normalizePayload(data) {
         .map((item) => normalizePhotoItem(item, 'screenshot'))
         .filter(Boolean);
 
+      const inspectorMap = new Map();
+      const rawInspectors = Array.isArray(sender?.inspectors) ? sender.inspectors : [];
+      for (let k = 0; k < rawInspectors.length; k += 1) {
+        const entry = rawInspectors[k];
+        const iName = entry?.name ? String(entry.name).trim() : null;
+        const iEmail = entry?.email ? String(entry.email).trim() : null;
+        if (!iName && !iEmail) continue;
+        const key = `${(iName || '').toLowerCase()}|${(iEmail || '').toLowerCase()}`;
+        if (!inspectorMap.has(key)) inspectorMap.set(key, { name: iName, email: iEmail });
+      }
+      const allPhotos = [...geotaggedPhotos, ...googleEarthScreenshots];
+      for (let k = 0; k < allPhotos.length; k += 1) {
+        const p = allPhotos[k];
+        if (!p.inspectorName && !p.inspectorEmail) continue;
+        const key = `${(p.inspectorName || '').toLowerCase()}|${(p.inspectorEmail || '').toLowerCase()}`;
+        if (!inspectorMap.has(key)) {
+          inspectorMap.set(key, { name: p.inspectorName, email: p.inspectorEmail });
+        }
+      }
+
       return {
         senderName,
         normalizedName,
         totalPhotos: geotaggedPhotos.length + googleEarthScreenshots.length,
+        inspectors: Array.from(inspectorMap.values()),
         geotaggedPhotos,
         googleEarthScreenshots,
       };
