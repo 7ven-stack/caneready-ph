@@ -26,19 +26,69 @@
  *    - Who has access: "Anyone"
  *    - Copy the Web App URL (`https://script.google.com/macros/s/.../exec`)
  *      and set it as `VITE_DRIVE_PHOTOS_API_URL` in your app `.env`.
+ * RSSI uses the same deployment with `?source=rssi`. Run
+ * `organizeExistingRssiFiles()` for RSSI backfill and `makeRssiPhotosPublic()`
+ * to enable link viewing. The same submit handler can be installed on either Sheet.
  */
 
 var CONFIG = {
-  SPREADSHEET_URL:
-    "https://docs.google.com/spreadsheets/d/1JDTrMIXAzA3eBJaJerudn_ZiUgNVNqlxotnVR_Ja9SA/edit",
-
-  // Parent of both Form upload folders, used by the read-only API scan
-  RESPONSE_FOLDER_URL:
-    "https://drive.google.com/drive/folders/1m2VsNoFKSkBz2GQ7J5PwrYX_1aspQJaWefXVzG0W-SCsncQ8f9HfGFBjOC-XmaPG9XYiGo-7",
-
-  // Existing geotagged upload folder where the organizer writes sender folders
-  ROOT_FOLDER_URL:
-    "https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd",
+  DEFAULT_SOURCE: "harvest",
+  SOURCES: {
+    harvest: {
+      LABEL: "Harvest Schedule",
+      SPREADSHEET_URL:
+        "https://docs.google.com/spreadsheets/d/1JDTrMIXAzA3eBJaJerudn_ZiUgNVNqlxotnVR_Ja9SA/edit",
+      RESPONSE_FOLDER_URL:
+        "https://drive.google.com/drive/folders/1m2VsNoFKSkBz2GQ7J5PwrYX_1aspQJaWefXVzG0W-SCsncQ8f9HfGFBjOC-XmaPG9XYiGo-7",
+      // Preserve the existing sender folders in the Harvest geotagged upload folder.
+      ORGANIZER_FOLDER_URL:
+        "https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd",
+      SOURCE_FOLDERS: {
+        "GEOTAGGED PHOTOS (File responses)": "geotagged",
+        "Screenshot of the area plotted in Google Earth (File responses)": "screenshot",
+      },
+      SENDER_HEADER_KEYWORDS: [
+        "planter's name", "planter", "farm owner", "landowner", "owner",
+        "account name", "sender", "your name", "full name", "name",
+      ],
+      GEOTAGGED_HEADER_KEYWORDS: [
+        "geotagged", "field photo", "geotag", "actual photo", "cane photo", "site photo",
+      ],
+      SCREENSHOT_HEADER_KEYWORDS: [
+        "screenshot", "google earth", "plotted", "map image", "sketch",
+      ],
+      TIMESTAMP_HEADER_KEYWORDS: [
+        "timestamp", "date submitted", "submission date", "date of inspection", "date",
+      ],
+      EMAIL_HEADER_KEYWORDS: ["email address", "sender email", "submitted by email", "email"],
+      INSPECTOR_HEADER_KEYWORDS: [
+        "name of inspector", "inspector", "inspector name", "field inspector",
+        "enumerator", "submitted by", "uploaded by",
+      ],
+      INCLUDE_OTHER_UPLOADS: true,
+      SHARE_WHEN_ORGANIZING: true,
+    },
+    rssi: {
+      LABEL: "RSSI Inspection",
+      SPREADSHEET_URL:
+        "https://docs.google.com/spreadsheets/d/1aSGY06lOn3ps6ybrg_VHQcvPHUI7WuIBX7NO5OWB2JY/edit",
+      RESPONSE_FOLDER_URL:
+        "https://drive.google.com/drive/folders/1QE6aZE_EryDbr02DBDeFSYONEquiEswjmxA7hKJix_KGgzudMv_VCcnqi4ouXzsKnRHR2ZEQ",
+      FORM_SHEET_NAME: "Form Responses 1",
+      SOURCE_FOLDERS: {
+        "Geotagged Photos (File responses)": "geotagged",
+        "Field Condition Photos (File responses)": "geotagged",
+        "Field Entrance or Landmark (File responses)": "geotagged",
+        "Screenshot of the area plotted in Google Earth (File responses)": "screenshot",
+      },
+      SENDER_HEADER_KEYWORDS: ["Planter's Name"],
+      GEOTAGGED_HEADER_KEYWORDS: ["Geotagged Photos", "Field Condition Photos", "Field Entrance or Landmark"],
+      SCREENSHOT_HEADER_KEYWORDS: ["Screenshot of the area plotted in Google Earth"],
+      TIMESTAMP_HEADER_KEYWORDS: ["Timestamp", "Date of Inspection"],
+      EMAIL_HEADER_KEYWORDS: ["Email Address"],
+      INSPECTOR_HEADER_KEYWORDS: ["Field Evaluator"],
+    },
+  },
 
   // Parent folder created inside the root folder for sender subfolders
   ORGANIZED_PARENT_NAME: "Organized by Sender",
@@ -50,67 +100,8 @@ var CONFIG = {
   // Default fallback folder/sender name when a form row has blank planter/sender name
   UNSPECIFIED_SENDER_NAME: "Unspecified Planter",
 
-  // Existing form upload folders inside the root folder
-  GEOTAGGED_SOURCE_FOLDER: "GEOTAGGED PHOTOS (File responses)",
-  SCREENSHOTS_SOURCE_FOLDER:
-    "Screenshot of the area plotted in Google Earth (File responses)",
-
-  // Leave blank to auto-detect the Form Responses sheet, or specify the sheet name
-  FORM_SHEET_NAME: "",
-
   // Max runtime (ms) for organizeExistingFiles() before pausing safely (4.5 min)
   MAX_BACKFILL_RUNTIME_MS: 270000,
-
-  // Case-insensitive header keyword matches
-  SENDER_HEADER_KEYWORDS: [
-    "planter's name",
-    "planter",
-    "farm owner",
-    "landowner",
-    "owner",
-    "account name",
-    "sender",
-    "your name",
-    "full name",
-    "name",
-  ],
-  GEOTAGGED_HEADER_KEYWORDS: [
-    "geotagged",
-    "field photo",
-    "geotag",
-    "actual photo",
-    "cane photo",
-    "site photo",
-  ],
-  SCREENSHOT_HEADER_KEYWORDS: [
-    "screenshot",
-    "google earth",
-    "plotted",
-    "map image",
-    "sketch",
-  ],
-  TIMESTAMP_HEADER_KEYWORDS: [
-    "timestamp",
-    "date submitted",
-    "submission date",
-    "date of inspection",
-    "date",
-  ],
-  EMAIL_HEADER_KEYWORDS: [
-    "email address",
-    "sender email",
-    "submitted by email",
-    "email",
-  ],
-  INSPECTOR_HEADER_KEYWORDS: [
-    "name of inspector",
-    "inspector",
-    "inspector name",
-    "field inspector",
-    "enumerator",
-    "submitted by",
-    "uploaded by",
-  ],
 };
 
 /**
@@ -258,7 +249,7 @@ function extractInspectorFromFilename(filename) {
 }
 
 function getRootFolder(folderUrl) {
-  var rootId = extractDriveId(folderUrl || CONFIG.ROOT_FOLDER_URL);
+  var rootId = extractDriveId(folderUrl);
   if (!rootId) {
     throw new Error(
       "Could not parse the configured Drive folder ID.",
@@ -295,7 +286,7 @@ function setPublicViewAccess(target, label) {
  * Finds or creates a sender's folder inside `Organized by Sender`, matching
  * case-insensitively across normalized names.
  */
-function getOrCreateSenderFolders(organizedRoot, senderName, folderCache) {
+function getOrCreateSenderFolders(organizedRoot, senderName, folderCache, source) {
   var displayName = sanitizeFolderName(senderName);
   var targetNorm = normalizeName(displayName);
 
@@ -315,7 +306,9 @@ function getOrCreateSenderFolders(organizedRoot, senderName, folderCache) {
 
   if (!senderFolder) {
     senderFolder = organizedRoot.createFolder(displayName);
-    setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
+    if (source.SHARE_WHEN_ORGANIZING) {
+      setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
+    }
   }
 
   var geotaggedFolder = getOrCreateSubfolder(
@@ -386,8 +379,8 @@ function findAllColumnIndices(headers, keywords, excludeIndices) {
 /**
  * Resolves single metadata columns + ALL photo upload columns across the header row.
  */
-function resolveColumnMap(headers) {
-  var screenshotCols = findAllColumnIndices(headers, CONFIG.SCREENSHOT_HEADER_KEYWORDS);
+function resolveColumnMap(headers, source) {
+  var screenshotCols = findAllColumnIndices(headers, source.SCREENSHOT_HEADER_KEYWORDS);
   var screenshotSet = {};
   for (var i = 0; i < screenshotCols.length; i++) {
     screenshotSet[screenshotCols[i]] = true;
@@ -395,29 +388,29 @@ function resolveColumnMap(headers) {
 
   var geotaggedCols = findAllColumnIndices(
     headers,
-    CONFIG.GEOTAGGED_HEADER_KEYWORDS,
+    source.GEOTAGGED_HEADER_KEYWORDS,
     screenshotSet,
   );
   var photoColsSet = {};
   for (var s = 0; s < screenshotCols.length; s++) photoColsSet[screenshotCols[s]] = true;
   for (var g = 0; g < geotaggedCols.length; g++) photoColsSet[geotaggedCols[g]] = true;
 
-  var emailCol = findColumnIndex(headers, CONFIG.EMAIL_HEADER_KEYWORDS, photoColsSet);
-  var inspectorCol = findColumnIndex(headers, CONFIG.INSPECTOR_HEADER_KEYWORDS, photoColsSet);
+  var emailCol = findColumnIndex(headers, source.EMAIL_HEADER_KEYWORDS, photoColsSet);
+  var inspectorCol = findColumnIndex(headers, source.INSPECTOR_HEADER_KEYWORDS, photoColsSet);
 
   var senderExcluded = {};
   for (var key in photoColsSet) senderExcluded[key] = true;
   if (emailCol >= 0) senderExcluded[emailCol] = true;
   if (inspectorCol >= 0) senderExcluded[inspectorCol] = true;
 
-  var senderCol = findColumnIndex(headers, CONFIG.SENDER_HEADER_KEYWORDS, senderExcluded);
+  var senderCol = findColumnIndex(headers, source.SENDER_HEADER_KEYWORDS, senderExcluded);
   // Fallback if the form only has one name column shared with inspector/sender
   if (senderCol < 0) {
-    senderCol = findColumnIndex(headers, CONFIG.SENDER_HEADER_KEYWORDS, photoColsSet);
+    senderCol = findColumnIndex(headers, source.SENDER_HEADER_KEYWORDS, photoColsSet);
   }
 
   // Also allow additional sender/planter name columns in case earlier columns are blank on some rows
-  var allSenderCols = findAllColumnIndices(headers, CONFIG.SENDER_HEADER_KEYWORDS, senderExcluded);
+  var allSenderCols = findAllColumnIndices(headers, source.SENDER_HEADER_KEYWORDS, senderExcluded);
   if (senderCol >= 0) {
     allSenderCols = allSenderCols.filter(function (col) {
       return col !== senderCol;
@@ -432,7 +425,7 @@ function resolveColumnMap(headers) {
     geotaggedCols: geotaggedCols,
     screenshot: screenshotCols.length > 0 ? screenshotCols[0] : -1,
     screenshotCols: screenshotCols,
-    timestamp: findColumnIndex(headers, CONFIG.TIMESTAMP_HEADER_KEYWORDS, photoColsSet),
+    timestamp: findColumnIndex(headers, source.TIMESTAMP_HEADER_KEYWORDS, photoColsSet),
     inspectionDate: findColumnIndex(headers, ["date of inspection"], photoColsSet),
     email: emailCol,
     inspector: inspectorCol,
@@ -444,7 +437,7 @@ function resolveColumnMap(headers) {
  * file IDs from a single Form Responses row (including any unmatched column that
  * contains a `drive.google.com` link).
  */
-function parseFormRowData(headers, columnMap, rowValues) {
+function parseFormRowData(headers, columnMap, rowValues, source) {
   var senderRaw = "";
   if (columnMap.senderCols && columnMap.senderCols.length > 0) {
     for (var sc = 0; sc < columnMap.senderCols.length; sc++) {
@@ -513,8 +506,8 @@ function parseFormRowData(headers, columnMap, rowValues) {
     }
   }
 
-  // Scan any remaining columns for Drive file links so renamed/extra columns never drop photos
-  for (var c = 0; c < rowValues.length; c++) {
+  // Harvest also accepts legacy uploads in additional or renamed columns.
+  for (var c = 0; source.INCLUDE_OTHER_UPLOADS && c < rowValues.length; c++) {
     if (checkedCols[c]) continue;
     var cellVal = rowValues[c];
     if (cellVal == null || cellVal === "") continue;
@@ -527,7 +520,7 @@ function parseFormRowData(headers, columnMap, rowValues) {
     skippedUrls += parsedExtra.skipped;
     if (parsedExtra.ids.length === 0) continue;
 
-    var isScreenshotCol = headerMatchesAny(headers[c], CONFIG.SCREENSHOT_HEADER_KEYWORDS);
+    var isScreenshotCol = headerMatchesAny(headers[c], source.SCREENSHOT_HEADER_KEYWORDS);
     for (var ei = 0; ei < parsedExtra.ids.length; ei++) {
       var eid = parsedExtra.ids[ei];
       if (isScreenshotCol) {
@@ -553,10 +546,10 @@ function parseFormRowData(headers, columnMap, rowValues) {
   };
 }
 
-function sheetContainsDriveLinksOrHeaders(values) {
+function sheetContainsDriveLinksOrHeaders(values, source) {
   if (!values || values.length === 0) return false;
   var headers = values[0] || [];
-  var colMap = resolveColumnMap(headers);
+  var colMap = resolveColumnMap(headers, source);
   if (
     colMap.geotaggedCols.length > 0 ||
     colMap.screenshotCols.length > 0
@@ -580,11 +573,11 @@ function sheetContainsDriveLinksOrHeaders(values) {
   return false;
 }
 
-function getFormSpreadsheet() {
-  var sheetId = extractDriveId(CONFIG.SPREADSHEET_URL);
+function getFormSpreadsheet(source) {
+  var sheetId = extractDriveId(source.SPREADSHEET_URL);
   var openError = null;
-  if (CONFIG.SPREADSHEET_URL) {
-    if (!sheetId) throw new Error("Invalid CONFIG.SPREADSHEET_URL.");
+  if (source.SPREADSHEET_URL) {
+    if (!sheetId) throw new Error("Invalid source spreadsheet URL.");
     try {
       return SpreadsheetApp.openById(sheetId);
     } catch (err) {
@@ -601,14 +594,14 @@ function getFormSpreadsheet() {
 /**
  * Returns all response tabs, including archived tabs, with their values.
  */
-function getAllFormSheets() {
-  var ss = getFormSpreadsheet();
-  if (CONFIG.FORM_SHEET_NAME) {
-    var named = ss.getSheetByName(CONFIG.FORM_SHEET_NAME);
+function getAllFormSheets(source) {
+  var ss = getFormSpreadsheet(source);
+  if (source.FORM_SHEET_NAME) {
+    var named = ss.getSheetByName(source.FORM_SHEET_NAME);
     if (!named) throw new Error("Configured Form Responses tab was not found.");
     var nRow = named.getLastRow();
     var nCol = named.getLastColumn();
-    if (nRow < 2 || nCol < 1) return [];
+    if (nRow < 1 || nCol < 1) return [];
     return [
       {
         sheet: named,
@@ -626,7 +619,7 @@ function getAllFormSheets() {
     var lastCol = sh.getLastColumn();
     if (lastRow < 1 || lastCol < 1) continue;
     var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
-    if (/^form responses\b/i.test(sh.getName()) || sheetContainsDriveLinksOrHeaders(vals)) {
+    if (/^form responses\b/i.test(sh.getName()) || sheetContainsDriveLinksOrHeaders(vals, source)) {
       matched.push({
         sheet: sh,
         name: sh.getName(),
@@ -635,11 +628,6 @@ function getAllFormSheets() {
     }
   }
   return matched;
-}
-
-function getFormSheet() {
-  var all = getAllFormSheets();
-  return all.length > 0 ? all[0].sheet : getFormSpreadsheet().getSheets()[0];
 }
 
 function folderContainsFile(folder, fileId) {
@@ -706,7 +694,7 @@ function buildOrganizedFileIdSet(organizedRoot) {
  * Form sheet URL (moving preserves the exact FILE_ID; falls back to shortcut
  * if cross-owner permissions block moveTo).
  */
-function placeFileInSenderFolder(fileId, targetFolder, alreadyOrganizedSet) {
+function placeFileInSenderFolder(fileId, targetFolder, alreadyOrganizedSet, source) {
   if (!fileId) return false;
   if (alreadyOrganizedSet && alreadyOrganizedSet[fileId]) {
     return false;
@@ -717,7 +705,7 @@ function placeFileInSenderFolder(fileId, targetFolder, alreadyOrganizedSet) {
       return false;
     }
     var file = DriveApp.getFileById(fileId);
-    setPublicViewAccess(file, "file " + fileId);
+    if (source.SHARE_WHEN_ORGANIZING) setPublicViewAccess(file, "file " + fileId);
 
     try {
       file.moveTo(targetFolder);
@@ -726,7 +714,9 @@ function placeFileInSenderFolder(fileId, targetFolder, alreadyOrganizedSet) {
     } catch (moveErr) {
       if (typeof targetFolder.createShortcut === "function") {
         var shortcut = targetFolder.createShortcut(fileId);
-        setPublicViewAccess(shortcut, "shortcut for " + fileId);
+        if (source.SHARE_WHEN_ORGANIZING) {
+          setPublicViewAccess(shortcut, "shortcut for " + fileId);
+        }
         if (alreadyOrganizedSet) alreadyOrganizedSet[fileId] = true;
         return true;
       }
@@ -746,8 +736,9 @@ function processFormRow(
   rowValues,
   alreadyOrganizedSet,
   folderCache,
+  source,
 ) {
-  var rowData = parseFormRowData(headers, columnMap, rowValues);
+  var rowData = parseFormRowData(headers, columnMap, rowValues, source);
   if (rowData.geoIds.length === 0 && rowData.ssIds.length === 0) {
     return 0;
   }
@@ -776,6 +767,7 @@ function processFormRow(
     organizedRoot,
     rowData.senderName,
     folderCache,
+    source,
   );
   var count = 0;
 
@@ -785,6 +777,7 @@ function processFormRow(
         rowData.geoIds[i],
         folders.geotaggedFolder,
         alreadyOrganizedSet,
+        source,
       )
     ) {
       count += 1;
@@ -796,6 +789,7 @@ function processFormRow(
         rowData.ssIds[j],
         folders.screenshotsFolder,
         alreadyOrganizedSet,
+        source,
       )
     ) {
       count += 1;
@@ -813,13 +807,21 @@ function organizeBySender(e) {
   }
 
   var sheet = e.range.getSheet();
+  var sheetId = sheet.getParent().getId();
+  var sourceKey = Object.keys(CONFIG.SOURCES).find(function (key) {
+    return extractDriveId(CONFIG.SOURCES[key].SPREADSHEET_URL) === sheetId;
+  });
+  if (!sourceKey) return 0;
+  var source = CONFIG.SOURCES[sourceKey];
+  if (source.FORM_SHEET_NAME && source.FORM_SHEET_NAME !== sheet.getName()) return 0;
+
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  var columnMap = resolveColumnMap(headers);
+  var columnMap = resolveColumnMap(headers, source);
   var rowValues = sheet
     .getRange(e.range.getRow(), 1, 1, sheet.getLastColumn())
     .getValues()[0];
 
-  var rootFolder = getRootFolder();
+  var rootFolder = getRootFolder(source.ORGANIZER_FOLDER_URL || source.RESPONSE_FOLDER_URL);
   var organizedRoot = getOrCreateSubfolder(
     rootFolder,
     CONFIG.ORGANIZED_PARENT_NAME,
@@ -831,7 +833,16 @@ function organizeBySender(e) {
     rowValues,
     null,
     {},
+    source,
   );
+}
+
+function organizeExistingFiles() {
+  return organizeSourceFiles(CONFIG.SOURCES.harvest);
+}
+
+function organizeExistingRssiFiles() {
+  return organizeSourceFiles(CONFIG.SOURCES.rssi);
 }
 
 /**
@@ -839,21 +850,23 @@ function organizeBySender(e) {
  * skips files already inside `Organized by Sender`, and pauses cleanly before the
  * 6-minute execution limit so re-running finishes the remaining files.
  */
-function organizeExistingFiles() {
+function organizeSourceFiles(source) {
   var startTime = Date.now();
-  var sheetTabs = getAllFormSheets();
+  var sheetTabs = getAllFormSheets(source);
   if (sheetTabs.length === 0) {
     Logger.log("No form submission rows found across any spreadsheet tab.");
     return 0;
   }
 
-  var rootFolder = getRootFolder();
+  var rootFolder = getRootFolder(source.ORGANIZER_FOLDER_URL || source.RESPONSE_FOLDER_URL);
   var organizedRoot = getOrCreateSubfolder(
     rootFolder,
     CONFIG.ORGANIZED_PARENT_NAME,
   );
-  setPublicViewAccess(rootFolder, "root folder");
-  setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
+  if (source.SHARE_WHEN_ORGANIZING) {
+    setPublicViewAccess(rootFolder, "root folder");
+    setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
+  }
 
   var alreadyOrganizedSet = buildOrganizedFileIdSet(organizedRoot);
   var folderCache = {};
@@ -863,7 +876,7 @@ function organizeExistingFiles() {
   for (var t = 0; t < sheetTabs.length; t++) {
     var values = sheetTabs[t].values;
     var headers = values[0];
-    var columnMap = resolveColumnMap(headers);
+    var columnMap = resolveColumnMap(headers, source);
 
     for (var r = 1; r < values.length; r++) {
       if (Date.now() - startTime > CONFIG.MAX_BACKFILL_RUNTIME_MS) {
@@ -874,7 +887,7 @@ function organizeExistingFiles() {
             (r + 1) +
             " after organizing " +
             processedCount +
-            " new file(s). Re-run organizeExistingFiles() to continue.",
+            " new file(s). Re-run the backfill for " + source.LABEL + " to continue.",
         );
         return processedCount;
       }
@@ -886,6 +899,7 @@ function organizeExistingFiles() {
         values[r],
         alreadyOrganizedSet,
         folderCache,
+        source,
       );
     }
   }
@@ -907,9 +921,16 @@ function organizeExistingFiles() {
  * sender folders and sets `ANYONE_WITH_LINK` (`VIEW`) sharing on every file.
  */
 function makeOrganizedPhotosPublic() {
+  return makeSourcePhotosPublic(CONFIG.SOURCES.harvest);
+}
+
+function makeRssiPhotosPublic() {
+  return makeSourcePhotosPublic(CONFIG.SOURCES.rssi);
+}
+
+function makeSourcePhotosPublic(source) {
   var startTime = Date.now();
-  var rootFolder = getRootFolder();
-  setPublicViewAccess(rootFolder, "root folder");
+  var rootFolder = getRootFolder(source.ORGANIZER_FOLDER_URL || source.RESPONSE_FOLDER_URL);
 
   var updatedFiles = 0;
   var updatedFolders = 0;
@@ -990,7 +1011,7 @@ function buildPhotoObject(fileId, opts) {
  * filenames and creation dates without per-file `DriveApp.getFileById()` calls.
  * Also collects any folder files not listed in the Sheet so nothing is hidden.
  */
-function scanDriveFoldersFast() {
+function scanDriveFoldersFast(source) {
   var fileIndex = {}; // fileId -> { name, uploadedAt }
   var folderSenders = {}; // normSender -> { senderName, geoIds: [], ssIds: [] }
   var unlinkedGeoIds = [];
@@ -1049,7 +1070,8 @@ function scanDriveFoldersFast() {
   }
 
   try {
-    var rootFolder = getRootFolder(CONFIG.RESPONSE_FOLDER_URL);
+    var rootFolder = getRootFolder(source.RESPONSE_FOLDER_URL);
+    var organizerFolderId = extractDriveId(source.ORGANIZER_FOLDER_URL);
     // 1. Index any image/PDF files sitting directly in the root folder
     var rootFiles = rootFolder.getFiles();
     while (rootFiles.hasNext()) {
@@ -1082,14 +1104,15 @@ function scanDriveFoldersFast() {
         organizedRoots.push(sub);
         continue;
       }
-      if (subName === CONFIG.GEOTAGGED_SOURCE_FOLDER) {
+      if (organizerFolderId && sub.getId() === organizerFolderId) {
         var nestedRoots = sub.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
         while (nestedRoots.hasNext()) organizedRoots.push(nestedRoots.next());
       }
-      var isScreenshotSub =
-        subName === CONFIG.SCREENSHOTS_SOURCE_FOLDER ||
-        headerMatchesAny(subName, CONFIG.SCREENSHOT_HEADER_KEYWORDS);
-      indexSourceFolder(sub, isScreenshotSub);
+      if (Object.prototype.hasOwnProperty.call(source.SOURCE_FOLDERS, subName)) {
+        indexSourceFolder(sub, source.SOURCE_FOLDERS[subName] === "screenshot");
+      } else if (source.INCLUDE_OTHER_UPLOADS) {
+        indexSourceFolder(sub, headerMatchesAny(subName, source.SCREENSHOT_HEADER_KEYWORDS));
+      }
     }
 
     // 3. Scan Organized by Sender subfolders, including the existing nested location.
@@ -1187,6 +1210,13 @@ function collectDeduplicatedInspectors(geotaggedPhotos, googleEarthScreenshots) 
  * enriched with Drive folder metadata when available.
  */
 function doGet(e) {
+  var sourceKey = (e && e.parameter && e.parameter.source) || CONFIG.DEFAULT_SOURCE;
+  if (!Object.prototype.hasOwnProperty.call(CONFIG.SOURCES, sourceKey)) {
+    return ContentService.createTextOutput(JSON.stringify({
+      error: "Unknown photo source. Use 'harvest' or 'rssi'.",
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+  var source = CONFIG.SOURCES[sourceKey];
   var stats = {
     tabsScanned: 0,
     totalSheetRows: 0,
@@ -1199,7 +1229,7 @@ function doGet(e) {
     sheetError: null,
   };
   try {
-    var driveScan = scanDriveFoldersFast();
+    var driveScan = scanDriveFoldersFast(source);
     var fileIndex = driveScan.fileIndex;
     var folderSenders = driveScan.folderSenders;
     var unlinkedGeoIds = driveScan.unlinkedGeoIds || [];
@@ -1229,18 +1259,18 @@ function doGet(e) {
 
     // 1. Primary source of truth: read every row across ALL Form Response tabs in the Google Sheet
     try {
-      var sheetTabs = getAllFormSheets();
+      var sheetTabs = getAllFormSheets(source);
       stats.tabsScanned = sheetTabs.length;
       if (sheetTabs.length === 0) throw new Error("No Form Responses tabs found.");
 
       for (var t = 0; t < sheetTabs.length; t++) {
         var values = sheetTabs[t].values;
         var headers = values[0];
-        var columnMap = resolveColumnMap(headers);
+        var columnMap = resolveColumnMap(headers, source);
         stats.totalSheetRows += values.length - 1;
 
         for (var r = 1; r < values.length; r++) {
-          var rowData = parseFormRowData(headers, columnMap, values[r]);
+          var rowData = parseFormRowData(headers, columnMap, values[r], source);
           stats.skippedUrls += rowData.skippedUrls;
 
           if (rowData.geoIds.length === 0 && rowData.ssIds.length === 0) {
@@ -1404,6 +1434,8 @@ function doGet(e) {
     });
 
     var payload = {
+      source: sourceKey,
+      sourceLabel: source.LABEL,
       updatedAt: new Date().toISOString(),
       stats: stats,
       senders: senders,
@@ -1415,6 +1447,8 @@ function doGet(e) {
   } catch (err) {
     return ContentService.createTextOutput(
       JSON.stringify({
+        source: sourceKey,
+        sourceLabel: source.LABEL,
         error:
           err && err.message ? err.message : "Failed to read Drive photos.",
         updatedAt: new Date().toISOString(),

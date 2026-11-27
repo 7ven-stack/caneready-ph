@@ -1,13 +1,21 @@
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_KEY_PREFIX = 'caneready_drive_photos_v2:';
+const memoryCache = new Map();
 
-let memoryCache = null;
+export const DRIVE_PHOTO_SOURCES = {
+  harvest: 'Harvest Schedule',
+  rssi: 'RSSI Inspection',
+};
 
-export function getDrivePhotosApiUrl() {
-  return String(import.meta.env.VITE_DRIVE_PHOTOS_API_URL || '').trim();
+export function getDrivePhotosApiUrl(source = 'harvest') {
+  const sharedUrl = String(import.meta.env.VITE_DRIVE_PHOTOS_API_URL || '').trim();
+  return source === 'rssi'
+    ? String(import.meta.env.VITE_RSSI_DRIVE_PHOTOS_API_URL || '').trim() || sharedUrl
+    : sharedUrl;
 }
 
-export function isDrivePhotosConfigured() {
-  return Boolean(getDrivePhotosApiUrl());
+export function isDrivePhotosConfigured(source = 'harvest') {
+  return Boolean(getDrivePhotosApiUrl(source));
 }
 
 /**
@@ -50,6 +58,16 @@ function extractInspectorFromFilename(filename) {
   return null;
 }
 
+function getDefaultPhotoUrls(id) {
+  return {
+    thumbnailUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w800`,
+    fullUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w2000`,
+    lh3ThumbnailUrl: `https://lh3.googleusercontent.com/d/${id}=w800`,
+    lh3FullUrl: `https://lh3.googleusercontent.com/d/${id}=w2000`,
+    driveUrl: `https://drive.google.com/file/d/${id}/view`,
+  };
+}
+
 function normalizePhotoItem(raw, category) {
   const id = String(raw?.id || '').trim();
   if (!id) return null;
@@ -63,25 +81,15 @@ function normalizePhotoItem(raw, category) {
   const uploadedAt = raw?.uploadedAt ? String(raw.uploadedAt) : '';
   const parsedMs = uploadedAt ? Date.parse(uploadedAt) : NaN;
   const uploadedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+  const urls = getDefaultPhotoUrls(id);
+  for (const key of Object.keys(urls)) {
+    if (raw[key]) urls[key] = String(raw[key]);
+  }
 
   return {
     id,
     name,
-    thumbnailUrl: String(
-      raw?.thumbnailUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w800`
-    ),
-    fullUrl: String(
-      raw?.fullUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w2000`
-    ),
-    lh3ThumbnailUrl: String(
-      raw?.lh3ThumbnailUrl || `https://lh3.googleusercontent.com/d/${id}=w800`
-    ),
-    lh3FullUrl: String(
-      raw?.lh3FullUrl || `https://lh3.googleusercontent.com/d/${id}=w2000`
-    ),
-    driveUrl: String(
-      raw?.driveUrl || `https://drive.google.com/file/d/${id}/view`
-    ),
+    ...urls,
     uploadedAt,
     uploadedMs,
     inspectorName: inspectorName || null,
@@ -206,34 +214,100 @@ function normalizePayload(data) {
   };
 }
 
-function readCachedPayload() {
-  if (memoryCache && Date.now() - memoryCache.savedAt < CACHE_TTL_MS) {
-    return memoryCache.payload;
+function isFreshCacheEntry(entry, apiUrl) {
+  return entry?.apiUrl === apiUrl && Date.now() - entry.savedAt < CACHE_TTL_MS;
+}
+
+async function readCachedPayload(source, apiUrl) {
+  const inMemory = memoryCache.get(source);
+  if (isFreshCacheEntry(inMemory, apiUrl)) return inMemory;
+  try {
+    const stored = window.sessionStorage.getItem(CACHE_KEY_PREFIX + source);
+    if (!stored) return null;
+    let serialized = stored;
+    if (stored.startsWith('gzip:')) {
+      const bytes = Uint8Array.from(atob(stored.slice(5)), (character) => character.charCodeAt(0));
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      serialized = await new Response(stream).text();
+    }
+    const entry = JSON.parse(serialized);
+    if (isFreshCacheEntry(entry, apiUrl) && entry.payload?.source === source) {
+      return { ...entry, payload: { ...entry.payload, ...normalizePayload(entry.payload) } };
+    }
+  } catch {
+    // Session storage and compression availability vary by browser.
   }
   return null;
 }
 
-export function clearDrivePhotosCache() {
-  memoryCache = null;
+function photoForSessionCache(photo) {
+  const { id, name, uploadedAt, inspectorName, inspectorEmail } = photo;
+  const compact = { id, name, uploadedAt, inspectorName, inspectorEmail };
+  const defaultUrls = getDefaultPhotoUrls(id);
+  for (const key of Object.keys(defaultUrls)) {
+    if (photo[key] !== defaultUrls[key]) compact[key] = photo[key];
+  }
+  return compact;
+}
+
+async function persistCacheEntry(source, entry) {
+  try {
+    const senders = entry.payload.senders.map((sender) => ({
+      ...sender,
+      geotaggedPhotos: sender.geotaggedPhotos.map(photoForSessionCache),
+      googleEarthScreenshots: sender.googleEarthScreenshots.map(photoForSessionCache),
+    }));
+    let serialized = JSON.stringify({ ...entry, payload: { ...entry.payload, senders } });
+    // The inspection form can exceed sessionStorage quota without compression.
+    if (serialized.length > 500_000 && typeof CompressionStream === 'function') {
+      const stream = new Blob([serialized]).stream().pipeThrough(new CompressionStream('gzip'));
+      const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      const chunks = [];
+      for (let offset = 0; offset < bytes.length; offset += 32_768) {
+        chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 32_768)));
+      }
+      serialized = 'gzip:' + btoa(chunks.join(''));
+    }
+    if (memoryCache.get(source) === entry) {
+      window.sessionStorage.setItem(CACHE_KEY_PREFIX + source, serialized);
+    }
+  } catch {
+    // Keep the in-memory entry when the session cache is unavailable or full.
+  }
+}
+
+export function clearDrivePhotosCache(source) {
+  for (const key of source ? [source] : Object.keys(DRIVE_PHOTO_SOURCES)) {
+    memoryCache.delete(key);
+    try {
+      window.sessionStorage.removeItem(CACHE_KEY_PREFIX + key);
+    } catch {
+      // Storage can be unavailable.
+    }
+  }
 }
 
 /**
  * Fetches Drive photos grouped by sender from the configured Apps Script endpoint.
  */
-export async function fetchDrivePhotos({ forceRefresh = false, signal } = {}) {
-  const apiUrl = getDrivePhotosApiUrl();
+export async function fetchDrivePhotos({ source = 'harvest', forceRefresh = false, signal } = {}) {
+  const apiUrl = getDrivePhotosApiUrl(source);
   if (!apiUrl) {
-    return { configured: false, updatedAt: null, senders: [] };
+    return { configured: false, source, updatedAt: null, senders: [] };
   }
 
   if (!forceRefresh) {
-    const cached = readCachedPayload();
+    const cached = await readCachedPayload(source, apiUrl);
+    signal?.throwIfAborted();
     if (cached) {
-      return { configured: true, ...cached };
+      memoryCache.set(source, cached);
+      return cached.payload;
     }
   }
 
-  const response = await fetch(apiUrl, {
+  const requestUrl = new URL(apiUrl, globalThis.location?.href);
+  requestUrl.searchParams.set('source', source);
+  const response = await fetch(requestUrl.href, {
     method: 'GET',
     cache: 'no-store',
     signal,
@@ -247,12 +321,28 @@ export async function fetchDrivePhotos({ forceRefresh = false, signal } = {}) {
   if (json?.error) {
     throw new Error(String(json.error));
   }
+  if (json?.source !== source && (source !== 'harvest' || json?.source != null)) {
+    throw new Error(`The Drive endpoint did not return ${DRIVE_PHOTO_SOURCES[source]}. Check the Apps Script deployment.`);
+  }
+  if (!Array.isArray(json?.senders)) {
+    throw new Error('The Drive endpoint did not return a photo list.');
+  }
 
-  const payload = normalizePayload(json);
-  memoryCache = payload.stats?.tabsScanned > 0 && !payload.stats.sheetError
-    ? { savedAt: Date.now(), payload }
-    : null;
-  return { configured: true, ...payload };
+  signal?.throwIfAborted();
+  const payload = {
+    configured: true,
+    source,
+    sourceLabel: json.sourceLabel || DRIVE_PHOTO_SOURCES[source],
+    ...normalizePayload(json),
+  };
+  if (payload.stats?.tabsScanned > 0 && !payload.stats.sheetError) {
+    const entry = { apiUrl, savedAt: Date.now(), payload };
+    memoryCache.set(source, entry);
+    void persistCacheEntry(source, entry);
+  } else {
+    clearDrivePhotosCache(source);
+  }
+  return payload;
 }
 
 /**

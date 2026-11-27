@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import DrivePhotoSourceControls from './DrivePhotoSourceControls.jsx';
 import {
   X,
-  RefreshCw,
   Search,
   MapPin,
   ExternalLink,
@@ -172,7 +172,7 @@ function PhotoThumbCard({ photo, categoryLabel, onOpen }) {
   );
 }
 
-function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
+function PhotoLightbox({ photos, index, senderName, fieldPhotoLabel, onClose, onNavigate }) {
   const closeBtnRef = useRef(null);
   const photo = photos[index];
 
@@ -200,7 +200,7 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
   const categoryLabel =
     photo.category === 'screenshot'
       ? 'Google Earth Screenshot'
-      : 'Geotagged Photo';
+      : fieldPhotoLabel;
 
   const lightboxContent = (
     <div
@@ -337,6 +337,8 @@ export default function DrivePhotosModal({
   onLocateLot,
 }) {
   const {
+    activeSource,
+    setActiveSource,
     configured,
     isLoading,
     error,
@@ -356,6 +358,23 @@ export default function DrivePhotosModal({
   const [categoryTab, setCategoryTab] = useState('geotagged'); // 'geotagged' | 'screenshot'
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
   const closeBtnRef = useRef(null);
+  const fieldPhotoLabel = activeSource === 'rssi' ? 'Field Photo' : 'Geotagged Photo';
+  const sourceHasScreenshots = useMemo(
+    () => allSenders.some((sender) => sender.googleEarthScreenshots.length > 0),
+    [allSenders]
+  );
+
+  function handleSourceChange(source) {
+    if (source === activeSource) return;
+    setSelectedSenderKey('');
+    setCategoryTab('geotagged');
+    setLightboxState(null);
+    setFilterMode('all');
+    setSearchQuery('');
+    setDatePreset('all');
+    setCustomDate('');
+    setActiveSource(source);
+  }
 
   useEffect(() => {
     if (!isOpen) {
@@ -595,7 +614,7 @@ export default function DrivePhotosModal({
           className="flex h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl"
         >
           {/* Top bar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-4 py-3">
+          <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-track)] text-[var(--harvest-teal)]">
                 <Images className="h-4 w-4" aria-hidden="true" />
@@ -617,31 +636,11 @@ export default function DrivePhotosModal({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {configured && (
-                <button
-                  type="button"
-                  onClick={() => void refresh()}
-                  disabled={isLoading}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 text-xs font-semibold text-[var(--harvest-ink)] transition-colors hover:bg-[var(--harvest-track)] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-                >
-                  <RefreshCw
-                    className={'h-3.5 w-3.5 ' + (isLoading ? 'animate-spin' : '')}
-                    aria-hidden="true"
-                  />
-                  <span>Refresh</span>
-                </button>
-              )}
-              <button
-                ref={closeBtnRef}
-                type="button"
-                onClick={onClose}
-                aria-label="Close Drive photos"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] transition-colors hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+            <DrivePhotoSourceControls
+              activeSource={activeSource} onSourceChange={handleSourceChange}
+              configured={configured} isLoading={isLoading} refresh={refresh}
+              onClose={onClose} closeBtnRef={closeBtnRef}
+            />
           </div>
 
           {configured && updatedAt && !error && (stats?.sheetError || !stats) && (
@@ -699,7 +698,7 @@ export default function DrivePhotosModal({
               <p className="text-sm font-bold">No field photos found</p>
             </div>
           ) : (
-            <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] overflow-hidden">
+            <div key={activeSource} className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] overflow-hidden">
               {/* Left pane: Sender browser */}
               <aside className="flex min-h-0 flex-col border-b md:border-b-0 md:border-r border-[var(--harvest-divider)] bg-[var(--harvest-canvas)]/40 max-h-[38dvh] md:max-h-none">
                 <div className="shrink-0 space-y-2 border-b border-[var(--harvest-divider)] p-3">
@@ -851,7 +850,8 @@ export default function DrivePhotosModal({
                           {selectedSender.senderName}
                         </h3>
                         <p className="text-xs text-[var(--harvest-muted)]">
-                          {selectedSender.geotaggedPhotos.length} geotagged · {selectedSender.googleEarthScreenshots.length} Google Earth screenshot{selectedSender.googleEarthScreenshots.length === 1 ? '' : 's'}
+                          {selectedSender.geotaggedPhotos.length} {activeSource === 'rssi' ? 'field' : 'geotagged'} photos
+                          {sourceHasScreenshots && ` · ${selectedSender.googleEarthScreenshots.length} Google Earth screenshot${selectedSender.googleEarthScreenshots.length === 1 ? '' : 's'}`}
                         </p>
                         {selectedSender.inspectors?.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -893,13 +893,13 @@ export default function DrivePhotosModal({
                         {[
                           {
                             id: 'geotagged',
-                            label: `Geotagged Photos (${selectedSender.geotaggedPhotos.length})`,
+                            label: `${fieldPhotoLabel}s (${selectedSender.geotaggedPhotos.length})`,
                           },
                           {
                             id: 'screenshot',
                             label: `Google Earth Screenshots (${selectedSender.googleEarthScreenshots.length})`,
                           },
-                        ].map((tab) => {
+                        ].filter((tab) => tab.id !== 'screenshot' || sourceHasScreenshots).map((tab) => {
                           const active = categoryTab === tab.id;
                           return (
                             <button
@@ -946,7 +946,7 @@ export default function DrivePhotosModal({
                               categoryLabel={
                                 categoryTab === 'screenshot'
                                   ? 'Google Earth Screenshot'
-                                  : 'Geotagged Photo'
+                                  : fieldPhotoLabel
                               }
                               onOpen={() =>
                                 setLightboxState({
@@ -975,6 +975,7 @@ export default function DrivePhotosModal({
         <PhotoLightbox
           photos={lightboxState.photos}
           index={lightboxState.index}
+          fieldPhotoLabel={fieldPhotoLabel}
           senderName={selectedSender?.senderName || ''}
           onClose={() => setLightboxState(null)}
           onNavigate={(nextIndex) =>
