@@ -28,7 +28,8 @@
  *      and set it as `VITE_DRIVE_PHOTOS_API_URL` in your app `.env`.
  * RSSI uses the same deployment with `?source=rssi`. Run
  * `organizeExistingRssiFiles()` for RSSI backfill and `makeRssiPhotosPublic()`
- * to enable link viewing. The same submit handler can be installed on either Sheet.
+ * to enable link viewing for the backfill.
+ * Run `installRssiFormSubmitTrigger()` once from this Apps Script editor to auto-sort new RSSI submissions.
  */
 
 var CONFIG = {
@@ -304,11 +305,10 @@ function getOrCreateSenderFolders(organizedRoot, senderName, folderCache, source
     }
   }
 
-  if (!senderFolder) {
-    senderFolder = organizedRoot.createFolder(displayName);
-    if (source.SHARE_WHEN_ORGANIZING) {
-      setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
-    }
+  var folderIsNew = !senderFolder;
+  if (folderIsNew) senderFolder = organizedRoot.createFolder(displayName);
+  if (source.SHARE_WHEN_ORGANIZING && (folderIsNew || source.SHARE_EXISTING_UPLOADS)) {
+    setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
   }
 
   var geotaggedFolder = getOrCreateSubfolder(
@@ -701,6 +701,9 @@ function placeFileInSenderFolder(fileId, targetFolder, alreadyOrganizedSet, sour
   }
   try {
     if (folderContainsFile(targetFolder, fileId)) {
+      if (source.SHARE_EXISTING_UPLOADS) {
+        setPublicViewAccess(DriveApp.getFileById(fileId), "file " + fileId);
+      }
       if (alreadyOrganizedSet) alreadyOrganizedSet[fileId] = true;
       return false;
     }
@@ -812,14 +815,34 @@ function organizeBySender(e) {
     return extractDriveId(CONFIG.SOURCES[key].SPREADSHEET_URL) === sheetId;
   });
   if (!sourceKey) return 0;
-  var source = CONFIG.SOURCES[sourceKey];
+  if (sourceKey === "rssi") return organizeRssiSubmission(e.range, sheet);
+  return organizeSubmittedRow(e.range, sheet, CONFIG.SOURCES[sourceKey]);
+}
+
+function organizeRssiBySender(e) {
+  if (!e || !e.range) return organizeExistingRssiFiles();
+
+  var sheet = e.range.getSheet();
+  if (sheet.getParent().getId() !== getRssiSpreadsheetId()) return 0;
+  return organizeRssiSubmission(e.range, sheet);
+}
+
+function organizeRssiSubmission(range, sheet) {
+  // Apply link viewing to the submitted upload and sender folder, including on retries.
+  var source = Object.assign({}, CONFIG.SOURCES.rssi, {
+    SHARE_WHEN_ORGANIZING: true,
+    SHARE_EXISTING_UPLOADS: true,
+  });
+  return organizeSubmittedRow(range, sheet, source);
+}
+
+function organizeSubmittedRow(range, sheet, source) {
   if (source.FORM_SHEET_NAME && source.FORM_SHEET_NAME !== sheet.getName()) return 0;
 
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var columnCount = sheet.getLastColumn();
+  var headers = sheet.getRange(1, 1, 1, columnCount).getValues()[0];
   var columnMap = resolveColumnMap(headers, source);
-  var rowValues = sheet
-    .getRange(e.range.getRow(), 1, 1, sheet.getLastColumn())
-    .getValues()[0];
+  var rowValues = sheet.getRange(range.getRow(), 1, 1, columnCount).getValues()[0];
 
   var rootFolder = getRootFolder(source.ORGANIZER_FOLDER_URL || source.RESPONSE_FOLDER_URL);
   var organizedRoot = getOrCreateSubfolder(
@@ -835,6 +858,60 @@ function organizeBySender(e) {
     {},
     source,
   );
+}
+
+function getRssiSpreadsheetId() {
+  var rssiSheetId = extractDriveId(CONFIG.SOURCES.rssi.SPREADSHEET_URL);
+  if (!rssiSheetId) throw new Error("Invalid RSSI response spreadsheet URL in CONFIG.");
+  return rssiSheetId;
+}
+
+function getRssiFormSubmitTriggers(rssiSheetId) {
+  return ScriptApp.getProjectTriggers().filter(function (trigger) {
+    return trigger.getEventType() === ScriptApp.EventType.ON_FORM_SUBMIT &&
+      trigger.getTriggerSource() === ScriptApp.TriggerSource.SPREADSHEETS &&
+      trigger.getTriggerSourceId() === rssiSheetId;
+  });
+}
+
+function installRssiFormSubmitTrigger() {
+  var rssiSheetId = getRssiSpreadsheetId();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var existing = getRssiFormSubmitTriggers(rssiSheetId).find(function (trigger) {
+      var handler = trigger.getHandlerFunction();
+      return handler === "organizeRssiBySender" || handler === "organizeBySender";
+    });
+    if (existing) {
+      Logger.log("RSSI form-submit trigger already installed (" + existing.getHandlerFunction() + ").");
+      return existing;
+    }
+    var installed = ScriptApp.newTrigger("organizeRssiBySender")
+      .forSpreadsheet(rssiSheetId)
+      .onFormSubmit()
+      .create();
+    Logger.log("Installed organizeRssiBySender for RSSI INSPECTION FORM (Responses).");
+    return installed;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function removeRssiFormSubmitTrigger() {
+  var rssiSheetId = getRssiSpreadsheetId();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var triggers = getRssiFormSubmitTriggers(rssiSheetId).filter(function (trigger) {
+      return trigger.getHandlerFunction() === "organizeRssiBySender";
+    });
+    triggers.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
+    Logger.log("Removed " + triggers.length + " organizeRssiBySender trigger(s) for RSSI.");
+    return triggers.length;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function organizeExistingFiles() {
