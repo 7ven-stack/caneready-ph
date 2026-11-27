@@ -158,6 +158,17 @@ function getOrCreateSubfolder(parentFolder, folderName) {
   return parentFolder.createFolder(folderName);
 }
 
+function setPublicViewAccess(target, label) {
+  if (!target || typeof target.setSharing !== 'function') return false;
+  try {
+    target.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return true;
+  } catch (err) {
+    Logger.log('Warning: could not set ANYONE_WITH_LINK VIEW on ' + (label || 'item') + ': ' + err);
+    return false;
+  }
+}
+
 /**
  * Finds or creates a sender's folder inside `Organized by Sender`, matching
  * case-insensitively across normalized names so "Juan Dela Cruz" and
@@ -181,10 +192,17 @@ function getOrCreateSenderFolders(organizedRoot, senderName) {
     senderFolder = organizedRoot.createFolder(displayName);
   }
 
+  var geotaggedFolder = getOrCreateSubfolder(senderFolder, CONFIG.SENDER_GEOTAGGED_SUBFOLDER);
+  var screenshotsFolder = getOrCreateSubfolder(senderFolder, CONFIG.SENDER_SCREENSHOTS_SUBFOLDER);
+
+  setPublicViewAccess(senderFolder, 'sender folder "' + displayName + '"');
+  setPublicViewAccess(geotaggedFolder, 'geotagged folder for "' + displayName + '"');
+  setPublicViewAccess(screenshotsFolder, 'screenshots folder for "' + displayName + '"');
+
   return {
     senderFolder: senderFolder,
-    geotaggedFolder: getOrCreateSubfolder(senderFolder, CONFIG.SENDER_GEOTAGGED_SUBFOLDER),
-    screenshotsFolder: getOrCreateSubfolder(senderFolder, CONFIG.SENDER_SCREENSHOTS_SUBFOLDER),
+    geotaggedFolder: geotaggedFolder,
+    screenshotsFolder: screenshotsFolder,
   };
 }
 
@@ -231,16 +249,20 @@ function folderContainsFile(folder, fileId) {
 function placeFileInSenderFolder(fileId, targetFolder) {
   if (!fileId) return false;
   try {
+    var file = DriveApp.getFileById(fileId);
+    setPublicViewAccess(file, 'file ' + fileId);
+
     if (folderContainsFile(targetFolder, fileId)) {
       return true;
     }
-    var file = DriveApp.getFileById(fileId);
     try {
       file.moveTo(targetFolder);
+      setPublicViewAccess(file, 'moved file ' + fileId);
       return true;
     } catch (moveErr) {
       if (typeof targetFolder.createShortcut === 'function') {
-        targetFolder.createShortcut(fileId);
+        var shortcut = targetFolder.createShortcut(fileId);
+        setPublicViewAccess(shortcut, 'shortcut for ' + fileId);
         return true;
       }
       Logger.log('Could not move or shortcut file ' + fileId + ': ' + moveErr);
@@ -306,6 +328,8 @@ function organizeBySender(e) {
 
   var rootFolder = getRootFolder();
   var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
+  setPublicViewAccess(rootFolder, 'root folder');
+  setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
   return processFormRow(organizedRoot, columnMap, rowValues);
 }
 
@@ -326,6 +350,8 @@ function organizeExistingFiles() {
   var columnMap = resolveColumnMap(values[0]);
   var rootFolder = getRootFolder();
   var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
+  setPublicViewAccess(rootFolder, 'root folder');
+  setPublicViewAccess(organizedRoot, CONFIG.ORGANIZED_PARENT_NAME);
 
   var processedCount = 0;
   for (var r = 1; r < values.length; r++) {
@@ -333,6 +359,59 @@ function organizeExistingFiles() {
   }
   Logger.log('Organized ' + processedCount + ' photo file(s) across ' + (values.length - 1) + ' row(s).');
   return processedCount;
+}
+
+/**
+ * Standalone helper: walks the root and organized sender folders and sets
+ * `ANYONE_WITH_LINK` (`VIEW`) sharing on folders and every photo inside.
+ */
+function makeOrganizedPhotosPublic() {
+  var rootFolder = getRootFolder();
+  setPublicViewAccess(rootFolder, 'root folder');
+
+  var updatedFiles = 0;
+  var updatedFolders = 0;
+
+  function shareFolderTree(folder, depthLabel) {
+    if (!folder) return;
+    if (setPublicViewAccess(folder, depthLabel || folder.getName())) {
+      updatedFolders += 1;
+    }
+
+    var files = folder.getFiles();
+    while (files.hasNext()) {
+      var file = files.next();
+      if (file.isTrashed()) continue;
+      var target = file;
+      if (typeof file.getTargetId === 'function' && file.getMimeType() === 'application/vnd.google-apps.shortcut') {
+        try {
+          var targetId = file.getTargetId();
+          if (targetId) target = DriveApp.getFileById(targetId);
+        } catch (err) {
+          // Keep original file handle if shortcut resolution fails
+        }
+      }
+      if (setPublicViewAccess(target, target.getName())) {
+        updatedFiles += 1;
+      }
+    }
+
+    var subfolders = folder.getFolders();
+    while (subfolders.hasNext()) {
+      var sub = subfolders.next();
+      if (!sub.isTrashed()) {
+        shareFolderTree(sub, sub.getName());
+      }
+    }
+  }
+
+  var organizedIter = rootFolder.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
+  if (organizedIter.hasNext()) {
+    shareFolderTree(organizedIter.next(), CONFIG.ORGANIZED_PARENT_NAME);
+  }
+
+  Logger.log('Updated sharing on ' + updatedFolders + ' folder(s) and ' + updatedFiles + ' file(s).');
+  return { folders: updatedFolders, files: updatedFiles };
 }
 
 function serializeDriveFile(file) {
@@ -355,6 +434,8 @@ function serializeDriveFile(file) {
     name: resolvedFile.getName(),
     thumbnailUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800',
     fullUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w2000',
+    lh3ThumbnailUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w800',
+    lh3FullUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w2000',
     driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
     uploadedAt: created ? created.toISOString() : new Date().toISOString(),
   };
@@ -438,3 +519,4 @@ function doGet(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 }
+

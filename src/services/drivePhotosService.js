@@ -35,12 +35,41 @@ function normalizePhotoItem(raw, category) {
     fullUrl: String(
       raw?.fullUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w2000`
     ),
+    lh3ThumbnailUrl: String(
+      raw?.lh3ThumbnailUrl || `https://lh3.googleusercontent.com/d/${id}=w800`
+    ),
+    lh3FullUrl: String(
+      raw?.lh3FullUrl || `https://lh3.googleusercontent.com/d/${id}=w2000`
+    ),
     driveUrl: String(
       raw?.driveUrl || `https://drive.google.com/file/d/${id}/view`
     ),
     uploadedAt: raw?.uploadedAt ? String(raw.uploadedAt) : '',
     category,
   };
+}
+
+/**
+ * Returns an ordered list of candidate image URLs for a Google Drive file ID.
+ * Note: render with `referrerPolicy="no-referrer"` and without `crossOrigin`.
+ */
+export function getPhotoCandidateUrls(photo, size = 'thumb') {
+  const id = String(photo?.id || '').trim();
+  if (!id) return [];
+
+  if (size === 'full') {
+    return [
+      `https://lh3.googleusercontent.com/d/${id}=w2000`,
+      `https://drive.google.com/thumbnail?id=${id}&sz=w2000`,
+      `https://drive.google.com/uc?export=view&id=${id}`,
+    ];
+  }
+
+  return [
+    `https://lh3.googleusercontent.com/d/${id}=w800`,
+    `https://drive.google.com/thumbnail?id=${id}&sz=w800`,
+    `https://drive.google.com/uc?export=view&id=${id}`,
+  ];
 }
 
 function normalizePayload(data) {
@@ -224,3 +253,4 @@ export function matchDriveSendersToLots(senders = [], lots = []) {
     senderByLotId,
   };
 }
+
