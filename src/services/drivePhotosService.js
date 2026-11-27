@@ -23,10 +23,14 @@ export function getDrivePhotoCategories(source = 'harvest') {
   return DEFAULT_CATEGORIES[source];
 }
 
+function normalizeDrivePhotosUrl(value) {
+  return String(value ?? '').trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
 export function getDrivePhotosApiUrl(source = 'harvest') {
-  const sharedUrl = String(import.meta.env.VITE_DRIVE_PHOTOS_API_URL || '').trim();
+  const sharedUrl = normalizeDrivePhotosUrl(import.meta.env.VITE_DRIVE_PHOTOS_API_URL);
   return source === 'rssi'
-    ? String(import.meta.env.VITE_RSSI_DRIVE_PHOTOS_API_URL || '').trim() || sharedUrl
+    ? normalizeDrivePhotosUrl(import.meta.env.VITE_RSSI_DRIVE_PHOTOS_API_URL) || sharedUrl
     : sharedUrl;
 }
 
