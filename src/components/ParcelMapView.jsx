@@ -24,6 +24,7 @@ import {
   Folder,
   FolderOpen,
   GripVertical,
+  Images,
   Layers,
   MapPin,
   Maximize2,
@@ -1136,6 +1137,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
   onLotClick,
   onToggleHideLot,
   onToggleHideLotFolder,
+  getPhotosForLot,
 }) {
   const folderEntries = Object.entries(groups);
   const RowName = isPhone ? 'button' : 'div';
@@ -1241,6 +1243,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                     ? mergeSet.has(lot.id)
                     : isMulti || activePopupLotId === lot.id;
                   const st = getStatusStyles(lot.status);
+                  const treePhotos = getPhotosForLot ? getPhotosForLot(lot) : null;
 
                   return (
                     <div
@@ -1287,6 +1290,20 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                       </RowName>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {treePhotos && treePhotos.totalPhotos > 0 && (
+                          <span
+                            title={`${treePhotos.totalPhotos} Drive photo${treePhotos.totalPhotos === 1 ? '' : 's'}`}
+                            className={
+                              'inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-bold tabular-nums ' +
+                              (isSel
+                                ? 'bg-white/20 text-white'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300')
+                            }
+                          >
+                            <Images className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            {treePhotos.totalPhotos}
+                          </span>
+                        )}
                         <span
                           className={
                             'text-[11px] font-mono font-semibold tabular-nums ' +
@@ -1357,6 +1374,9 @@ export default React.memo(function ParcelMapView({
   canExportMapReport = false,
   mappingDay = getHarvestDay(),
   boundaryStatus = null,
+  drivePhotos = null,
+  onOpenDrivePhotos,
+  locateLotRequest = null,
 }) {
   const [storageScope] = useState(getLotStorageScope);
   // On phones and small tablets the list panel starts closed so the map is visible
@@ -2831,6 +2851,18 @@ export default React.memo(function ParcelMapView({
     },
     [updatePopupPixelPosition, clearMultiSelection, isPhone]
   );
+
+  const handledLocateNonceRef = useRef(0);
+  useEffect(() => {
+    const nonce = locateLotRequest?.nonce;
+    const targetId = locateLotRequest?.lotId;
+    if (!isActive || !nonce || !targetId || handledLocateNonceRef.current === nonce) return;
+    if (!mapInstanceRef.current || !lots.length) return;
+    const target = lots.find((l) => l.id === targetId);
+    if (!target) return;
+    handledLocateNonceRef.current = nonce;
+    focusPolygonWithPopupOffset(target);
+  }, [isActive, locateLotRequest, lots, focusPolygonWithPopupOffset]);
 
   const handlePlanterTreeLotClick = useCallback(
     (lot, event, visibleLotsList = []) => {
@@ -4466,6 +4498,7 @@ export default React.memo(function ParcelMapView({
                   }}
                   onToggleHideLot={handleToggleHideLot}
                   onToggleHideLotFolder={handleToggleHideLotFolder}
+                  getPhotosForLot={drivePhotos?.getPhotosForLot}
                 />
               </div>
             </div>
@@ -4811,6 +4844,17 @@ export default React.memo(function ParcelMapView({
                 aria-disabled={isPickingReportPlots && reportPlotCount === 0 ? true : undefined}
                 aria-describedby={isPickingReportPlots ? 'map-report-selection-help' : undefined}
                 onClick={handleReportAction}
+              />
+            )}
+            {onOpenDrivePhotos && (
+              <IconButton
+                icon={Images}
+                label={
+                  drivePhotos?.totalPhotos > 0
+                    ? `Field Photos (${drivePhotos.totalPhotos})`
+                    : 'Field Photos'
+                }
+                onClick={() => onOpenDrivePhotos(activePopupLot || null)}
               />
             )}
           </ButtonGroup>
@@ -6104,6 +6148,29 @@ export default React.memo(function ParcelMapView({
                     Use saved lot
                   </button>
                 )}
+
+                {(() => {
+                  const lotPhotos = drivePhotos?.getPhotosForLot
+                    ? drivePhotos.getPhotosForLot(activePopupLot)
+                    : null;
+                  if (!lotPhotos || lotPhotos.totalPhotos === 0 || !onOpenDrivePhotos) {
+                    return null;
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDrivePhotos(activePopupLot)}
+                      className={
+                        isPhone
+                          ? 'harvest-table-control flex w-full items-center justify-center gap-2 font-semibold'
+                          : POPUP_BTN_OUTLINE
+                      }
+                    >
+                      <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Field Photos ({lotPhotos.totalPhotos})</span>
+                    </button>
+                  );
+                })()}
 
                 {isPhone ? (
                   <>

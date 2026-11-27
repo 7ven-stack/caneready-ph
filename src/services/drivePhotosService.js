@@ -1,0 +1,226 @@
+const CACHE_KEY = 'caneready_drive_photos_v1';
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+let memoryCache = null;
+
+export function getDrivePhotosApiUrl() {
+  return String(import.meta.env.VITE_DRIVE_PHOTOS_API_URL || '').trim();
+}
+
+export function isDrivePhotosConfigured() {
+  return Boolean(getDrivePhotosApiUrl());
+}
+
+/**
+ * Normalizes planter / sender names for tolerant matching:
+ * case-insensitive, collapses whitespace, ignores punctuation (e.g. `JR.` / `SR.`).
+ */
+export function normalizeSenderName(name) {
+  return String(name ?? '')
+    .toLowerCase()
+    .replace(/[.,'"`\-()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizePhotoItem(raw, category) {
+  const id = String(raw?.id || '').trim();
+  if (!id) return null;
+  return {
+    id,
+    name: String(raw?.name || 'Untitled image').trim(),
+    thumbnailUrl: String(
+      raw?.thumbnailUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w800`
+    ),
+    fullUrl: String(
+      raw?.fullUrl || `https://drive.google.com/thumbnail?id=${id}&sz=w2000`
+    ),
+    driveUrl: String(
+      raw?.driveUrl || `https://drive.google.com/file/d/${id}/view`
+    ),
+    uploadedAt: raw?.uploadedAt ? String(raw.uploadedAt) : '',
+    category,
+  };
+}
+
+function normalizePayload(data) {
+  const rawSenders = Array.isArray(data?.senders) ? data.senders : [];
+  const senders = rawSenders
+    .map((sender) => {
+      const senderName = String(sender?.senderName || 'Unknown Sender').trim();
+      const normalizedName = normalizeSenderName(
+        sender?.normalizedName || senderName
+      );
+      const geotaggedPhotos = (
+        Array.isArray(sender?.geotaggedPhotos) ? sender.geotaggedPhotos : []
+      )
+        .map((item) => normalizePhotoItem(item, 'geotagged'))
+        .filter(Boolean);
+      const googleEarthScreenshots = (
+        Array.isArray(sender?.googleEarthScreenshots)
+          ? sender.googleEarthScreenshots
+          : []
+      )
+        .map((item) => normalizePhotoItem(item, 'screenshot'))
+        .filter(Boolean);
+
+      return {
+        senderName,
+        normalizedName,
+        totalPhotos: geotaggedPhotos.length + googleEarthScreenshots.length,
+        geotaggedPhotos,
+        googleEarthScreenshots,
+      };
+    })
+    .filter((sender) => sender.totalPhotos > 0);
+
+  return {
+    updatedAt: data?.updatedAt ? String(data.updatedAt) : null,
+    senders,
+  };
+}
+
+function readCachedPayload() {
+  const now = Date.now();
+  if (memoryCache && now - memoryCache.savedAt < CACHE_TTL_MS) {
+    return memoryCache.payload;
+  }
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.savedAt !== 'number' || now - parsed.savedAt >= CACHE_TTL_MS) {
+      return null;
+    }
+    const payload = normalizePayload(parsed.payload);
+    memoryCache = { savedAt: parsed.savedAt, payload };
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedPayload(payload) {
+  const entry = { savedAt: Date.now(), payload };
+  memoryCache = entry;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore sessionStorage quota or private mode failures
+  }
+}
+
+export function clearDrivePhotosCache() {
+  memoryCache = null;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(CACHE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+/**
+ * Fetches Drive photos grouped by sender from the configured Apps Script endpoint.
+ */
+export async function fetchDrivePhotos({ forceRefresh = false, signal } = {}) {
+  const apiUrl = getDrivePhotosApiUrl();
+  if (!apiUrl) {
+    return { configured: false, updatedAt: null, senders: [] };
+  }
+
+  if (!forceRefresh) {
+    const cached = readCachedPayload();
+    if (cached) {
+      return { configured: true, ...cached };
+    }
+  }
+
+  const response = await fetch(apiUrl, {
+    method: 'GET',
+    cache: forceRefresh ? 'no-store' : 'default',
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Drive photos API returned HTTP ${response.status}`);
+  }
+
+  const json = await response.json();
+  if (json?.error) {
+    throw new Error(String(json.error));
+  }
+
+  const payload = normalizePayload(json);
+  writeCachedPayload(payload);
+  return { configured: true, ...payload };
+}
+
+/**
+ * Matches Drive senders against registered planter lots by normalized name.
+ */
+export function matchDriveSendersToLots(senders = [], lots = []) {
+  const lotsByNormName = new Map();
+
+  for (let i = 0; i < lots.length; i += 1) {
+    const lot = lots[i];
+    if (!lot?.planter) continue;
+    const key = normalizeSenderName(lot.planter);
+    if (!key) continue;
+    let bucket = lotsByNormName.get(key);
+    if (!bucket) {
+      bucket = [];
+      lotsByNormName.set(key, bucket);
+    }
+    bucket.push(lot);
+  }
+
+  const matchedSenders = [];
+  const unmatchedSenders = [];
+  const senderByNormName = new Map();
+  const senderByLotId = new Map();
+
+  for (let i = 0; i < senders.length; i += 1) {
+    const sender = senders[i];
+    const key = normalizeSenderName(sender.normalizedName || sender.senderName);
+    const matchedLots = key ? lotsByNormName.get(key) || [] : [];
+
+    // Sort matched lots largest area first for reliable primary map focus
+    const sortedLots = matchedLots.length > 1
+      ? [...matchedLots].sort((a, b) => (Number(b.areaHa) || 0) - (Number(a.areaHa) || 0))
+      : matchedLots;
+
+    const record = {
+      ...sender,
+      normalizedName: key,
+      isMatched: sortedLots.length > 0,
+      matchedLots: sortedLots,
+      primaryLot: sortedLots[0] || null,
+    };
+
+    if (key && !senderByNormName.has(key)) {
+      senderByNormName.set(key, record);
+    }
+
+    if (record.isMatched) {
+      matchedSenders.push(record);
+      for (let j = 0; j < sortedLots.length; j += 1) {
+        if (sortedLots[j]?.id != null) {
+          senderByLotId.set(String(sortedLots[j].id), record);
+        }
+      }
+    } else {
+      unmatchedSenders.push(record);
+    }
+  }
+
+  return {
+    allSenders: [...matchedSenders, ...unmatchedSenders],
+    matchedSenders,
+    unmatchedSenders,
+    senderByNormName,
+    senderByLotId,
+  };
+}

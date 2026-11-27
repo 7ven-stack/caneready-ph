@@ -281,6 +281,8 @@ export default function LotInspectorDrawer({
   isLoading = false,
   error = null,
   onRetry,
+  lotPhotos = null,
+  onOpenFieldPhotos,
 }) {
   const [renderedLot, setRenderedLot] = useState(lot);
   const [isVisible, setIsVisible] = useState(false);
@@ -893,6 +895,8 @@ export default function LotInspectorDrawer({
                 lng={lng}
                 isReadOnly={isReadOnly}
                 onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
+                lotPhotos={lotPhotos}
+                onOpenFieldPhotos={onOpenFieldPhotos}
               />
             </>
           )}

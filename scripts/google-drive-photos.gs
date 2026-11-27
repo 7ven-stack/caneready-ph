@@ -1,0 +1,440 @@
+/**
+ * HPCO Harvest Profile — Google Drive Field Photos Organizer & JSON API
+ * ============================================================================
+ *
+ * SETUP & DEPLOYMENT INSTRUCTIONS
+ * 1. Open the Google Sheet linked to your "HARVEST SCHEDULE" Google Form.
+ * 2. Go to Extensions -> Apps Script, delete any starter code, and paste
+ *    this entire file. Save the project (e.g., "HPCO Drive Photos API").
+ * 3. Review the `CONFIG` block below (sheet name / column header keywords).
+ * 4. Run `organizeExistingFiles()` once manually from the Apps Script editor
+ *    to backfill and organize all previously submitted photos by sender.
+ *    (Approve Google Drive & Sheets permissions when prompted.)
+ * 5. Set up automatic organization on new Form submissions:
+ *    - In Apps Script, open "Triggers" (alarm clock icon on left sidebar).
+ *    - Click "+ Add Trigger".
+ *    - Choose function: `organizeBySender`
+ *    - Event source: "From spreadsheet" -> Event type: "On form submit".
+ *    - Save.
+ * 6. Deploy as Web App:
+ *    - Click "Deploy" -> "New deployment" -> Type: "Web app".
+ *    - Execute as: "Me"
+ *    - Who has access: "Anyone"
+ *    - Copy the Web App URL (`https://script.google.com/macros/s/.../exec`)
+ *      and set it as `VITE_DRIVE_PHOTOS_API_URL` in your app `.env`.
+ * 7. IMPORTANT SHARING REMINDER:
+ *    Set the root Drive folder (`HARVEST SCHEDULE (File responses)`) sharing
+ *    to **Anyone with the link -> Viewer** so `drive.google.com/thumbnail`
+ *    URLs render directly inside the web app browser.
+ */
+
+var CONFIG = {
+  // Root Google Drive folder URL or ID ("HARVEST SCHEDULE (File responses)")
+  ROOT_FOLDER_URL:
+    'https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd',
+
+  // Parent folder created inside the root folder for sender subfolders
+  ORGANIZED_PARENT_NAME: 'Organized by Sender',
+
+  // Subfolder names created inside each sender's folder
+  SENDER_GEOTAGGED_SUBFOLDER: 'Geotagged Photos',
+  SENDER_SCREENSHOTS_SUBFOLDER: 'Google Earth Screenshots',
+
+  // Existing form upload folders inside the root folder (optional reference)
+  GEOTAGGED_SOURCE_FOLDER: 'GEOTAGGED PHOTOS (File responses)',
+  SCREENSHOTS_SOURCE_FOLDER: 'Screenshot of the area plotted in Google Earth (File responses)',
+
+  // Leave blank to read the first sheet, or specify the Form Responses sheet name
+  FORM_SHEET_NAME: '',
+
+  // Case-insensitive header keyword matches (first matching column is used)
+  SENDER_HEADER_KEYWORDS: [
+    'sender',
+    'planter',
+    'submitted by',
+    'your name',
+    'full name',
+    'name',
+  ],
+  GEOTAGGED_HEADER_KEYWORDS: [
+    'geotagged',
+    'field photo',
+    'geotag',
+  ],
+  SCREENSHOT_HEADER_KEYWORDS: [
+    'screenshot',
+    'google earth',
+    'plotted',
+  ],
+  TIMESTAMP_HEADER_KEYWORDS: [
+    'timestamp',
+    'date',
+  ],
+};
+
+/**
+ * Extracts a Google Drive folder or file ID from a URL or returns the raw ID.
+ */
+function extractDriveId(input) {
+  if (!input) return '';
+  var str = String(input).trim();
+  if (!str) return '';
+
+  var patterns = [
+    /\/folders\/([a-zA-Z0-9_-]{10,})/,
+    /\/file\/d\/([a-zA-Z0-9_-]{10,})/,
+    /[?&]id=([a-zA-Z0-9_-]{10,})/,
+    /\/d\/([a-zA-Z0-9_-]{10,})/,
+  ];
+
+  for (var i = 0; i < patterns.length; i++) {
+    var match = str.match(patterns[i]);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(str)) {
+    return str;
+  }
+  return '';
+}
+
+/**
+ * Parses one cell containing single or multiple comma-/newline-separated
+ * Google Drive URLs (supporting `open?id=...`, `/file/d/...`, `uc?id=...`).
+ */
+function extractDriveFileIds(cellValue) {
+  if (!cellValue) return [];
+  var parts = String(cellValue).split(/[\n,]+/);
+  var ids = [];
+  var seen = {};
+
+  for (var i = 0; i < parts.length; i++) {
+    var id = extractDriveId(parts[i]);
+    if (id && !seen[id]) {
+      seen[id] = true;
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Normalizes a sender/planter name for consistent matching & deduplication.
+ */
+function normalizeName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Sanitizes a sender name so it is safe to use as a Google Drive folder name.
+ */
+function sanitizeFolderName(name) {
+  var cleaned = String(name || '')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'Unknown Sender';
+}
+
+function getRootFolder() {
+  var rootId = extractDriveId(CONFIG.ROOT_FOLDER_URL);
+  if (!rootId) {
+    throw new Error('Invalid CONFIG.ROOT_FOLDER_URL: could not parse folder ID.');
+  }
+  return DriveApp.getFolderById(rootId);
+}
+
+function getOrCreateSubfolder(parentFolder, folderName) {
+  var existing = parentFolder.getFoldersByName(folderName);
+  if (existing.hasNext()) {
+    return existing.next();
+  }
+  return parentFolder.createFolder(folderName);
+}
+
+/**
+ * Finds or creates a sender's folder inside `Organized by Sender`, matching
+ * case-insensitively across normalized names so "Juan Dela Cruz" and
+ * "JUAN DELA CRUZ" land in the same folder.
+ */
+function getOrCreateSenderFolders(organizedRoot, senderName) {
+  var displayName = sanitizeFolderName(senderName);
+  var targetNorm = normalizeName(displayName);
+  var senderFolder = null;
+
+  var folders = organizedRoot.getFolders();
+  while (folders.hasNext()) {
+    var folder = folders.next();
+    if (normalizeName(folder.getName()) === targetNorm) {
+      senderFolder = folder;
+      break;
+    }
+  }
+
+  if (!senderFolder) {
+    senderFolder = organizedRoot.createFolder(displayName);
+  }
+
+  return {
+    senderFolder: senderFolder,
+    geotaggedFolder: getOrCreateSubfolder(senderFolder, CONFIG.SENDER_GEOTAGGED_SUBFOLDER),
+    screenshotsFolder: getOrCreateSubfolder(senderFolder, CONFIG.SENDER_SCREENSHOTS_SUBFOLDER),
+  };
+}
+
+function findColumnIndex(headers, keywords) {
+  for (var k = 0; k < keywords.length; k++) {
+    var kw = String(keywords[k]).toLowerCase();
+    for (var c = 0; c < headers.length; c++) {
+      var h = String(headers[c] || '').toLowerCase().trim();
+      if (h && h.indexOf(kw) !== -1) {
+        return c;
+      }
+    }
+  }
+  return -1;
+}
+
+function getFormSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    throw new Error('No active spreadsheet found. Open this script from the Form Responses Google Sheet.');
+  }
+  if (CONFIG.FORM_SHEET_NAME) {
+    var named = ss.getSheetByName(CONFIG.FORM_SHEET_NAME);
+    if (named) return named;
+  }
+  return ss.getSheets()[0];
+}
+
+function folderContainsFile(folder, fileId) {
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    if (files.next().getId() === fileId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Places a Drive file into `targetFolder` without breaking the original Google
+ * Form sheet URL (moving preserves the exact FILE_ID; falls back to shortcut
+ * if cross-owner permissions block moveTo).
+ */
+function placeFileInSenderFolder(fileId, targetFolder) {
+  if (!fileId) return false;
+  try {
+    if (folderContainsFile(targetFolder, fileId)) {
+      return true;
+    }
+    var file = DriveApp.getFileById(fileId);
+    try {
+      file.moveTo(targetFolder);
+      return true;
+    } catch (moveErr) {
+      if (typeof targetFolder.createShortcut === 'function') {
+        targetFolder.createShortcut(fileId);
+        return true;
+      }
+      Logger.log('Could not move or shortcut file ' + fileId + ': ' + moveErr);
+      return false;
+    }
+  } catch (err) {
+    Logger.log('Skipping fileId ' + fileId + ': ' + err);
+    return false;
+  }
+}
+
+function processFormRow(organizedRoot, columnMap, rowValues) {
+  var senderRaw = columnMap.sender >= 0 ? rowValues[columnMap.sender] : '';
+  var senderName = sanitizeFolderName(senderRaw);
+  var geoCell = columnMap.geotagged >= 0 ? rowValues[columnMap.geotagged] : '';
+  var ssCell = columnMap.screenshot >= 0 ? rowValues[columnMap.screenshot] : '';
+
+  var geoIds = extractDriveFileIds(geoCell);
+  var ssIds = extractDriveFileIds(ssCell);
+  if (geoIds.length === 0 && ssIds.length === 0) {
+    return 0;
+  }
+
+  var folders = getOrCreateSenderFolders(organizedRoot, senderName);
+  var count = 0;
+
+  for (var i = 0; i < geoIds.length; i++) {
+    if (placeFileInSenderFolder(geoIds[i], folders.geotaggedFolder)) {
+      count += 1;
+    }
+  }
+  for (var j = 0; j < ssIds.length; j++) {
+    if (placeFileInSenderFolder(ssIds[j], folders.screenshotsFolder)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function resolveColumnMap(headers) {
+  return {
+    sender: findColumnIndex(headers, CONFIG.SENDER_HEADER_KEYWORDS),
+    geotagged: findColumnIndex(headers, CONFIG.GEOTAGGED_HEADER_KEYWORDS),
+    screenshot: findColumnIndex(headers, CONFIG.SCREENSHOT_HEADER_KEYWORDS),
+    timestamp: findColumnIndex(headers, CONFIG.TIMESTAMP_HEADER_KEYWORDS),
+  };
+}
+
+/**
+ * Installable `On form submit` trigger handler.
+ * Automatically organizes uploaded geotagged photos and Google Earth
+ * screenshots into `Organized by Sender/<Sender Name>/...`.
+ */
+function organizeBySender(e) {
+  if (!e || !e.range) {
+    return organizeExistingFiles();
+  }
+
+  var sheet = e.range.getSheet();
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var columnMap = resolveColumnMap(headers);
+  var rowValues = sheet.getRange(e.range.getRow(), 1, 1, sheet.getLastColumn()).getValues()[0];
+
+  var rootFolder = getRootFolder();
+  var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
+  return processFormRow(organizedRoot, columnMap, rowValues);
+}
+
+/**
+ * Manual backfill function: scans every row in the Form Responses sheet
+ * and organizes all existing files into sender subfolders idempotently.
+ */
+function organizeExistingFiles() {
+  var sheet = getFormSheet();
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) {
+    Logger.log('No form submission rows found.');
+    return 0;
+  }
+
+  var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var columnMap = resolveColumnMap(values[0]);
+  var rootFolder = getRootFolder();
+  var organizedRoot = getOrCreateSubfolder(rootFolder, CONFIG.ORGANIZED_PARENT_NAME);
+
+  var processedCount = 0;
+  for (var r = 1; r < values.length; r++) {
+    processedCount += processFormRow(organizedRoot, columnMap, values[r]);
+  }
+  Logger.log('Organized ' + processedCount + ' photo file(s) across ' + (values.length - 1) + ' row(s).');
+  return processedCount;
+}
+
+function serializeDriveFile(file) {
+  var resolvedFile = file;
+  if (typeof file.getTargetId === 'function' && file.getMimeType() === 'application/vnd.google-apps.shortcut') {
+    try {
+      var targetId = file.getTargetId();
+      if (targetId) {
+        resolvedFile = DriveApp.getFileById(targetId);
+      }
+    } catch (err) {
+      // Fall back to shortcut metadata if target lookup fails
+    }
+  }
+
+  var fileId = resolvedFile.getId();
+  var created = resolvedFile.getDateCreated();
+  return {
+    id: fileId,
+    name: resolvedFile.getName(),
+    thumbnailUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800',
+    fullUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w2000',
+    driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
+    uploadedAt: created ? created.toISOString() : new Date().toISOString(),
+  };
+}
+
+function collectFilesFromFolder(folder) {
+  var items = [];
+  if (!folder) return items;
+
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var file = files.next();
+    if (file.isTrashed()) continue;
+    items.push(serializeDriveFile(file));
+  }
+
+  items.sort(function (a, b) {
+    return b.uploadedAt.localeCompare(a.uploadedAt);
+  });
+  return items;
+}
+
+/**
+ * Web App GET endpoint returning CORS-friendly JSON grouped by sender.
+ */
+function doGet(e) {
+  try {
+    var rootFolder = getRootFolder();
+    var organizedIter = rootFolder.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
+    var senders = [];
+
+    if (organizedIter.hasNext()) {
+      var organizedRoot = organizedIter.next();
+      var senderFolders = organizedRoot.getFolders();
+
+      while (senderFolders.hasNext()) {
+        var senderFolder = senderFolders.next();
+        if (senderFolder.isTrashed()) continue;
+
+        var senderName = senderFolder.getName();
+        var geoIter = senderFolder.getFoldersByName(CONFIG.SENDER_GEOTAGGED_SUBFOLDER);
+        var ssIter = senderFolder.getFoldersByName(CONFIG.SENDER_SCREENSHOTS_SUBFOLDER);
+
+        var geotaggedPhotos = geoIter.hasNext() ? collectFilesFromFolder(geoIter.next()) : [];
+        var googleEarthScreenshots = ssIter.hasNext() ? collectFilesFromFolder(ssIter.next()) : [];
+        var totalPhotos = geotaggedPhotos.length + googleEarthScreenshots.length;
+
+        if (totalPhotos === 0) continue;
+
+        senders.push({
+          senderName: senderName,
+          normalizedName: normalizeName(senderName),
+          totalPhotos: totalPhotos,
+          geotaggedPhotos: geotaggedPhotos,
+          googleEarthScreenshots: googleEarthScreenshots,
+        });
+      }
+
+      senders.sort(function (a, b) {
+        return a.senderName.localeCompare(b.senderName);
+      });
+    }
+
+    var payload = {
+      updatedAt: new Date().toISOString(),
+      senders: senders,
+    };
+
+    return ContentService
+      .createTextOutput(JSON.stringify(payload))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(
+        JSON.stringify({
+          error: err && err.message ? err.message : 'Failed to read Drive photos.',
+          updatedAt: new Date().toISOString(),
+          senders: [],
+        })
+      )
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}

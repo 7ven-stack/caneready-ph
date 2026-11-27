@@ -41,6 +41,8 @@ import { classifyPendingError } from './utils/pendingSync.js';
 import { sendToTerminal } from './utils/terminalLogger.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
+import DrivePhotosModal from './components/DrivePhotosModal.jsx';
+import useDrivePhotos from './hooks/useDrivePhotos.js';
 import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
@@ -803,6 +805,21 @@ export default function App({ session, user, isReadOnly = false }) {
   const scrollPositionsRef = useRef({ table: 0, analytics: 0 });
   const lastTableScrollTopRef = useRef(0);
 
+  const drivePhotos = useDrivePhotos(evaluatedLots);
+  const [drivePhotosModal, setDrivePhotosModal] = useState({
+    open: false,
+    senderKey: '',
+  });
+  const [locateMapLot, setLocateMapLot] = useState(null);
+
+  const handleOpenDrivePhotos = useCallback((senderOrLot = null) => {
+    const senderKey =
+      typeof senderOrLot === 'string'
+        ? senderOrLot
+        : senderOrLot?.planter || '';
+    setDrivePhotosModal({ open: true, senderKey });
+  }, []);
+
   const handleViewModeChange = useCallback((mode) => {
     if (isMobileScroll && mode === viewMode) {
       const reducedMotion =
@@ -848,6 +865,15 @@ export default function App({ session, user, isReadOnly = false }) {
     }
     setViewMode(mode);
   }, [ensureLotGeometry, isMobileScroll, isReadOnly, viewMode]);
+
+  const handleLocateLotFromPhotos = useCallback(
+    (lot) => {
+      if (!lot) return;
+      handleViewModeChange('map');
+      setLocateMapLot({ lotId: lot.id, nonce: Date.now() });
+    },
+    [handleViewModeChange]
+  );
 
   useEffect(() => {
     if (!isMobileScroll) {
@@ -1711,6 +1737,9 @@ export default function App({ session, user, isReadOnly = false }) {
               onSaveDispatch={handleSaveDispatch}
               onQuickAddLot={handleAddLot}
               onBatchAddLots={handleBatchAddLots}
+              drivePhotos={drivePhotos}
+              onOpenDrivePhotos={handleOpenDrivePhotos}
+              locateLotRequest={locateMapLot}
             />
           </MapLoadBoundary>
         </main>
@@ -1815,6 +1844,16 @@ export default function App({ session, user, isReadOnly = false }) {
         onDeleteLot={handleDeleteLot}
         onSaveDispatch={handleSaveDispatch}
         onUseSavedLot={handleUseSavedLot}
+        lotPhotos={selectedLot ? drivePhotos.getPhotosForLot(selectedLot) : null}
+        onOpenFieldPhotos={handleOpenDrivePhotos}
+      />
+
+      <DrivePhotosModal
+        isOpen={drivePhotosModal.open}
+        onClose={() => setDrivePhotosModal((prev) => ({ ...prev, open: false }))}
+        drivePhotos={drivePhotos}
+        initialSenderKey={drivePhotosModal.senderKey}
+        onLocateLot={handleLocateLotFromPhotos}
       />
 
       <SetHarvestDateModal

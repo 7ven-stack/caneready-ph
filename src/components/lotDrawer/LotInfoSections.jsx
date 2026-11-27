@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Layers, MapPin, Pencil, User } from 'lucide-react';
+import { Check, Copy, ExternalLink, Images, Layers, MapPin, Pencil, User } from 'lucide-react';
 
 function cleanValue(value) {
   const text = String(value ?? '').trim();
@@ -24,6 +24,8 @@ export default function LotInfoSections({
   lng,
   isReadOnly,
   onEdit,
+  lotPhotos = null,
+  onOpenFieldPhotos,
 }) {
   const [copiedCoords, setCopiedCoords] = useState(false);
 
@@ -38,7 +40,8 @@ export default function LotInfoSections({
   const cropClass = cleanValue(lot.cropClass);
   const notes = cleanValue(lot.harvestNotes);
 
-  const showPlanterSection = Boolean(millingDest);
+  const hasFieldPhotos = Boolean(lotPhotos && lotPhotos.totalPhotos > 0 && onOpenFieldPhotos);
+  const showPlanterSection = Boolean(millingDest || hasFieldPhotos);
   const showLocationSection = Boolean(hacienda || barangay || city || hasCoords);
   const showFieldSection = Boolean(variety || cropClass || notes);
 
@@ -80,7 +83,21 @@ export default function LotInfoSections({
             )}
           </div>
           <dl className="grid grid-cols-1 gap-x-4 gap-y-3 min-[480px]:grid-cols-2">
-            <DetailItem label="Milling destination" fullWidth>{millingDest}</DetailItem>
+            {millingDest && (
+              <DetailItem label="Milling destination" fullWidth>{millingDest}</DetailItem>
+            )}
+            {hasFieldPhotos && (
+              <DetailItem label="Drive uploads" fullWidth>
+                <button
+                  type="button"
+                  onClick={() => onOpenFieldPhotos(lot)}
+                  className="inline-flex min-h-11 sm:min-h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-50 hover:border-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-300 dark:hover:bg-slate-700"
+                >
+                  <Images className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Field Photos ({lotPhotos.totalPhotos})</span>
+                </button>
+              </DetailItem>
+            )}
           </dl>
         </section>
       )}
