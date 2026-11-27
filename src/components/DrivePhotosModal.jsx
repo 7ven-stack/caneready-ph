@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   RefreshCw,
@@ -159,18 +160,19 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
       ? 'Google Earth Screenshot'
       : 'Geotagged Photo';
 
-  return (
+  const lightboxContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Photo preview: ${photo.name}`}
       onClick={onClose}
-      className="fixed inset-0 z-[1500] flex flex-col bg-slate-950/92 text-slate-100 backdrop-blur-xs"
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.96)' }}
+      className="fixed inset-0 z-[10000] flex flex-col bg-black/95 text-slate-100 backdrop-blur-sm"
     >
       {/* Top metadata bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/80 px-4 py-3"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-black/60 px-4 py-3"
       >
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -212,23 +214,26 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
         </div>
       </div>
 
-      {/* Main image stage */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative flex min-h-0 flex-1 items-center justify-center p-4 sm:p-8"
-      >
+      {/* Main image stage: clicking dark backdrop outside image/buttons closes lightbox */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
         {photos.length > 1 && (
           <button
             type="button"
-            onClick={() => onNavigate((index - 1 + photos.length) % photos.length)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNavigate((index - 1 + photos.length) % photos.length);
+            }}
             aria-label="Previous photo"
-            className="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/85 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+            className="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
           >
             <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
 
-        <div className="relative flex max-h-full max-w-full items-center justify-center">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative flex max-h-full max-w-full items-center justify-center"
+        >
           <DrivePhotoImage
             key={photo.id}
             photo={photo}
@@ -258,9 +263,12 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
         {photos.length > 1 && (
           <button
             type="button"
-            onClick={() => onNavigate((index + 1) % photos.length)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNavigate((index + 1) % photos.length);
+            }}
             aria-label="Next photo"
-            className="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/85 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+            className="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
           >
             <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -268,6 +276,10 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(lightboxContent, document.body)
+    : lightboxContent;
 }
 
 export default function DrivePhotosModal({
