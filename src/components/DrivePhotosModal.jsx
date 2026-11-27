@@ -10,11 +10,22 @@ import {
   ChevronRight,
   Images,
   AlertCircle,
+  ArrowUpDown,
 } from 'lucide-react';
 import {
   getPhotoCandidateUrls,
   normalizeSenderName,
 } from '../services/drivePhotosService.js';
+
+function getLocalDateKey(isoOrMs) {
+  if (!isoOrMs) return '';
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 function formatPhotoDate(iso) {
   if (!iso) return '';
@@ -25,6 +36,29 @@ function formatPhotoDate(iso) {
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+function formatPhotoDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const datePart = d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const timePart = d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `${datePart} · ${timePart}`;
+}
+
+function formatSenderLatestDate(iso) {
+  if (!iso) return '';
+  const todayKey = getLocalDateKey(Date.now());
+  if (getLocalDateKey(iso) === todayKey) return 'Today';
+  return formatPhotoDate(iso);
 }
 
 function DrivePhotoImage({
@@ -130,7 +164,7 @@ function PhotoThumbCard({ photo, categoryLabel, onOpen }) {
         )}
         {photo.uploadedAt && (
           <span className="text-[11px] tabular-nums text-[var(--harvest-muted)]">
-            {formatPhotoDate(photo.uploadedAt)}
+            {formatPhotoDateTime(photo.uploadedAt)}
           </span>
         )}
       </div>
@@ -196,7 +230,7 @@ function PhotoLightbox({ photos, index, senderName, onClose, onNavigate }) {
           </div>
           <p className="mt-0.5 truncate text-xs text-slate-300" title={photo.name}>
             {photo.name}
-            {photo.uploadedAt ? ` · ${formatPhotoDate(photo.uploadedAt)}` : ''}
+            {photo.uploadedAt ? ` · ${formatPhotoDateTime(photo.uploadedAt)}` : ''}
           </p>
           {(photo.inspectorName || photo.inspectorEmail) && (
             <p className="mt-0.5 truncate text-[11px] text-slate-400">
@@ -308,13 +342,15 @@ export default function DrivePhotosModal({
     error,
     updatedAt,
     allSenders,
-    matchedSenders,
-    unmatchedSenders,
     refresh,
   } = drivePhotos;
 
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'matched' | 'unmatched'
   const [searchQuery, setSearchQuery] = useState('');
+  const [senderSort, setSenderSort] = useState('latest'); // 'latest' | 'oldest' | 'name' | 'most'
+  const [datePreset, setDatePreset] = useState('all'); // 'all' | 'today' | '7d' | '30d' | 'custom'
+  const [customDate, setCustomDate] = useState('');
+  const [photoSort, setPhotoSort] = useState('newest'); // 'newest' | 'oldest'
   const [selectedSenderKey, setSelectedSenderKey] = useState('');
   const [categoryTab, setCategoryTab] = useState('geotagged'); // 'geotagged' | 'screenshot'
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
@@ -329,11 +365,11 @@ export default function DrivePhotosModal({
       const norm = normalizeSenderName(initialSenderKey);
       setSelectedSenderKey(norm);
       setFilterMode('all');
-    } else if (!selectedSenderKey && allSenders.length > 0) {
-      setSelectedSenderKey(allSenders[0].normalizedName);
+    } else if (!initialSenderKey) {
+      setSelectedSenderKey('');
     }
     closeBtnRef.current?.focus({ preventScroll: true });
-  }, [isOpen, initialSenderKey, allSenders, selectedSenderKey]);
+  }, [isOpen, initialSenderKey]);
 
   useEffect(() => {
     if (!isOpen || lightboxState) return;
@@ -347,39 +383,125 @@ export default function DrivePhotosModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, lightboxState, onClose]);
 
+  const hasActiveDateFilter = datePreset !== 'all' || Boolean(customDate);
+
+  const dateScopedSenders = useMemo(() => {
+    if (!hasActiveDateFilter) return allSenders;
+
+    const nowMs = Date.now();
+    const todayKey = getLocalDateKey(nowMs);
+    const cutoffMs =
+      datePreset === '7d'
+        ? nowMs - 7 * 86400 * 1000
+        : datePreset === '30d'
+        ? nowMs - 30 * 86400 * 1000
+        : 0;
+
+    const matchesPhotoDate = (photo) => {
+      if (customDate) {
+        return getLocalDateKey(photo.uploadedAt) === customDate;
+      }
+      if (datePreset === 'today') {
+        return getLocalDateKey(photo.uploadedAt) === todayKey;
+      }
+      if (cutoffMs > 0) {
+        return (photo.uploadedMs || 0) >= cutoffMs;
+      }
+      return true;
+    };
+
+    const result = [];
+    for (let i = 0; i < allSenders.length; i += 1) {
+      const s = allSenders[i];
+      const geotaggedPhotos = s.geotaggedPhotos.filter(matchesPhotoDate);
+      const googleEarthScreenshots = s.googleEarthScreenshots.filter(matchesPhotoDate);
+      const totalPhotos = geotaggedPhotos.length + googleEarthScreenshots.length;
+      if (totalPhotos === 0) continue;
+
+      let latestUploadedMs = 0;
+      let latestUploadedAt = null;
+      const combined = [...geotaggedPhotos, ...googleEarthScreenshots];
+      for (let k = 0; k < combined.length; k += 1) {
+        if ((combined[k].uploadedMs || 0) > latestUploadedMs) {
+          latestUploadedMs = combined[k].uploadedMs || 0;
+          latestUploadedAt = combined[k].uploadedAt || null;
+        }
+      }
+
+      result.push({
+        ...s,
+        geotaggedPhotos,
+        googleEarthScreenshots,
+        totalPhotos,
+        latestUploadedAt,
+        latestUploadedMs,
+      });
+    }
+    return result;
+  }, [allSenders, hasActiveDateFilter, datePreset, customDate]);
+
+  const dateMatchedCount = useMemo(
+    () => dateScopedSenders.filter((s) => s.isMatched).length,
+    [dateScopedSenders]
+  );
+  const dateUnmatchedCount = dateScopedSenders.length - dateMatchedCount;
+
   const filteredSenders = useMemo(() => {
     const base =
       filterMode === 'matched'
-        ? matchedSenders
+        ? dateScopedSenders.filter((s) => s.isMatched)
         : filterMode === 'unmatched'
-        ? unmatchedSenders
-        : allSenders;
+        ? dateScopedSenders.filter((s) => !s.isMatched)
+        : dateScopedSenders;
 
     const rawQuery = String(searchQuery || '').trim().toLowerCase();
     const normQuery = normalizeSenderName(searchQuery);
-    if (!rawQuery) return base;
-    return base.filter((s) => {
-      if (normalizeSenderName(s.senderName).includes(normQuery)) return true;
-      if (Array.isArray(s.inspectors)) {
-        return s.inspectors.some(
-          (ins) =>
-            (ins.name && normalizeSenderName(ins.name).includes(normQuery)) ||
-            (ins.email && ins.email.toLowerCase().includes(rawQuery))
-        );
+    const searched = !rawQuery
+      ? base
+      : base.filter((s) => {
+          if (normalizeSenderName(s.senderName).includes(normQuery)) return true;
+          if (Array.isArray(s.inspectors)) {
+            return s.inspectors.some(
+              (ins) =>
+                (ins.name && normalizeSenderName(ins.name).includes(normQuery)) ||
+                (ins.email && ins.email.toLowerCase().includes(rawQuery))
+            );
+          }
+          return false;
+        });
+
+    const sorted = [...searched];
+    sorted.sort((a, b) => {
+      if (senderSort === 'name') {
+        return a.senderName.localeCompare(b.senderName);
       }
-      return false;
+      if (senderSort === 'most') {
+        if (b.totalPhotos !== a.totalPhotos) return b.totalPhotos - a.totalPhotos;
+        return (b.latestUploadedMs || 0) - (a.latestUploadedMs || 0);
+      }
+      if (senderSort === 'oldest') {
+        const aMs = a.latestUploadedMs || Number.MAX_SAFE_INTEGER;
+        const bMs = b.latestUploadedMs || Number.MAX_SAFE_INTEGER;
+        if (aMs !== bMs) return aMs - bMs;
+        return a.senderName.localeCompare(b.senderName);
+      }
+      // Default: 'latest'
+      const diff = (b.latestUploadedMs || 0) - (a.latestUploadedMs || 0);
+      if (diff !== 0) return diff;
+      return a.senderName.localeCompare(b.senderName);
     });
-  }, [filterMode, matchedSenders, unmatchedSenders, allSenders, searchQuery]);
+    return sorted;
+  }, [filterMode, dateScopedSenders, searchQuery, senderSort]);
 
   const selectedSender = useMemo(() => {
     if (!filteredSenders.length) {
-      return allSenders.find((s) => s.normalizedName === selectedSenderKey) || null;
+      return dateScopedSenders.find((s) => s.normalizedName === selectedSenderKey) || null;
     }
     return (
       filteredSenders.find((s) => s.normalizedName === selectedSenderKey) ||
       filteredSenders[0]
     );
-  }, [filteredSenders, allSenders, selectedSenderKey]);
+  }, [filteredSenders, dateScopedSenders, selectedSenderKey]);
 
   useEffect(() => {
     if (!selectedSender) return;
@@ -403,14 +525,22 @@ export default function DrivePhotosModal({
   const matchedFiltered = filteredSenders.filter((s) => s.isMatched);
   const unmatchedFiltered = filteredSenders.filter((s) => !s.isMatched);
 
-  const activeCategoryPhotos = !selectedSender
-    ? []
-    : categoryTab === 'screenshot'
-    ? selectedSender.googleEarthScreenshots
-    : selectedSender.geotaggedPhotos;
+  const activeCategoryPhotos = useMemo(() => {
+    if (!selectedSender) return [];
+    const list =
+      categoryTab === 'screenshot'
+        ? selectedSender.googleEarthScreenshots
+        : selectedSender.geotaggedPhotos;
+    return [...list].sort((a, b) =>
+      photoSort === 'oldest'
+        ? (a.uploadedMs || 0) - (b.uploadedMs || 0)
+        : (b.uploadedMs || 0) - (a.uploadedMs || 0)
+    );
+  }, [selectedSender, categoryTab, photoSort]);
 
   const renderSenderRow = (sender) => {
     const isSelected = selectedSender?.normalizedName === sender.normalizedName;
+    const latestLabel = formatSenderLatestDate(sender.latestUploadedAt);
     return (
       <button
         key={sender.normalizedName || sender.senderName}
@@ -429,16 +559,23 @@ export default function DrivePhotosModal({
           </div>
           <div className="mt-0.5 truncate text-[11px] text-[var(--harvest-muted)]">
             {sender.isMatched
-              ? `${sender.matchedLots.length} registered lot${sender.matchedLots.length === 1 ? '' : 's'}`
-              : 'Unmatched sender'}
+              ? `${sender.matchedLots.length} lot${sender.matchedLots.length === 1 ? '' : 's'}`
+              : 'Unmatched'}
             {sender.inspectors?.length > 0 && (
               <> · {sender.inspectors.map((i) => i.name || i.email).filter(Boolean).join(', ')}</>
             )}
           </div>
         </div>
-        <span className="shrink-0 rounded border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--harvest-ink)]">
-          {sender.totalPhotos}
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <span className="rounded border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--harvest-ink)]">
+            {sender.totalPhotos}
+          </span>
+          {latestLabel && (
+            <span className="text-[10px] font-medium tabular-nums text-[var(--harvest-muted)]">
+              {latestLabel}
+            </span>
+          )}
+        </div>
       </button>
     );
   };
@@ -578,9 +715,9 @@ export default function DrivePhotosModal({
                     className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-track)] p-0.5 text-[11px] font-semibold"
                   >
                     {[
-                      { id: 'all', label: `All (${allSenders.length})` },
-                      { id: 'matched', label: `Matched (${matchedSenders.length})` },
-                      { id: 'unmatched', label: `Unmatched (${unmatchedSenders.length})` },
+                      { id: 'all', label: `All (${dateScopedSenders.length})` },
+                      { id: 'matched', label: `Matched (${dateMatchedCount})` },
+                      { id: 'unmatched', label: `Unmatched (${dateUnmatchedCount})` },
                     ].map((tab) => {
                       const active = filterMode === tab.id;
                       return (
@@ -601,6 +738,67 @@ export default function DrivePhotosModal({
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Sort & Date filters */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      aria-label="Sort senders"
+                      value={senderSort}
+                      onChange={(e) => setSenderSort(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-[11px] font-semibold text-[var(--harvest-ink)] focus:border-[var(--harvest-teal)] focus:outline-none"
+                    >
+                      <option value="latest">Latest upload</option>
+                      <option value="oldest">Oldest upload</option>
+                      <option value="name">Name (A–Z)</option>
+                      <option value="most">Most photos</option>
+                    </select>
+
+                    <select
+                      aria-label="Filter by upload date range"
+                      value={customDate ? 'custom' : datePreset}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'custom') return;
+                        setCustomDate('');
+                        setDatePreset(val);
+                      }}
+                      className="h-8 w-full rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-[11px] font-semibold text-[var(--harvest-ink)] focus:border-[var(--harvest-teal)] focus:outline-none"
+                    >
+                      <option value="all">All dates</option>
+                      <option value="today">Today</option>
+                      <option value="7d">Last 7 days</option>
+                      <option value="30d">Last 30 days</option>
+                      {customDate && <option value="custom">{customDate}</option>}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      aria-label="Pick upload date"
+                      value={customDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomDate(val);
+                        setDatePreset(val ? 'custom' : 'all');
+                      }}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-[11px] text-[var(--harvest-ink)] focus:border-[var(--harvest-teal)] focus:outline-none"
+                    />
+                    {hasActiveDateFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomDate('');
+                          setDatePreset('all');
+                        }}
+                        aria-label="Clear date filter"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-[11px] font-semibold text-[var(--harvest-muted)] hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)]"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                        <span>Clear</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -683,35 +881,49 @@ export default function DrivePhotosModal({
                       )}
                     </div>
 
-                    {/* Category tabs */}
-                    <div className="flex shrink-0 items-center gap-2 border-b border-[var(--harvest-divider)] px-4 py-2">
-                      {[
-                        {
-                          id: 'geotagged',
-                          label: `Geotagged Photos (${selectedSender.geotaggedPhotos.length})`,
-                        },
-                        {
-                          id: 'screenshot',
-                          label: `Google Earth Screenshots (${selectedSender.googleEarthScreenshots.length})`,
-                        },
-                      ].map((tab) => {
-                        const active = categoryTab === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setCategoryTab(tab.id)}
-                            className={
-                              'min-h-9 rounded-lg border px-3 text-xs font-semibold transition-colors ' +
-                              (active
-                                ? 'border-[var(--harvest-teal)] bg-[var(--harvest-selected)] text-[var(--harvest-ink)]'
-                                : 'border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
-                            }
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
+                    {/* Category tabs & photo sort toggle */}
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--harvest-divider)] px-4 py-2">
+                      <div className="flex items-center gap-2">
+                        {[
+                          {
+                            id: 'geotagged',
+                            label: `Geotagged Photos (${selectedSender.geotaggedPhotos.length})`,
+                          },
+                          {
+                            id: 'screenshot',
+                            label: `Google Earth Screenshots (${selectedSender.googleEarthScreenshots.length})`,
+                          },
+                        ].map((tab) => {
+                          const active = categoryTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setCategoryTab(tab.id)}
+                              className={
+                                'min-h-9 rounded-lg border px-3 text-xs font-semibold transition-colors ' +
+                                (active
+                                  ? 'border-[var(--harvest-teal)] bg-[var(--harvest-selected)] text-[var(--harvest-ink)]'
+                                  : 'border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
+                              }
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPhotoSort((prev) => (prev === 'newest' ? 'oldest' : 'newest'))
+                        }
+                        aria-label="Toggle photo sort order"
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2.5 text-xs font-semibold text-[var(--harvest-ink)] transition-colors hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5 text-[var(--harvest-muted)]" aria-hidden="true" />
+                        <span>{photoSort === 'newest' ? 'Newest first' : 'Oldest first'}</span>
+                      </button>
                     </div>
 
                     <div className="scroll-clean min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

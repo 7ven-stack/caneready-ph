@@ -29,7 +29,18 @@ function extractInspectorFromFilename(filename) {
   const base = raw.replace(/\.[^.]+$/, '').trim();
   const tagged = base.match(/(?:^|[\s_-])inspector[-_\s]+(.+)$/i);
   if (tagged?.[1]) {
-    const parsed = tagged[1].replace(/\s+/g, ' ').trim();
+    let parsed = tagged[1].replace(/\s+/g, ' ').trim();
+    const dupIdx = parsed.indexOf(' - ');
+    if (dupIdx > -1) {
+      const head = parsed.slice(0, dupIdx).trim();
+      const tail = parsed.slice(dupIdx + 3).trim();
+      if (tail && !/^\d+$/.test(tail)) {
+        // Prefer properly capitalized trailing ` - <Name>` if it matches or replaces lowercase tag
+        parsed = normalizeSenderName(head) === normalizeSenderName(tail) ? tail : head;
+      } else {
+        parsed = head;
+      }
+    }
     if (parsed) return parsed;
   }
   const sepIdx = base.lastIndexOf(' - ');
@@ -50,6 +61,9 @@ function normalizePhotoItem(raw, category) {
   const inspectorEmail = raw?.inspectorEmail
     ? String(raw.inspectorEmail).trim()
     : null;
+  const uploadedAt = raw?.uploadedAt ? String(raw.uploadedAt) : '';
+  const parsedMs = uploadedAt ? Date.parse(uploadedAt) : NaN;
+  const uploadedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
 
   return {
     id,
@@ -69,7 +83,8 @@ function normalizePhotoItem(raw, category) {
     driveUrl: String(
       raw?.driveUrl || `https://drive.google.com/file/d/${id}/view`
     ),
-    uploadedAt: raw?.uploadedAt ? String(raw.uploadedAt) : '',
+    uploadedAt,
+    uploadedMs,
     inspectorName: inspectorName || null,
     inspectorEmail: inspectorEmail || null,
     category,
@@ -121,22 +136,39 @@ function normalizePayload(data) {
         .filter(Boolean);
 
       const inspectorMap = new Map();
+      const upsertInspector = (rawName, rawEmail) => {
+        const iName = rawName ? String(rawName).trim() : null;
+        const iEmail = rawEmail ? String(rawEmail).trim() : null;
+        if (!iName && !iEmail) return;
+        const nameKey = iName ? normalizeSenderName(iName) : '';
+        const emailKey = iEmail ? iEmail.toLowerCase() : '';
+        const key = nameKey || emailKey;
+        const existing = inspectorMap.get(key);
+        if (!existing) {
+          inspectorMap.set(key, { name: iName, email: iEmail });
+        } else {
+          if (iName && (!existing.name || existing.name === existing.name.toLowerCase())) {
+            existing.name = iName;
+          }
+          if (iEmail && !existing.email) {
+            existing.email = iEmail;
+          }
+        }
+      };
+
       const rawInspectors = Array.isArray(sender?.inspectors) ? sender.inspectors : [];
       for (let k = 0; k < rawInspectors.length; k += 1) {
-        const entry = rawInspectors[k];
-        const iName = entry?.name ? String(entry.name).trim() : null;
-        const iEmail = entry?.email ? String(entry.email).trim() : null;
-        if (!iName && !iEmail) continue;
-        const key = `${(iName || '').toLowerCase()}|${(iEmail || '').toLowerCase()}`;
-        if (!inspectorMap.has(key)) inspectorMap.set(key, { name: iName, email: iEmail });
+        upsertInspector(rawInspectors[k]?.name, rawInspectors[k]?.email);
       }
       const allPhotos = [...geotaggedPhotos, ...googleEarthScreenshots];
+      let latestUploadedMs = 0;
+      let latestUploadedAt = null;
       for (let k = 0; k < allPhotos.length; k += 1) {
         const p = allPhotos[k];
-        if (!p.inspectorName && !p.inspectorEmail) continue;
-        const key = `${(p.inspectorName || '').toLowerCase()}|${(p.inspectorEmail || '').toLowerCase()}`;
-        if (!inspectorMap.has(key)) {
-          inspectorMap.set(key, { name: p.inspectorName, email: p.inspectorEmail });
+        upsertInspector(p.inspectorName, p.inspectorEmail);
+        if (p.uploadedMs > latestUploadedMs) {
+          latestUploadedMs = p.uploadedMs;
+          latestUploadedAt = p.uploadedAt || null;
         }
       }
 
@@ -144,6 +176,8 @@ function normalizePayload(data) {
         senderName,
         normalizedName,
         totalPhotos: geotaggedPhotos.length + googleEarthScreenshots.length,
+        latestUploadedAt,
+        latestUploadedMs,
         inspectors: Array.from(inspectorMap.values()),
         geotaggedPhotos,
         googleEarthScreenshots,
