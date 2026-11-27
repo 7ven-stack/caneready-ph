@@ -387,7 +387,7 @@ export default function DrivePhotosModal({
   const hasActiveDateFilter = datePreset !== 'all' || Boolean(customDate);
 
   const dateScopedSenders = useMemo(() => {
-    if (!hasActiveDateFilter) return allSenders;
+    if (!isOpen || !hasActiveDateFilter) return allSenders;
 
     const nowMs = Date.now();
     const todayKey = getLocalDateKey(nowMs);
@@ -406,7 +406,7 @@ export default function DrivePhotosModal({
         return getLocalDateKey(photo.uploadedAt) === todayKey;
       }
       if (cutoffMs > 0) {
-        return (photo.uploadedMs || 0) >= cutoffMs;
+        return photo.uploadedMs >= cutoffMs && photo.uploadedMs <= nowMs;
       }
       return true;
     };
@@ -439,7 +439,7 @@ export default function DrivePhotosModal({
       });
     }
     return result;
-  }, [allSenders, hasActiveDateFilter, datePreset, customDate]);
+  }, [allSenders, hasActiveDateFilter, isOpen, datePreset, customDate]);
 
   const dateMatchedCount = useMemo(
     () => dateScopedSenders.filter((s) => s.isMatched).length,
@@ -644,6 +644,14 @@ export default function DrivePhotosModal({
             </div>
           </div>
 
+          {configured && updatedAt && !error && (stats?.sheetError || !stats) && (
+            <p role="status" className="shrink-0 border-b border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-4 py-2 text-xs text-[var(--harvest-ink)]">
+              {stats
+                ? 'The response spreadsheet could not be read. Photos from Drive folders may be available.'
+                : 'The Drive endpoint did not report spreadsheet totals. Photos may be missing.'}
+            </p>
+          )}
+
           {/* Body states */}
           {!configured ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
@@ -688,10 +696,7 @@ export default function DrivePhotosModal({
             </div>
           ) : allSenders.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-              <p className="text-sm font-bold">No organized sender folders yet</p>
-              <p className="max-w-md text-xs text-[var(--harvest-muted)]">
-                Run <code className="rounded bg-[var(--harvest-track)] px-1.5 py-0.5 font-mono">organizeExistingFiles()</code> in Google Apps Script to group form uploads into sender folders, then click Refresh.
-              </p>
+              <p className="text-sm font-bold">No field photos found</p>
             </div>
           ) : (
             <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] overflow-hidden">

@@ -29,7 +29,14 @@
  */
 
 var CONFIG = {
-  // Root Google Drive folder URL or ID ("HARVEST SCHEDULE (File responses)")
+  SPREADSHEET_URL:
+    "https://docs.google.com/spreadsheets/d/1JDTrMIXAzA3eBJaJerudn_ZiUgNVNqlxotnVR_Ja9SA/edit",
+
+  // Parent of both Form upload folders, used by the read-only API scan
+  RESPONSE_FOLDER_URL:
+    "https://drive.google.com/drive/folders/1m2VsNoFKSkBz2GQ7J5PwrYX_1aspQJaWefXVzG0W-SCsncQ8f9HfGFBjOC-XmaPG9XYiGo-7",
+
+  // Existing geotagged upload folder where the organizer writes sender folders
   ROOT_FOLDER_URL:
     "https://drive.google.com/drive/folders/1CQDLaZTsGSvPr7s0HGPyjmLr2F7JiTxVz8QNvXg5llu6UFtefx6psxjXAnHzPqzQuZBz_hPd",
 
@@ -56,6 +63,7 @@ var CONFIG = {
 
   // Case-insensitive header keyword matches
   SENDER_HEADER_KEYWORDS: [
+    "planter's name",
     "planter",
     "farm owner",
     "landowner",
@@ -81,7 +89,13 @@ var CONFIG = {
     "map image",
     "sketch",
   ],
-  TIMESTAMP_HEADER_KEYWORDS: ["timestamp", "date submitted", "submission date", "date"],
+  TIMESTAMP_HEADER_KEYWORDS: [
+    "timestamp",
+    "date submitted",
+    "submission date",
+    "date of inspection",
+    "date",
+  ],
   EMAIL_HEADER_KEYWORDS: [
     "email address",
     "sender email",
@@ -89,6 +103,7 @@ var CONFIG = {
     "email",
   ],
   INSPECTOR_HEADER_KEYWORDS: [
+    "name of inspector",
     "inspector",
     "inspector name",
     "field inspector",
@@ -242,11 +257,11 @@ function extractInspectorFromFilename(filename) {
   return null;
 }
 
-function getRootFolder() {
-  var rootId = extractDriveId(CONFIG.ROOT_FOLDER_URL);
+function getRootFolder(folderUrl) {
+  var rootId = extractDriveId(folderUrl || CONFIG.ROOT_FOLDER_URL);
   if (!rootId) {
     throw new Error(
-      "Invalid CONFIG.ROOT_FOLDER_URL: could not parse folder ID.",
+      "Could not parse the configured Drive folder ID.",
     );
   }
   return DriveApp.getFolderById(rootId);
@@ -403,7 +418,10 @@ function resolveColumnMap(headers) {
 
   // Also allow additional sender/planter name columns in case earlier columns are blank on some rows
   var allSenderCols = findAllColumnIndices(headers, CONFIG.SENDER_HEADER_KEYWORDS, senderExcluded);
-  if (senderCol >= 0 && allSenderCols.indexOf(senderCol) === -1) {
+  if (senderCol >= 0) {
+    allSenderCols = allSenderCols.filter(function (col) {
+      return col !== senderCol;
+    });
     allSenderCols.unshift(senderCol);
   }
 
@@ -415,6 +433,7 @@ function resolveColumnMap(headers) {
     screenshot: screenshotCols.length > 0 ? screenshotCols[0] : -1,
     screenshotCols: screenshotCols,
     timestamp: findColumnIndex(headers, CONFIG.TIMESTAMP_HEADER_KEYWORDS, photoColsSet),
+    inspectionDate: findColumnIndex(headers, ["date of inspection"], photoColsSet),
     email: emailCol,
     inspector: inspectorCol,
   };
@@ -447,12 +466,15 @@ function parseFormRowData(headers, columnMap, rowValues) {
       ? cleanOptionalText(rowValues[columnMap.inspector])
       : null;
 
-  var rowTimestampIso = new Date().toISOString();
-  if (columnMap.timestamp >= 0 && rowValues[columnMap.timestamp]) {
-    var rawTs = rowValues[columnMap.timestamp];
+  var rowTimestampIso = null;
+  var dateColumns = [columnMap.timestamp, columnMap.inspectionDate];
+  for (var d = 0; d < dateColumns.length; d++) {
+    var rawTs = rowValues[dateColumns[d]];
+    if (!rawTs) continue;
     var parsedDate = rawTs instanceof Date ? rawTs : new Date(rawTs);
     if (!isNaN(parsedDate.getTime())) {
       rowTimestampIso = parsedDate.toISOString();
+      break;
     }
   }
 
@@ -532,13 +554,12 @@ function parseFormRowData(headers, columnMap, rowValues) {
 }
 
 function sheetContainsDriveLinksOrHeaders(values) {
-  if (!values || values.length < 2) return false;
+  if (!values || values.length === 0) return false;
   var headers = values[0] || [];
   var colMap = resolveColumnMap(headers);
   if (
     colMap.geotaggedCols.length > 0 ||
-    colMap.screenshotCols.length > 0 ||
-    colMap.timestamp >= 0
+    colMap.screenshotCols.length > 0
   ) {
     return true;
   }
@@ -559,20 +580,32 @@ function sheetContainsDriveLinksOrHeaders(values) {
   return false;
 }
 
+function getFormSpreadsheet() {
+  var sheetId = extractDriveId(CONFIG.SPREADSHEET_URL);
+  var openError = null;
+  if (CONFIG.SPREADSHEET_URL) {
+    if (!sheetId) throw new Error("Invalid CONFIG.SPREADSHEET_URL.");
+    try {
+      return SpreadsheetApp.openById(sheetId);
+    } catch (err) {
+      openError = err;
+    }
+  }
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && (!sheetId || active.getId() === sheetId)) {
+    return active;
+  }
+  throw openError || new Error("No Form Responses spreadsheet found.");
+}
+
 /**
- * Returns ALL relevant tabs in the active spreadsheet (loaded with their values)
- * so older tabs or archived form-response tabs are never missed.
+ * Returns all response tabs, including archived tabs, with their values.
  */
 function getAllFormSheets() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) {
-    throw new Error(
-      "No active spreadsheet found. Open this script from the Form Responses Google Sheet.",
-    );
-  }
+  var ss = getFormSpreadsheet();
   if (CONFIG.FORM_SHEET_NAME) {
     var named = ss.getSheetByName(CONFIG.FORM_SHEET_NAME);
-    if (!named) return [];
+    if (!named) throw new Error("Configured Form Responses tab was not found.");
     var nRow = named.getLastRow();
     var nCol = named.getLastColumn();
     if (nRow < 2 || nCol < 1) return [];
@@ -591,9 +624,9 @@ function getAllFormSheets() {
     var sh = sheets[i];
     var lastRow = sh.getLastRow();
     var lastCol = sh.getLastColumn();
-    if (lastRow < 2 || lastCol < 1) continue;
+    if (lastRow < 1 || lastCol < 1) continue;
     var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
-    if (sheetContainsDriveLinksOrHeaders(vals)) {
+    if (/^form responses\b/i.test(sh.getName()) || sheetContainsDriveLinksOrHeaders(vals)) {
       matched.push({
         sheet: sh,
         name: sh.getName(),
@@ -606,7 +639,7 @@ function getAllFormSheets() {
 
 function getFormSheet() {
   var all = getAllFormSheets();
-  return all.length > 0 ? all[0].sheet : SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  return all.length > 0 ? all[0].sheet : getFormSpreadsheet().getSheets()[0];
 }
 
 function folderContainsFile(folder, fileId) {
@@ -930,8 +963,7 @@ function buildPhotoObject(fileId, opts) {
       ? "Google Earth Screenshot (" + shortId + ").jpg"
       : "Geotagged Photo (" + shortId + ").jpg";
   var fileName = (opts && opts.name) || defaultName;
-  var uploadedAt =
-    (opts && opts.uploadedAt) || new Date().toISOString();
+  var uploadedAt = (opts && opts.uploadedAt) || null;
   var inspectorName =
     (opts && opts.inspectorName) ||
     extractInspectorFromFilename(fileName) ||
@@ -958,7 +990,7 @@ function buildPhotoObject(fileId, opts) {
  * filenames and creation dates without per-file `DriveApp.getFileById()` calls.
  * Also collects any folder files not listed in the Sheet so nothing is hidden.
  */
-function scanDriveFoldersFast(rootFolder) {
+function scanDriveFoldersFast() {
   var fileIndex = {}; // fileId -> { name, uploadedAt }
   var folderSenders = {}; // normSender -> { senderName, geoIds: [], ssIds: [] }
   var unlinkedGeoIds = [];
@@ -981,11 +1013,13 @@ function scanDriveFoldersFast(rootFolder) {
         // Keep shortcut ID if target lookup fails
       }
     }
-    var created = file.getDateCreated();
-    fileIndex[fid] = {
-      name: file.getName(),
-      uploadedAt: created ? created.toISOString() : null,
-    };
+    if (!fileIndex[fid]) {
+      var created = file.getDateCreated();
+      fileIndex[fid] = {
+        name: file.getName(),
+        uploadedAt: created ? created.toISOString() : null,
+      };
+    }
     return fid;
   }
 
@@ -996,6 +1030,11 @@ function scanDriveFoldersFast(rootFolder) {
       if (Date.now() - startTime > MAX_SCAN_MS) return;
       var file = files.next();
       if (file.isTrashed()) continue;
+      var mime = String(file.getMimeType() || "").toLowerCase();
+      if (
+        mime.indexOf("image/") !== 0 &&
+        !/\.(jpe?g|png|webp|heic|gif|bmp|tiff?)$/i.test(file.getName())
+      ) continue;
       var fid = recordIndexedFile(file);
       if (isScreenshot) {
         if (!seenUnlinkedSs[fid]) {
@@ -1010,6 +1049,7 @@ function scanDriveFoldersFast(rootFolder) {
   }
 
   try {
+    var rootFolder = getRootFolder(CONFIG.RESPONSE_FOLDER_URL);
     // 1. Index any image/PDF files sitting directly in the root folder
     var rootFiles = rootFolder.getFiles();
     while (rootFiles.hasNext()) {
@@ -1031,65 +1071,76 @@ function scanDriveFoldersFast(rootFolder) {
     }
 
     // 2. Index raw Google Form response subfolders (plus any additional upload subfolders)
+    var organizedRoots = [];
     var subFolders = rootFolder.getFolders();
     while (subFolders.hasNext()) {
       if (Date.now() - startTime > MAX_SCAN_MS) break;
       var sub = subFolders.next();
       if (sub.isTrashed()) continue;
       var subName = sub.getName();
-
       if (subName === CONFIG.ORGANIZED_PARENT_NAME) {
-        var senderFolders = sub.getFolders();
-        while (senderFolders.hasNext()) {
-          if (Date.now() - startTime > MAX_SCAN_MS) break;
-          var senderFolder = senderFolders.next();
-          if (senderFolder.isTrashed()) continue;
+        organizedRoots.push(sub);
+        continue;
+      }
+      if (subName === CONFIG.GEOTAGGED_SOURCE_FOLDER) {
+        var nestedRoots = sub.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
+        while (nestedRoots.hasNext()) organizedRoots.push(nestedRoots.next());
+      }
+      var isScreenshotSub =
+        subName === CONFIG.SCREENSHOTS_SOURCE_FOLDER ||
+        headerMatchesAny(subName, CONFIG.SCREENSHOT_HEADER_KEYWORDS);
+      indexSourceFolder(sub, isScreenshotSub);
+    }
 
-          var sName = sanitizeFolderName(senderFolder.getName());
-          var sNorm = normalizeName(sName);
-          if (!folderSenders[sNorm]) {
-            folderSenders[sNorm] = {
-              senderName: sName,
-              geoIds: [],
-              ssIds: [],
-            };
-          }
+    // 3. Scan Organized by Sender subfolders, including the existing nested location.
+    for (var o = 0; o < organizedRoots.length; o++) {
+      if (Date.now() - startTime > MAX_SCAN_MS) break;
+      if (organizedRoots[o].isTrashed()) continue;
+      var senderFolders = organizedRoots[o].getFolders();
+      while (senderFolders.hasNext()) {
+        if (Date.now() - startTime > MAX_SCAN_MS) break;
+        var senderFolder = senderFolders.next();
+        if (senderFolder.isTrashed()) continue;
 
-          var geoIter = senderFolder.getFoldersByName(
-            CONFIG.SENDER_GEOTAGGED_SUBFOLDER,
-          );
-          if (geoIter.hasNext()) {
-            var gFolder = geoIter.next();
-            var gFiles = gFolder.getFiles();
-            while (gFiles.hasNext()) {
-              if (Date.now() - startTime > MAX_SCAN_MS) break;
-              var gf = gFiles.next();
-              if (gf.isTrashed()) continue;
-              var gId = recordIndexedFile(gf);
-              folderSenders[sNorm].geoIds.push(gId);
-            }
-          }
+        var sName = sanitizeFolderName(senderFolder.getName());
+        var sNorm = normalizeName(sName);
+        if (!folderSenders[sNorm]) {
+          folderSenders[sNorm] = {
+            senderName: sName,
+            geoIds: [],
+            ssIds: [],
+          };
+        }
 
-          var ssIter = senderFolder.getFoldersByName(
-            CONFIG.SENDER_SCREENSHOTS_SUBFOLDER,
-          );
-          if (ssIter.hasNext()) {
-            var sFolder = ssIter.next();
-            var sFiles = sFolder.getFiles();
-            while (sFiles.hasNext()) {
-              if (Date.now() - startTime > MAX_SCAN_MS) break;
-              var sf = sFiles.next();
-              if (sf.isTrashed()) continue;
-              var sId = recordIndexedFile(sf);
-              folderSenders[sNorm].ssIds.push(sId);
-            }
+        var geoIter = senderFolder.getFoldersByName(
+          CONFIG.SENDER_GEOTAGGED_SUBFOLDER,
+        );
+        if (geoIter.hasNext()) {
+          var gFolder = geoIter.next();
+          var gFiles = gFolder.getFiles();
+          while (gFiles.hasNext()) {
+            if (Date.now() - startTime > MAX_SCAN_MS) break;
+            var gf = gFiles.next();
+            if (gf.isTrashed()) continue;
+            var gId = recordIndexedFile(gf);
+            folderSenders[sNorm].geoIds.push(gId);
           }
         }
-      } else {
-        var isScreenshotSub =
-          subName === CONFIG.SCREENSHOTS_SOURCE_FOLDER ||
-          headerMatchesAny(subName, CONFIG.SCREENSHOT_HEADER_KEYWORDS);
-        indexSourceFolder(sub, isScreenshotSub);
+
+        var ssIter = senderFolder.getFoldersByName(
+          CONFIG.SENDER_SCREENSHOTS_SUBFOLDER,
+        );
+        if (ssIter.hasNext()) {
+          var sFolder = ssIter.next();
+          var sFiles = sFolder.getFiles();
+          while (sFiles.hasNext()) {
+            if (Date.now() - startTime > MAX_SCAN_MS) break;
+            var sf = sFiles.next();
+            if (sf.isTrashed()) continue;
+            var sId = recordIndexedFile(sf);
+            folderSenders[sNorm].ssIds.push(sId);
+          }
+        }
       }
     }
   } catch (err) {
@@ -1136,9 +1187,19 @@ function collectDeduplicatedInspectors(geotaggedPhotos, googleEarthScreenshots) 
  * enriched with Drive folder metadata when available.
  */
 function doGet(e) {
+  var stats = {
+    tabsScanned: 0,
+    totalSheetRows: 0,
+    rowsWithPhotos: 0,
+    sheetPhotosFound: 0,
+    organizedOnlyPhotosFound: 0,
+    sourceFolderOnlyPhotosFound: 0,
+    totalPhotosReturned: 0,
+    skippedUrls: 0,
+    sheetError: null,
+  };
   try {
-    var rootFolder = getRootFolder();
-    var driveScan = scanDriveFoldersFast(rootFolder);
+    var driveScan = scanDriveFoldersFast();
     var fileIndex = driveScan.fileIndex;
     var folderSenders = driveScan.folderSenders;
     var unlinkedGeoIds = driveScan.unlinkedGeoIds || [];
@@ -1146,19 +1207,12 @@ function doGet(e) {
 
     var sendersByNorm = {};
     var seenFileIdsGlobal = {};
-    var stats = {
-      tabsScanned: 0,
-      totalSheetRows: 0,
-      rowsWithPhotos: 0,
-      sheetPhotosFound: 0,
-      organizedOnlyPhotosFound: 0,
-      sourceFolderOnlyPhotosFound: 0,
-      totalPhotosReturned: 0,
-      skippedUrls: 0,
-    };
+    var FALLBACK_OLDER_BUCKET_NAME = "Older / Unassigned Drive Photos";
 
     function getOrCreateSenderBucket(senderName) {
-      var clean = sanitizeFolderName(senderName);
+      var clean = senderName === FALLBACK_OLDER_BUCKET_NAME
+        ? senderName
+        : sanitizeFolderName(senderName);
       var norm = normalizeName(clean);
       if (!sendersByNorm[norm]) {
         sendersByNorm[norm] = {
@@ -1177,6 +1231,7 @@ function doGet(e) {
     try {
       var sheetTabs = getAllFormSheets();
       stats.tabsScanned = sheetTabs.length;
+      if (sheetTabs.length === 0) throw new Error("No Form Responses tabs found.");
 
       for (var t = 0; t < sheetTabs.length; t++) {
         var values = sheetTabs[t].values;
@@ -1208,7 +1263,7 @@ function doGet(e) {
                 category: "geotagged",
                 name: gMeta ? gMeta.name : null,
                 uploadedAt:
-                  (gMeta && gMeta.uploadedAt) || rowData.timestampIso,
+                  rowData.timestampIso || (gMeta && gMeta.uploadedAt),
                 inspectorName: rowData.inspectorName,
                 inspectorEmail: rowData.inspectorEmail,
               }),
@@ -1228,7 +1283,7 @@ function doGet(e) {
                 category: "screenshot",
                 name: sMeta ? sMeta.name : null,
                 uploadedAt:
-                  (sMeta && sMeta.uploadedAt) || rowData.timestampIso,
+                  rowData.timestampIso || (sMeta && sMeta.uploadedAt),
                 inspectorName: rowData.inspectorName,
                 inspectorEmail: rowData.inspectorEmail,
               }),
@@ -1237,7 +1292,7 @@ function doGet(e) {
         }
       }
     } catch (sheetErr) {
-      Logger.log("Warning reading Form Responses sheet in doGet: " + sheetErr);
+      stats.sheetError = String(sheetErr);
     }
 
     // 2. Merge any extra files found inside `Organized by Sender` that were not in the Sheet
@@ -1279,7 +1334,6 @@ function doGet(e) {
     }
 
     // 3. Include any older/unlinked files still sitting in source folders or root folder
-    var FALLBACK_OLDER_BUCKET_NAME = "Older / Unassigned Drive Photos";
     for (var ug = 0; ug < unlinkedGeoIds.length; ug++) {
       var ugId = unlinkedGeoIds[ug];
       if (seenFileIdsGlobal[ugId]) continue;
@@ -1321,10 +1375,10 @@ function doGet(e) {
     for (var normKey in sendersByNorm) {
       var b = sendersByNorm[normKey];
       b.geotaggedPhotos.sort(function (a, b2) {
-        return b2.uploadedAt.localeCompare(a.uploadedAt);
+        return (b2.uploadedAt || "").localeCompare(a.uploadedAt || "");
       });
       b.googleEarthScreenshots.sort(function (a, b2) {
-        return b2.uploadedAt.localeCompare(a.uploadedAt);
+        return (b2.uploadedAt || "").localeCompare(a.uploadedAt || "");
       });
 
       var totalPhotos =
@@ -1364,16 +1418,7 @@ function doGet(e) {
         error:
           err && err.message ? err.message : "Failed to read Drive photos.",
         updatedAt: new Date().toISOString(),
-        stats: {
-          tabsScanned: 0,
-          totalSheetRows: 0,
-          rowsWithPhotos: 0,
-          sheetPhotosFound: 0,
-          organizedOnlyPhotosFound: 0,
-          sourceFolderOnlyPhotosFound: 0,
-          totalPhotosReturned: 0,
-          skippedUrls: 0,
-        },
+        stats: stats,
         senders: [],
       }),
     ).setMimeType(ContentService.MimeType.JSON);

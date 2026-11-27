@@ -1,4 +1,3 @@
-const CACHE_KEY = 'caneready_drive_photos_v1';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 let memoryCache = null;
@@ -196,6 +195,7 @@ function normalizePayload(data) {
         sourceFolderOnlyPhotosFound: Number(rawStats.sourceFolderOnlyPhotosFound) || 0,
         totalPhotosReturned: Number(rawStats.totalPhotosReturned) || 0,
         skippedUrls: Number(rawStats.skippedUrls) || 0,
+        sheetError: rawStats.sheetError ? String(rawStats.sheetError) : null,
       }
     : null;
 
@@ -207,45 +207,14 @@ function normalizePayload(data) {
 }
 
 function readCachedPayload() {
-  const now = Date.now();
-  if (memoryCache && now - memoryCache.savedAt < CACHE_TTL_MS) {
+  if (memoryCache && Date.now() - memoryCache.savedAt < CACHE_TTL_MS) {
     return memoryCache.payload;
   }
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.savedAt !== 'number' || now - parsed.savedAt >= CACHE_TTL_MS) {
-      return null;
-    }
-    const payload = normalizePayload(parsed.payload);
-    memoryCache = { savedAt: parsed.savedAt, payload };
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedPayload(payload) {
-  const entry = { savedAt: Date.now(), payload };
-  memoryCache = entry;
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(entry));
-  } catch {
-    // Ignore sessionStorage quota or private mode failures
-  }
+  return null;
 }
 
 export function clearDrivePhotosCache() {
   memoryCache = null;
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.removeItem(CACHE_KEY);
-  } catch {
-    // Ignore storage failures
-  }
 }
 
 /**
@@ -266,7 +235,7 @@ export async function fetchDrivePhotos({ forceRefresh = false, signal } = {}) {
 
   const response = await fetch(apiUrl, {
     method: 'GET',
-    cache: forceRefresh ? 'no-store' : 'default',
+    cache: 'no-store',
     signal,
   });
 
@@ -280,7 +249,9 @@ export async function fetchDrivePhotos({ forceRefresh = false, signal } = {}) {
   }
 
   const payload = normalizePayload(json);
-  writeCachedPayload(payload);
+  memoryCache = payload.stats?.tabsScanned > 0 && !payload.stats.sheetError
+    ? { savedAt: Date.now(), payload }
+    : null;
   return { configured: true, ...payload };
 }
 
