@@ -10,6 +10,7 @@ export function useDrivePhotos(lots = []) {
   const configured = isDrivePhotosConfigured();
   const [rawSenders, setRawSenders] = useState([]);
   const [updatedAt, setUpdatedAt] = useState(null);
+  const [stats, setStats] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const abortRef = useRef(null);
@@ -39,6 +40,7 @@ export function useDrivePhotos(lots = []) {
       if (controller.signal.aborted) return;
       setRawSenders(result.senders);
       setUpdatedAt(result.updatedAt);
+      setStats(result.stats || null);
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return;
       setError(
@@ -89,6 +91,7 @@ export function useDrivePhotos(lots = []) {
     isLoading,
     error,
     updatedAt,
+    stats,
     allSenders: matched.allSenders,
     matchedSenders: matched.matchedSenders,
     unmatchedSenders: matched.unmatchedSenders,
@@ -99,3 +102,4 @@ export function useDrivePhotos(lots = []) {
 }
 
 export default useDrivePhotos;
+

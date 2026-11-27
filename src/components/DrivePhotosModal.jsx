@@ -341,6 +341,7 @@ export default function DrivePhotosModal({
     isLoading,
     error,
     updatedAt,
+    stats,
     allSenders,
     refresh,
   } = drivePhotos;
@@ -609,7 +610,7 @@ export default function DrivePhotosModal({
                 <p className="truncate text-[11px] text-[var(--harvest-muted)]">
                   {configured
                     ? updatedAt
-                      ? `Synced ${formatPhotoDate(updatedAt)} · ${allSenders.length} sender${allSenders.length === 1 ? '' : 's'}`
+                      ? `Synced ${formatPhotoDate(updatedAt)} · ${allSenders.length} sender${allSenders.length === 1 ? '' : 's'}${stats?.totalPhotosReturned ? ` · ${stats.totalPhotosReturned} photo${stats.totalPhotosReturned === 1 ? '' : 's'}` : ''}${stats?.rowsWithPhotos ? ` (${stats.rowsWithPhotos}/${stats.totalSheetRows} rows)` : ''}`
                       : 'Organized by sender from Google Drive'
                     : 'Drive API endpoint not configured'}
                 </p>

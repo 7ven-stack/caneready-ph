@@ -185,8 +185,19 @@ function normalizePayload(data) {
     })
     .filter((sender) => sender.totalPhotos > 0);
 
+  const rawStats = data?.stats;
+  const stats = rawStats
+    ? {
+        totalSheetRows: Number(rawStats.totalSheetRows) || 0,
+        rowsWithPhotos: Number(rawStats.rowsWithPhotos) || 0,
+        totalPhotosReturned: Number(rawStats.totalPhotosReturned) || 0,
+        skippedUrls: Number(rawStats.skippedUrls) || 0,
+      }
+    : null;
+
   return {
     updatedAt: data?.updatedAt ? String(data.updatedAt) : null,
+    stats,
     senders,
   };
 }
