@@ -145,7 +145,7 @@ function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
   );
 }
 
-function PhotoLightbox({ photos, index, source, senderName, fieldPhotoLabel, onClose, onNavigate }) {
+function PhotoLightbox({ photos, index, source, senderName, categories, onClose, onNavigate }) {
   const closeBtnRef = useRef(null);
   const photo = photos[index];
 
@@ -170,10 +170,7 @@ function PhotoLightbox({ photos, index, source, senderName, fieldPhotoLabel, onC
 
   if (!photo) return null;
 
-  const categoryLabel =
-    photo.category === 'screenshot'
-      ? 'Google Earth Screenshot'
-      : fieldPhotoLabel;
+  const categoryLabel = categories.find(({ key }) => key === photo.category)?.label;
 
   const lightboxContent = (
     <div
@@ -320,6 +317,7 @@ export default function DrivePhotosModal({
     error,
     updatedAt,
     stats,
+    categories,
     allSenders,
     refresh,
   } = drivePhotos;
@@ -331,19 +329,14 @@ export default function DrivePhotosModal({
   const [customDate, setCustomDate] = useState('');
   const [photoSort, setPhotoSort] = useState('newest'); // 'newest' | 'oldest'
   const [selectedSenderKey, setSelectedSenderKey] = useState('');
-  const [categoryTab, setCategoryTab] = useState('geotagged'); // 'geotagged' | 'screenshot'
+  const [categorySelection, setCategorySelection] = useState(null);
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
   const closeBtnRef = useRef(null);
-  const fieldPhotoLabel = activeSource === 'rssi' ? 'Field Photo' : 'Geotagged Photo';
-  const sourceHasScreenshots = useMemo(
-    () => allSenders.some((sender) => sender.googleEarthScreenshots.length > 0),
-    [allSenders]
-  );
 
   function handleSourceChange(source) {
     if (source === activeSource) return;
     setSelectedSenderKey('');
-    setCategoryTab('geotagged');
+    setCategorySelection(null);
     setLightboxState(null);
     setFilterMode('all');
     setSearchQuery('');
@@ -364,6 +357,7 @@ export default function DrivePhotosModal({
     } else if (!initialSenderKey) {
       setSelectedSenderKey('');
     }
+    setCategorySelection(null);
     closeBtnRef.current?.focus({ preventScroll: true });
   }, [isOpen, initialSenderKey]);
 
@@ -409,25 +403,25 @@ export default function DrivePhotosModal({
     const result = [];
     for (let i = 0; i < allSenders.length; i += 1) {
       const s = allSenders[i];
-      const geotaggedPhotos = s.geotaggedPhotos.filter(matchesPhotoDate);
-      const googleEarthScreenshots = s.googleEarthScreenshots.filter(matchesPhotoDate);
-      const totalPhotos = geotaggedPhotos.length + googleEarthScreenshots.length;
-      if (totalPhotos === 0) continue;
-
+      let totalPhotos = 0;
       let latestUploadedMs = 0;
       let latestUploadedAt = null;
-      const combined = [...geotaggedPhotos, ...googleEarthScreenshots];
-      for (let k = 0; k < combined.length; k += 1) {
-        if ((combined[k].uploadedMs || 0) > latestUploadedMs) {
-          latestUploadedMs = combined[k].uploadedMs || 0;
-          latestUploadedAt = combined[k].uploadedAt || null;
-        }
-      }
+      const photosByCategory = Object.fromEntries(
+        Object.entries(s.photosByCategory).map(([key, photos]) => [key, photos.filter((photo) => {
+          if (!matchesPhotoDate(photo)) return false;
+          totalPhotos += 1;
+          if (photo.uploadedMs > latestUploadedMs) {
+            latestUploadedMs = photo.uploadedMs;
+            latestUploadedAt = photo.uploadedAt;
+          }
+          return true;
+        })])
+      );
+      if (totalPhotos === 0) continue;
 
       result.push({
         ...s,
-        geotaggedPhotos,
-        googleEarthScreenshots,
+        photosByCategory,
         totalPhotos,
         latestUploadedAt,
         latestUploadedMs,
@@ -499,22 +493,13 @@ export default function DrivePhotosModal({
     );
   }, [filteredSenders, dateScopedSenders, selectedSenderKey]);
 
-  useEffect(() => {
-    if (!selectedSender) return;
-    if (
-      categoryTab === 'geotagged' &&
-      selectedSender.geotaggedPhotos.length === 0 &&
-      selectedSender.googleEarthScreenshots.length > 0
-    ) {
-      setCategoryTab('screenshot');
-    } else if (
-      categoryTab === 'screenshot' &&
-      selectedSender.googleEarthScreenshots.length === 0 &&
-      selectedSender.geotaggedPhotos.length > 0
-    ) {
-      setCategoryTab('geotagged');
-    }
-  }, [selectedSender, categoryTab]);
+  const senderKey = selectedSender?.normalizedName;
+  const defaultCategory = categories.find(({ key }) => selectedSender?.photosByCategory[key]?.length)
+    || categories[0];
+  const activeCategory = categorySelection?.senderKey === senderKey && categorySelection?.source === activeSource
+    ? categories.find(({ key }) => key === categorySelection.key) || defaultCategory
+    : defaultCategory;
+  const categoryTab = activeCategory?.key;
 
   const [selectedInspector, setSelectedInspector] = useState('');
   const [gridCols, setGridCols] = useState(3);
@@ -523,7 +508,11 @@ export default function DrivePhotosModal({
 
   useEffect(() => {
     setSelectedInspector('');
-  }, [selectedSender?.normalizedName, activeSource]);
+  }, [senderKey, activeSource]);
+
+  useEffect(() => {
+    setCategorySelection(null);
+  }, [senderKey, activeSource, datePreset, customDate]);
 
   useEffect(() => {
     setVisiblePhotoCount(VISIBLE_PHOTOS_STEP);
@@ -542,10 +531,7 @@ export default function DrivePhotosModal({
 
   const activeCategoryPhotos = useMemo(() => {
     if (!selectedSender) return [];
-    const rawList =
-      categoryTab === 'screenshot'
-        ? selectedSender.googleEarthScreenshots
-        : selectedSender.geotaggedPhotos;
+    const rawList = selectedSender.photosByCategory[categoryTab] || [];
     const filteredList = selectedInspector
       ? rawList.filter((photo) => getPhotoInspectorKeys(photo).includes(selectedInspector))
       : rawList;
@@ -925,8 +911,8 @@ export default function DrivePhotosModal({
                             {selectedSender.senderName}
                           </h3>
                           <p className="mt-0.5 text-xs tabular-nums text-slate-500 dark:text-zinc-400">
-                            {selectedSender.geotaggedPhotos.length} {activeSource === 'rssi' ? 'field' : 'geotagged'} photo{selectedSender.geotaggedPhotos.length === 1 ? '' : 's'}
-                            {sourceHasScreenshots && ` · ${selectedSender.googleEarthScreenshots.length} Google Earth screenshot${selectedSender.googleEarthScreenshots.length === 1 ? '' : 's'}`}
+                            {selectedSender.totalPhotos} total photo{selectedSender.totalPhotos === 1 ? '' : 's'}
+                            {' · '}{categories.length} categories
                           </p>
 
                           {selectedSender.inspectors?.length > 0 && (
@@ -1002,31 +988,23 @@ export default function DrivePhotosModal({
 
                       {/* Category tabs, sort toggle & grid density */}
                       <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5">
-                        <div className="flex items-center gap-1.5">
-                          {[
-                            {
-                              id: 'geotagged',
-                              label: `${fieldPhotoLabel}s (${selectedSender.geotaggedPhotos.length})`,
-                            },
-                            {
-                              id: 'screenshot',
-                              label: `Google Earth Screenshots (${selectedSender.googleEarthScreenshots.length})`,
-                            },
-                          ].filter((tab) => tab.id !== 'screenshot' || sourceHasScreenshots).map((tab) => {
-                            const active = categoryTab === tab.id;
+                        <div role="group" aria-label="Photo categories" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          {categories.map(({ key, label }) => {
+                            const active = categoryTab === key;
                             return (
                               <button
-                                key={tab.id}
+                                key={key}
                                 type="button"
-                                onClick={() => setCategoryTab(tab.id)}
+                                aria-pressed={active}
+                                onClick={() => setCategorySelection({ key, senderKey, source: activeSource })}
                                 className={
-                                  'h-8 rounded-sm border px-3 text-xs font-semibold tabular-nums transition-colors ' +
+                                  'min-h-9 max-w-full rounded-sm border px-2 text-xs font-semibold tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
                                   (active
                                     ? 'border-emerald-700 bg-emerald-700 text-white shadow-sm'
-                                    : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-800 hover:text-slate-900 dark:hover:text-zinc-100')
+                                    : 'border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800')
                                 }
                               >
-                                {tab.label}
+                                {label} ({selectedSender.photosByCategory[key]?.length || 0})
                               </button>
                             );
                           })}
@@ -1125,11 +1103,7 @@ export default function DrivePhotosModal({
                                     key={photo.id}
                                     photo={photo}
                                     source={activeSource}
-                                    categoryLabel={
-                                      categoryTab === 'screenshot'
-                                        ? 'Google Earth Screenshot'
-                                        : fieldPhotoLabel
-                                    }
+                                    categoryLabel={activeCategory?.label}
                                     onOpen={() =>
                                       setLightboxState({
                                         photos: activeCategoryPhotos,
@@ -1175,7 +1149,7 @@ export default function DrivePhotosModal({
           photos={lightboxState.photos}
           index={lightboxState.index}
           source={activeSource}
-          fieldPhotoLabel={fieldPhotoLabel}
+          categories={categories}
           senderName={selectedSender?.senderName || ''}
           onClose={() => setLightboxState(null)}
           onNavigate={(nextIndex) =>

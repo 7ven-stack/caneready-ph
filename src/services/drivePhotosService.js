@@ -7,6 +7,22 @@ export const DRIVE_PHOTO_SOURCES = {
   rssi: 'RSSI Inspection',
 };
 
+const GEOTAGGED_CATEGORY = { key: 'geotagged', label: 'Geotagged Photos' };
+const SCREENSHOT_CATEGORY = { key: 'screenshots', label: 'Google Earth Screenshots' };
+const DEFAULT_CATEGORIES = {
+  harvest: [GEOTAGGED_CATEGORY, SCREENSHOT_CATEGORY],
+  rssi: [
+    GEOTAGGED_CATEGORY,
+    { key: 'fieldCondition', label: 'Field Condition Photos' },
+    { key: 'fieldEntrance', label: 'Field Entrance / Landmark' },
+    SCREENSHOT_CATEGORY,
+  ],
+};
+
+export function getDrivePhotoCategories(source = 'harvest') {
+  return DEFAULT_CATEGORIES[source];
+}
+
 export function getDrivePhotosApiUrl(source = 'harvest') {
   const sharedUrl = String(import.meta.env.VITE_DRIVE_PHOTOS_API_URL || '').trim();
   return source === 'rssi'
@@ -211,7 +227,19 @@ export function getPhotoCandidateUrls(photo, size = 'thumb') {
   ];
 }
 
-function normalizePayload(data) {
+function normalizePayload(data, source) {
+  const definedCategories = new Map();
+  if (Array.isArray(data?.categories)) {
+    for (const category of data.categories) {
+      if (typeof category?.key === 'string' && /^[a-z][a-zA-Z0-9]*$/.test(category.key) &&
+          typeof category.label === 'string' && category.label.trim()) {
+        definedCategories.set(category.key, { key: category.key, label: category.label.trim() });
+      }
+    }
+  }
+  const categories = definedCategories.size > 0
+    ? [...definedCategories.values()]
+    : getDrivePhotoCategories(source);
   const rawSenders = Array.isArray(data?.senders) ? data.senders : [];
   const senders = rawSenders
     .map((sender) => {
@@ -219,18 +247,20 @@ function normalizePayload(data) {
       const normalizedName = normalizeSenderName(
         sender?.normalizedName || senderName
       );
-      const geotaggedPhotos = (
-        Array.isArray(sender?.geotaggedPhotos) ? sender.geotaggedPhotos : []
-      )
-        .map((item) => normalizePhotoItem(item, 'geotagged'))
-        .filter(Boolean);
-      const googleEarthScreenshots = (
-        Array.isArray(sender?.googleEarthScreenshots)
-          ? sender.googleEarthScreenshots
-          : []
-      )
-        .map((item) => normalizePhotoItem(item, 'screenshot'))
-        .filter(Boolean);
+      const seenIds = new Set();
+      const photosByCategory = Object.fromEntries(categories.map(({ key }) => {
+        const legacyPhotos = key === 'geotagged' ? sender?.geotaggedPhotos
+          : key === 'screenshots' ? sender?.googleEarthScreenshots : [];
+        const rawPhotos = sender?.photosByCategory ? sender.photosByCategory[key] : legacyPhotos;
+        const photos = [];
+        for (const item of Array.isArray(rawPhotos) ? rawPhotos : []) {
+          const photo = normalizePhotoItem(item, key);
+          if (!photo || seenIds.has(photo.id)) continue;
+          seenIds.add(photo.id);
+          photos.push(photo);
+        }
+        return [key, photos];
+      }));
 
       const inspectorMap = new Map();
       const upsertInspector = (rawName, rawEmail) => {
@@ -257,7 +287,7 @@ function normalizePayload(data) {
       for (let k = 0; k < rawInspectors.length; k += 1) {
         upsertInspector(rawInspectors[k]?.name, rawInspectors[k]?.email);
       }
-      const allPhotos = [...geotaggedPhotos, ...googleEarthScreenshots];
+      const allPhotos = Object.values(photosByCategory).flat();
       let latestUploadedMs = 0;
       let latestUploadedAt = null;
       for (let k = 0; k < allPhotos.length; k += 1) {
@@ -272,12 +302,15 @@ function normalizePayload(data) {
       return {
         senderName,
         normalizedName,
-        totalPhotos: geotaggedPhotos.length + googleEarthScreenshots.length,
+        totalPhotos: seenIds.size,
         latestUploadedAt,
         latestUploadedMs,
         inspectors: Array.from(inspectorMap.values()),
-        geotaggedPhotos,
-        googleEarthScreenshots,
+        photosByCategory,
+        geotaggedPhotos: allPhotos
+          .filter((photo) => photo.category !== 'screenshots')
+          .sort((a, b) => b.uploadedMs - a.uploadedMs),
+        googleEarthScreenshots: photosByCategory.screenshots || [],
       };
     })
     .filter((sender) => sender.totalPhotos > 0);
@@ -298,6 +331,7 @@ function normalizePayload(data) {
     : null;
 
   return {
+    categories,
     updatedAt: data?.updatedAt ? String(data.updatedAt) : null,
     stats,
     senders,
@@ -322,7 +356,7 @@ async function readCachedPayload(source, apiUrl) {
     }
     const entry = JSON.parse(serialized);
     if (isFreshCacheEntry(entry, apiUrl) && entry.payload?.source === source) {
-      return { ...entry, payload: { ...entry.payload, ...normalizePayload(entry.payload) } };
+      return { ...entry, payload: { ...entry.payload, ...normalizePayload(entry.payload, source) } };
     }
   } catch {
     // Session storage and compression availability vary by browser.
@@ -342,10 +376,13 @@ function photoForSessionCache(photo) {
 
 async function persistCacheEntry(source, entry) {
   try {
-    const senders = entry.payload.senders.map((sender) => ({
-      ...sender,
-      geotaggedPhotos: sender.geotaggedPhotos.map(photoForSessionCache),
-      googleEarthScreenshots: sender.googleEarthScreenshots.map(photoForSessionCache),
+    const senders = entry.payload.senders.map(({ senderName, normalizedName, inspectors, photosByCategory }) => ({
+      senderName,
+      normalizedName,
+      inspectors,
+      photosByCategory: Object.fromEntries(
+        Object.entries(photosByCategory).map(([key, photos]) => [key, photos.map(photoForSessionCache)])
+      ),
     }));
     let serialized = JSON.stringify({ ...entry, payload: { ...entry.payload, senders } });
     // The inspection form can exceed sessionStorage quota without compression.
@@ -423,7 +460,7 @@ export async function fetchDrivePhotos({ source = 'harvest', forceRefresh = fals
     configured: true,
     source,
     sourceLabel: json.sourceLabel || DRIVE_PHOTO_SOURCES[source],
-    ...normalizePayload(json),
+    ...normalizePayload(json, source),
   };
   if (payload.stats?.tabsScanned > 0 && !payload.stats.sheetError) {
     const entry = { apiUrl, savedAt: Date.now(), payload };

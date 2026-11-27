@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   fetchDrivePhotos,
+  getDrivePhotoCategories,
   isDrivePhotosConfigured,
   matchDriveSendersToLots,
   normalizeSenderName,
@@ -97,6 +98,7 @@ export function useDrivePhotos(lots = []) {
     error: activeState?.error ?? '',
     updatedAt: activeState?.payload?.updatedAt ?? null,
     stats: activeState?.payload?.stats ?? null,
+    categories: activeState?.payload?.categories ?? getDrivePhotoCategories(activeSource),
     allSenders: matched.allSenders,
     matchedSenders: matched.matchedSenders,
     unmatchedSenders: matched.unmatchedSenders,
