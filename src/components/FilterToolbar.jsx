@@ -245,6 +245,8 @@ export default function FilterToolbar({
 
     function openFilters() {
       setDraft({ city: cityFilter, association: associationFilter, sort: sortBy, density });
+      const stickyWrap = filterTriggerRef.current?.closest('.cane-mobile-sticky-toolbar');
+      if (stickyWrap) stickyWrap.dataset.toolbarHidden = 'false';
       filterSheetRef.current.showModal();
     }
 
@@ -269,6 +271,10 @@ export default function FilterToolbar({
               ref={searchInputRef}
               type="search"
               value={searchQuery}
+              onFocus={(event) => {
+                const stickyWrap = event.currentTarget.closest('.cane-mobile-sticky-toolbar');
+                if (stickyWrap) stickyWrap.dataset.toolbarHidden = 'false';
+              }}
               onChange={event => onSearchChange(event.target.value)}
               placeholder="Search planter, lot ID, hacienda, brgy, city..."
               className="harvest-table-control min-h-11 w-full pl-10 pr-11 text-base font-medium"

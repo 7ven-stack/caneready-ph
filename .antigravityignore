@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules/
+dist/
+.vercel/
+.vite/
+
+# Secrets and env
+.env
+.env.*
+!.env.example
+
+# Lockfiles
+package-lock.json
+
+# Static data, assets, geo files, SQL
+public/
+src/data/
+*.geojson
+*.kml
+*.csv
+*.sql
+*.log
+
+# Backups and old copies
+*.bak*
+GisAdvancedTools.v*.jsx
+
+# One-off scripts
+fix-*.mjs
+diagnose-*.mjs
+src/setup-backend.mjs
+
+# Supabase temp and local DB
+supabase/.temp/
+server/database.json
+
+# Media
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.mp4

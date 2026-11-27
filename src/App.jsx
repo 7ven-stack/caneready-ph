@@ -33,7 +33,6 @@ import {
 import Navbar from './components/Navbar';
 import ErrorBoundary from './components/ErrorBoundary';
 import KpiStrip from './components/KpiStrip';
-import NeedsAttentionPanel from './components/NeedsAttentionPanel';
 import FilterToolbar from './components/FilterToolbar';
 import PlanterTableView from './components/PlanterTableView';
 import PlanterAnalytics from './components/PlanterAnalytics';
@@ -42,6 +41,7 @@ import { classifyPendingError } from './utils/pendingSync.js';
 import { sendToTerminal } from './utils/terminalLogger.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
+import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
@@ -796,7 +796,43 @@ export default function App({ session, user, isReadOnly = false }) {
     return () => window.removeEventListener('caneready:map-mode-start', onOtherMode);
   }, [isMergeMode]);
 
+  const isMobileScroll = useMobileScroll();
+  const tableScrollerRef = useRef(null);
+  const analyticsScrollerRef = useRef(null);
+  const stickyToolbarRef = useRef(null);
+  const scrollPositionsRef = useRef({ table: 0, analytics: 0 });
+  const lastTableScrollTopRef = useRef(0);
+
   const handleViewModeChange = useCallback((mode) => {
+    if (isMobileScroll && mode === viewMode) {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior = reducedMotion ? 'auto' : 'smooth';
+      if (mode === 'table') {
+        scrollPositionsRef.current.table = 0;
+        lastTableScrollTopRef.current = 0;
+        if (stickyToolbarRef.current) {
+          stickyToolbarRef.current.dataset.toolbarHidden = 'false';
+          stickyToolbarRef.current.dataset.toolbarScrolled = 'false';
+        }
+        tableScrollerRef.current?.scrollTo({ top: 0, behavior });
+      } else if (mode === 'analytics') {
+        scrollPositionsRef.current.analytics = 0;
+        analyticsScrollerRef.current?.scrollTo({ top: 0, behavior });
+      }
+      return;
+    }
+
+    if (isMobileScroll) {
+      if (viewMode === 'table' && tableScrollerRef.current) {
+        scrollPositionsRef.current.table = tableScrollerRef.current.scrollTop;
+      } else if (viewMode === 'analytics' && analyticsScrollerRef.current) {
+        scrollPositionsRef.current.analytics = analyticsScrollerRef.current.scrollTop;
+      }
+    }
+
     // Merge mode only makes sense on the map.
     if (mode !== 'map') {
       setIsMergeMode(false);
@@ -811,7 +847,99 @@ export default function App({ session, user, isReadOnly = false }) {
       void ensureLotGeometry();
     }
     setViewMode(mode);
-  }, [ensureLotGeometry, isReadOnly]);
+  }, [ensureLotGeometry, isMobileScroll, isReadOnly, viewMode]);
+
+  useEffect(() => {
+    if (!isMobileScroll) {
+      if (stickyToolbarRef.current) {
+        delete stickyToolbarRef.current.dataset.toolbarHidden;
+        delete stickyToolbarRef.current.dataset.toolbarScrolled;
+      }
+      return undefined;
+    }
+
+    const scroller =
+      viewMode === 'table'
+        ? tableScrollerRef.current
+        : viewMode === 'analytics'
+        ? analyticsScrollerRef.current
+        : null;
+    if (!scroller) return undefined;
+
+    const savedTop = scrollPositionsRef.current[viewMode] || 0;
+    const restoreRaf = requestAnimationFrame(() => {
+      scroller.scrollTop = savedTop;
+      if (viewMode === 'table') {
+        lastTableScrollTopRef.current = savedTop;
+        if (stickyToolbarRef.current) {
+          stickyToolbarRef.current.dataset.toolbarScrolled = savedTop > 8 ? 'true' : 'false';
+          if (savedTop <= 8) {
+            stickyToolbarRef.current.dataset.toolbarHidden = 'false';
+          }
+        }
+      }
+    });
+
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const currentTop = Math.max(0, scroller.scrollTop);
+        scrollPositionsRef.current[viewMode] = currentTop;
+
+        if (viewMode !== 'table') return;
+        const toolbarEl = stickyToolbarRef.current;
+        if (!toolbarEl) return;
+
+        toolbarEl.dataset.toolbarScrolled = currentTop > 8 ? 'true' : 'false';
+
+        const isKeyboardUp =
+          typeof window !== 'undefined' &&
+          window.visualViewport &&
+          window.visualViewport.height < window.innerHeight * 0.82;
+        const hasFocusInside = toolbarEl.contains(document.activeElement);
+        const isFilterDialogOpen = Boolean(
+          document.querySelector('dialog.cane-table-filter-sheet[open]')
+        );
+
+        if (currentTop <= 8 || isKeyboardUp || hasFocusInside || isFilterDialogOpen) {
+          toolbarEl.dataset.toolbarHidden = 'false';
+          lastTableScrollTopRef.current = currentTop;
+          return;
+        }
+
+        const delta = currentTop - lastTableScrollTopRef.current;
+        if (delta > 12) {
+          toolbarEl.dataset.toolbarHidden = 'true';
+          lastTableScrollTopRef.current = currentTop;
+        } else if (delta < -6) {
+          toolbarEl.dataset.toolbarHidden = 'false';
+          lastTableScrollTopRef.current = currentTop;
+        }
+      });
+    };
+
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(restoreRaf);
+      if (rafId) cancelAnimationFrame(rafId);
+      scroller.removeEventListener('scroll', onScroll);
+    };
+  }, [isMobileScroll, viewMode]);
+
+  useEffect(() => {
+    scrollPositionsRef.current.table = 0;
+    lastTableScrollTopRef.current = 0;
+    if (!isMobileScroll) return;
+    if (stickyToolbarRef.current) {
+      stickyToolbarRef.current.dataset.toolbarHidden = 'false';
+      stickyToolbarRef.current.dataset.toolbarScrolled = 'false';
+    }
+    if (tableScrollerRef.current) {
+      tableScrollerRef.current.scrollTop = 0;
+    }
+  }, [searchQuery, cityFilter, associationFilter, statusFilter, sortBy, isMobileScroll]);
 
   const openLotDetails = useCallback(async (lot, edit = false) => {
     const request = ++openLotRequest.current;
@@ -1589,8 +1717,11 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {viewMode === 'table' && (
-        <main className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2">
-          <div className="shrink-0">
+        <main
+          ref={tableScrollerRef}
+          className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2"
+        >
+          <div className="shrink-0 cane-mobile-kpi-wrap">
             <KpiStrip
               lots={evaluatedLots}
               statusFilter={statusFilter}
@@ -1599,7 +1730,10 @@ export default function App({ session, user, isReadOnly = false }) {
             />
           </div>
 
-          <div className="shrink-0 max-md:sticky max-md:top-0 max-md:z-20">
+          <div
+            ref={stickyToolbarRef}
+            className="cane-mobile-sticky-toolbar shrink-0 max-md:sticky max-md:top-0 max-md:z-20"
+          >
             <FilterToolbar
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -1660,17 +1794,8 @@ export default function App({ session, user, isReadOnly = false }) {
           chartLoadError={dataSource === 'Sync failed'}
           onRetry={syncLots}
           onSelectLot={openLotDetails}
-        />
-      )}
-
-      {viewMode === 'table' && (
-        <NeedsAttentionPanel
-          isReadOnly={isReadOnly}
-          suppressed={Boolean(selectedLotId)}
-          lots={evaluatedLots}
-          onQuickScheduleCut={handleQuickScheduleCut}
-          onSelectLot={openLotDetails}
-          isLoading={isLoading}
+          scrollContainerRef={analyticsScrollerRef}
+          preserveMobileScroll={isMobileScroll}
         />
       )}
 

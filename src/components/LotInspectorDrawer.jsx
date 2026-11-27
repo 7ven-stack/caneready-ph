@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   ArrowLeft,
   X,
@@ -38,6 +38,9 @@ import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
 import MillTicketScanner from './MillTicketScanner.jsx';
+import LotDrawerHeader from './lotDrawer/LotDrawerHeader.jsx';
+import LotHarvestCard from './lotDrawer/LotHarvestCard.jsx';
+import LotInfoSections from './lotDrawer/LotInfoSections.jsx';
 
 const AREA_PRESET_CLASS =
   'min-h-8 rounded-md border border-slate-200 px-2 text-[11px] font-semibold tabular-nums text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
@@ -137,7 +140,7 @@ function formatDate(iso) {
   const d = new Date(iso + 'T00:00:00');
   return Number.isNaN(d.getTime())
     ? iso
-    : d.toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' });
+    : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function planText({ plannedHarvestDate, harvestPrecision, harvestWeek }) {
@@ -275,6 +278,9 @@ export default function LotInspectorDrawer({
   initialTab = 'overview',
   isReadOnly = false,
   mobileTableSheet = false,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) {
   const [renderedLot, setRenderedLot] = useState(lot);
   const [isVisible, setIsVisible] = useState(false);
@@ -393,11 +399,23 @@ export default function LotInspectorDrawer({
   }, [lot, isEditingInfo, isCutFormOpen, isScheduleOpen, confirmDelete, mobileTableSheet, onClose]);
 
   useEffect(() => {
-    if (!isVisible || !mobileTableSheet || !window.matchMedia('(width < 768px)').matches) return;
+    if (!isVisible) return undefined;
     const opener = document.activeElement;
-    mobileCloseRef.current?.focus({ preventScroll: true });
-    return () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); };
-  }, [isVisible, mobileTableSheet]);
+    const target =
+      mobileCloseRef.current && mobileCloseRef.current.getClientRects().length > 0
+        ? mobileCloseRef.current
+        : detailsTabRef.current || drawerPanelRef.current;
+    target?.focus({ preventScroll: true });
+    return () => {
+      if (opener?.isConnected && typeof opener.focus === 'function') {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [isVisible]);
+
+  useEffect(() => {
+    if (drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
+  }, [lotId, activeTab]);
 
   useLayoutEffect(() => {
     if (isEditingInfo && drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
@@ -707,6 +725,27 @@ export default function LotInspectorDrawer({
       ? 'bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 shadow-sm'
       : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200');
 
+  const handleTabKeyDown = (event) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (isHistoryTab) {
+        handleOpenDetails();
+        detailsTabRef.current?.focus();
+      } else {
+        handleOpenHistory();
+        historyTabRef.current?.focus();
+      }
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      handleOpenDetails();
+      detailsTabRef.current?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      handleOpenHistory();
+      historyTabRef.current?.focus();
+    }
+  };
+
   return (
     <div
       data-mobile-table-sheet={mobileTableSheet || undefined}
@@ -732,104 +771,59 @@ export default function LotInspectorDrawer({
       >
         <div className={'h-1.5 w-full shrink-0 ' + styles.bar} />
 
-        {/* ---------- Header ---------- */}
-        <header className="cane-lot-sheet-header px-4 pt-3 pb-3 sm:px-5 sm:pt-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="cane-lot-sheet-header-row flex items-center justify-between gap-2">
-            <div className="cane-lot-sheet-badges flex flex-wrap items-center gap-2">
-              <LotHeaderBadges lot={renderedLot} />
-              {isReadOnly && (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  View Only
-                </span>
-              )}
-            </div>
-            <button
-              ref={mobileCloseRef}
-              type="button"
-              onClick={onClose}
-              title="Close (Esc)"
-              aria-label="Close"
-              className="cane-lot-sheet-close -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <X className="cane-lot-sheet-x size-5" aria-hidden="true" />
-              {mobileTableSheet && <ArrowLeft className="cane-lot-sheet-back hidden size-5" aria-hidden="true" />}
-            </button>
-          </div>
-
-          <h2
-            id="lot-drawer-title"
-            className="mt-1 break-words text-xl font-bold leading-tight tracking-tight text-slate-900 dark:text-white"
-          >
-            {renderedLot.planter}
-          </h2>
-          <p className="mt-1 text-sm leading-snug text-slate-600 dark:text-slate-400">
-            {renderedLot.hacienda} · {renderedLot.barangay}, {renderedLot.city}
-          </p>
-
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
-              <Building2 className="w-3.5 h-3.5" />
-              {renderedLot.association || 'No association'}
-            </span>
-            {contactOk && isReadOnly ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-slate-700 dark:text-slate-200">
-                <Phone className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                {renderedLot.contactNumber}
-              </span>
-            ) : contactOk ? (
-              <a
-                href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
-                title="Call planter"
-                aria-label={`Call planter at ${renderedLot.contactNumber}`}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-              >
-                <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                {renderedLot.contactNumber}
-              </a>
-            ) : (
-              <span className="text-xs text-slate-400">No contact number</span>
-            )}
-            {!isReadOnly && !isEditingInfo && renderedLot.rowVersion && !renderedLot.pendingSync && onUseSavedLot && (
-              <button type="button" onClick={() => onUseSavedLot(renderedLot)} className={BTN_SECONDARY}>
-                Use saved lot
-              </button>
-            )}
-          </div>
-        </header>
-
-        {/* ---------- Tabs ---------- */}
-        <div className="px-4 py-2.5 sm:px-5 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div
-            role="tablist"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
-          >
-            <button
-              ref={detailsTabRef}
-              type="button"
-              role="tab"
-              aria-selected={!isHistoryTab}
-              onClick={handleOpenDetails}
-              className={tabClass(!isHistoryTab)}
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              <span>Details</span>
-            </button>
-            <button
-              ref={historyTabRef}
-              type="button"
-              role="tab"
-              aria-selected={isHistoryTab}
-              onClick={handleOpenHistory}
-              className={tabClass(isHistoryTab)}
-            >
-              <Scissors className="w-4 h-4 shrink-0" />
-              <span>Harvest & Cut Log</span>
-            </button>
-          </div>
-        </div>
+        {/* ---------- Header + Sticky Tabs ---------- */}
+        <LotDrawerHeader
+          lot={renderedLot}
+          isReadOnly={isReadOnly}
+          isEditingInfo={isEditingInfo}
+          isHistoryTab={isHistoryTab}
+          contactOk={contactOk}
+          lat={lat}
+          lng={lng}
+          mobileTableSheet={mobileTableSheet}
+          mobileCloseRef={mobileCloseRef}
+          detailsTabRef={detailsTabRef}
+          historyTabRef={historyTabRef}
+          onClose={onClose}
+          onOpenDetails={handleOpenDetails}
+          onOpenHistory={handleOpenHistory}
+          onUseSavedLot={onUseSavedLot}
+          onTabKeyDown={handleTabKeyDown}
+        />
 
         {/* ---------- Body ---------- */}
-        <div ref={drawerBodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain scroll-pt-4 bg-slate-50/60 px-4 pb-6 pt-4 sm:px-5 dark:bg-slate-950/30">
+        <div
+          ref={drawerBodyRef}
+          id={isHistoryTab ? 'lot-panel-history' : 'lot-panel-details'}
+          role="tabpanel"
+          aria-labelledby={isHistoryTab ? 'lot-tab-history' : 'lot-tab-details'}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain [overflow-anchor:none] scroll-pt-4 bg-slate-50/60 px-4 pb-6 pt-4 sm:px-5 dark:bg-slate-950/30"
+        >
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+            >
+              <span>{typeof error === 'string' ? error : 'Could not load lot details.'}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:border-rose-700 dark:bg-rose-900/60 dark:text-rose-100"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {isLoading ? (
+            <div aria-busy="true" aria-label="Loading lot details" className="space-y-4">
+              <div className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" />
+              <div className="h-36 animate-pulse rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" />
+            </div>
+          ) : (
+            <>
           {savedBanner && (
             <div
               role="status"
@@ -841,112 +835,70 @@ export default function LotInspectorDrawer({
           )}
 
           {!isHistoryTab && !isEditingInfo && (
-            <HarvestPlanCard {...harvestPlanCardProps}>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                {ongoing ? areaBreakdown : <div>
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    <Calendar className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                    {planSummary.heading}
-                  </h3>
-                  <p className="mt-1 text-base font-bold text-slate-900 dark:text-white">
-                    {planSummary.phase === 'planned' ? planText(renderedLot) : planSummary.value}
-                  </p>
-                  {planSummary.phase !== 'planned' && planSummary.note && (
-                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                      {planSummary.unplanned && (
-                        <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                          Unplanned
-                        </span>
-                      )}
-                      <span>{planSummary.note}</span>
-                    </p>
-                  )}
-                </div>}
-                {!isReadOnly && (
-                  <button
-                    type="button"
-                    aria-expanded={isScheduleOpen}
-                    onClick={isScheduleOpen ? () => setIsScheduleOpen(false) : handleOpenSchedule}
-                    className={
-                      planSummary.canSchedule
-                        ? BTN_SECONDARY
-                        : 'inline-flex min-h-10 items-center rounded-lg px-2 text-xs font-semibold text-emerald-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:text-emerald-400'
-                    }
-                  >
-                    {!planSummary.canSchedule
-                      ? 'Edit plan'
-                      : renderedLot.plannedHarvestDate
-                        ? 'Reschedule'
-                        : 'Set harvest date'}
-                  </button>
-                )}
-              </div>
+            <>
+              <LotHarvestCard
+                lot={renderedLot}
+                planSummary={planSummary}
+                planDateText={planText(renderedLot)}
+                totalAreaHa={totalAreaHa}
+                harvestedHa={harvestedHa}
+                remainingHa={remainingHa}
+                progressPct={progressPct}
+                entries={entries}
+                latestEntry={newestEntries[0] || null}
+                tracker={tracker}
+                formatDate={formatDate}
+                isReadOnly={isReadOnly}
+                isScheduleOpen={isScheduleOpen}
+                onToggleSchedule={isScheduleOpen ? () => setIsScheduleOpen(false) : handleOpenSchedule}
+                onOpenHistory={handleOpenHistory}
+                onLogHarvestEntry={!isReadOnly ? () => { handleOpenHistory(); handleOpenCutForm(); } : undefined}
+                scheduleFormNode={
+                  !isReadOnly && isScheduleOpen ? (
+                    <form onSubmit={handleHarvestDateSubmit} className="mt-4 space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      <HarvestDatePicker idPrefix="lot-schedule" value={plan} onChange={setPlan} />
+                      <Field id="lot-schedule-notes" label="Notes" optional>
+                        <textarea
+                          id="lot-schedule-notes"
+                          rows={3}
+                          placeholder="e.g. Planter asked for morning hauling"
+                          value={harvestNotes}
+                          onChange={(e) => setHarvestNotes(e.target.value)}
+                          className={INPUT_CLASS + ' h-auto py-2 resize-none'}
+                        />
+                      </Field>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {renderedLot.plannedHarvestDate && (
+                          <button
+                            type="button"
+                            onClick={handleClearHarvestDate}
+                            className={BTN_BASE + ' mr-auto px-2.5 text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-slate-800'}
+                          >
+                            Clear date
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setIsScheduleOpen(false)} className={BTN_SECONDARY}>
+                          Cancel
+                        </button>
+                        <button type="submit" className={BTN_PRIMARY}>Save date</button>
+                      </div>
+                    </form>
+                  ) : null
+                }
+              />
 
-              {!isReadOnly && isScheduleOpen && (
-                <form onSubmit={handleHarvestDateSubmit} className="mt-4 space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
-                  <HarvestDatePicker idPrefix="lot-schedule" value={plan} onChange={setPlan} />
-                  <Field id="lot-schedule-notes" label="Notes" optional>
-                    <textarea
-                      id="lot-schedule-notes"
-                      rows={3}
-                      placeholder="e.g. Planter asked for morning hauling"
-                      value={harvestNotes}
-                      onChange={(e) => setHarvestNotes(e.target.value)}
-                      className={INPUT_CLASS + ' h-auto py-2 resize-none'}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    {renderedLot.plannedHarvestDate && (
-                      <button
-                        type="button"
-                        onClick={handleClearHarvestDate}
-                        className={BTN_BASE + ' mr-auto px-2.5 text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-slate-800'}
-                      >
-                        Clear date
-                      </button>
-                    )}
-                    <button type="button" onClick={() => setIsScheduleOpen(false)} className={BTN_SECONDARY}>
-                      Cancel
-                    </button>
-                    <button type="submit" className={BTN_PRIMARY}>Save date</button>
-                  </div>
-                </form>
-              )}
-            </HarvestPlanCard>
+              <LotInfoSections
+                lot={renderedLot}
+                lat={lat}
+                lng={lng}
+                isReadOnly={isReadOnly}
+                onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
+              />
+            </>
           )}
 
-          {!isHistoryTab && !isEditingInfo && !ongoing && (
-            <section className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900 dark:bg-emerald-950/25">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id="lot-progress-title" className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                  <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
-                  Overall harvest progress
-                </h3>
-                {totalAreaHa > 0 && (
-                  <span className="text-xs font-bold tabular-nums text-emerald-800 dark:text-emerald-300">
-                    {progressPct}% harvested
-                  </span>
-                )}
-              </div>
-              {totalAreaHa > 0 && (
-                <div
-                  role="progressbar"
-                  aria-labelledby="lot-progress-title"
-                  aria-valuenow={progressPct}
-                  className="h-2 overflow-hidden rounded-full bg-emerald-100 dark:bg-emerald-900"
-                >
-                  <div
-                    style={{ width: `${progressPct}%` }}
-                    className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400"
-                  />
-                </div>
-              )}
-              {areaBreakdown}
-            </section>
-          )}
-
-          {!isEditingInfo && (
-            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          {isHistoryTab && !isEditingInfo && (
+            <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
                   {isHistoryTab ? 'Harvest log' : isReadOnly ? 'Latest harvest summary' : 'Daily harvest'}
@@ -1260,114 +1212,6 @@ export default function LotInspectorDrawer({
             </section>
           )}
 
-          {/* Details: view */}
-          {!isHistoryTab && !isEditingInfo && (
-            <>
-              <Section
-                title="Planter"
-                icon={User}
-                readOnly={isReadOnly}
-                onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
-              >
-                <dl>
-                  <Row label="Name" readOnly={isReadOnly}>{renderedLot.planter}</Row>
-                  <Row label="Contact number" readOnly={isReadOnly}>
-                    {contactOk && isReadOnly ? (
-                      <span className="tabular-nums">{renderedLot.contactNumber}</span>
-                    ) : contactOk ? (
-                      <a
-                        href={'tel:' + String(renderedLot.contactNumber).replace(/[^\d+]/g, '')}
-                        title="Call planter"
-                        className="text-emerald-700 hover:underline tabular-nums"
-                      >
-                        {renderedLot.contactNumber}
-                      </a>
-                    ) : (
-                      <span className="font-normal text-slate-400">Not provided</span>
-                    )}
-                  </Row>
-                  <Row label="Association" readOnly={isReadOnly}>{renderedLot.association || '—'}</Row>
-                  <Row label="Milling destination" readOnly={isReadOnly}>
-                    {renderedLot.millingDestination || renderedLot.milling_destination || 'Not specified'}
-                  </Row>
-                </dl>
-              </Section>
-
-              <Section
-                title="Location"
-                icon={MapPin}
-                readOnly={isReadOnly}
-                onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
-              >
-                <dl>
-                  <Row label="Hacienda" readOnly={isReadOnly}>{renderedLot.hacienda}</Row>
-                  <Row label="Barangay" readOnly={isReadOnly}>{renderedLot.barangay}</Row>
-                  <Row label="City or municipality" readOnly={isReadOnly}>{renderedLot.city}</Row>
-                  <Row label="Coordinates" readOnly={isReadOnly}>
-                    <span className={`font-mono tabular-nums ${isReadOnly ? 'block' : 'text-[13px]'}`}>
-                      {lat.toFixed(5)}°N, {lng.toFixed(5)}°E
-                    </span>
-                    {Number.isFinite(lat) && Number.isFinite(lng) && <a
-                      href={`https://www.google.com/maps?q=${lat},${lng}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={isReadOnly
-                        ? 'mt-1 inline-flex items-center gap-1 rounded-sm text-xs font-medium text-emerald-700 underline-offset-2 hover:underline focus-visible:outline-emerald-600 dark:text-emerald-300'
-                        : 'ml-auto mt-1 inline-flex min-h-8 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-emerald-600 dark:bg-emerald-950 dark:text-emerald-200'}
-                    >
-                      Open in Google Maps
-                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    </a>}
-                  </Row>
-                </dl>
-              </Section>
-
-              <Section
-                title="Production"
-                icon={Scale}
-                readOnly={isReadOnly}
-                onEdit={!isReadOnly ? handleOpenDetailsEdit : undefined}
-              >
-                <dl>
-                  <Row label="Tons net cane" readOnly={isReadOnly} emphasize={hasNumber(renderedLot.tonsNetCane)}>
-                    {hasNumber(renderedLot.tonsNetCane) ? (
-                      <span className="tabular-nums">
-                        {formatNumber(renderedLot.tonsNetCane, 2)}{' '}
-                        <span className="text-xs font-semibold text-slate-500">MT</span>
-                      </span>
-                    ) : (
-                      <span className="font-normal text-slate-400">Not provided</span>
-                    )}
-                  </Row>
-                  <Row label="LKG/TC" readOnly={isReadOnly} emphasize={hasNumber(renderedLot.lkgTc)}>
-                    {hasNumber(renderedLot.lkgTc) ? (
-                      <span className="tabular-nums">{formatNumber(renderedLot.lkgTc, 3)}</span>
-                    ) : (
-                      <span className="font-normal text-slate-400">Not provided</span>
-                    )}
-                  </Row>
-                </dl>
-              </Section>
-
-              <Section title="Lot details" icon={Layers} readOnly={isReadOnly}>
-                <dl>
-                  <Row label="Field area" readOnly={isReadOnly}>
-                    {totalAreaHa > 0 ? `${formatNumber(totalAreaHa)} ha` : 'Not provided'}
-                  </Row>
-                  <Row label="Variety" readOnly={isReadOnly}>{renderedLot.variety || '—'}</Row>
-                  <Row label="Crop class" readOnly={isReadOnly}>{renderedLot.cropClass || '—'}</Row>
-                  <Row label="Notes" readOnly={isReadOnly}>
-                    {renderedLot.harvestNotes ? (
-                      <span className="font-medium">{renderedLot.harvestNotes}</span>
-                    ) : (
-                      <span className="font-normal text-slate-400">No notes</span>
-                    )}
-                  </Row>
-                </dl>
-              </Section>
-            </>
-          )}
-
           {/* Details: edit */}
           {!isReadOnly && activeTab === 'overview' && isEditingInfo && (
             <form id="lot-edit-form" onSubmit={handleSaveInfoSubmit} className="space-y-4">
@@ -1583,6 +1427,8 @@ export default function LotInspectorDrawer({
             </form>
           )}
 
+            </>
+          )}
         </div>
 
         {/* ---------- Footer ---------- */}
@@ -1592,10 +1438,10 @@ export default function LotInspectorDrawer({
           {isReadOnly ? (
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex min-w-0 items-center gap-2 text-xs font-medium leading-snug text-slate-600 dark:text-slate-300">
-                <Lock className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                 Read-only account — editing is disabled
               </span>
-              <button type="button" onClick={onClose} className={BTN_SECONDARY + ' min-h-11 shrink-0'}>
+              <button type="button" onClick={onClose} className={BTN_SECONDARY + ' min-h-11 shrink-0 sm:hidden'}>
                 Close
               </button>
             </div>

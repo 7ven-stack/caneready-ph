@@ -186,7 +186,7 @@ export default function NotificationPanel({
         role="dialog"
         aria-modal="false"
         aria-label="Notifications"
-        className="cane-navbar-notifications fixed inset-x-0 bottom-0 z-[1300] flex max-h-[82dvh] flex-col rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[400px] sm:max-w-[calc(100vw-1.5rem)] sm:max-h-[70vh] sm:rounded-xl animate-drawer-item"
+        className="cane-navbar-notifications fixed inset-x-0 bottom-0 z-[1300] flex max-h-[82dvh] flex-col rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[400px] sm:max-w-[calc(100vw-1.5rem)] sm:max-h-[min(70vh,calc(100dvh-5rem))] sm:rounded-xl animate-drawer-item"
       >
         {/* Optional mobile drag handle */}
         <div className="flex justify-center pt-2 pb-1 sm:hidden" aria-hidden="true">

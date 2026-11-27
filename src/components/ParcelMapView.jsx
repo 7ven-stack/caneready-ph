@@ -64,6 +64,14 @@ import TodaysMappingPanel from './TodaysMappingPanel.jsx';
 import { IconButton, ButtonGroup, Tooltip } from './IconButton.jsx';
 import { getTodaysMapping } from '../utils/todaysMapping.js';
 import { YIELD_CLASSES, aggregateYield, classifyYield } from '../utils/harvestYield.js';
+import { initMapPerfObserver, markMapGestureEnd, recordLabelBuild, recordPolygonBuild } from '../utils/mapPerf.js';
+import {
+  LABEL_REFRESH_DEBOUNCE_MS,
+  buildLotLabelModels,
+  buildKmlLabelModel,
+  createLabelReconciler,
+} from '../utils/mapLabels.js';
+import { reconcileLotPolygons } from '../utils/mapPolygons.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -182,6 +190,8 @@ function snapBearingToNorth(bearing) {
   const heading = ((bearing % 360) + 360) % 360;
   return Math.min(heading, 360 - heading) <= NORTH_SNAP_DEGREES ? 0 : heading;
 }
+
+const ENABLE_LOW_RES_BACKDROP = true;
 
 const BASEMAPS = {
   googleHybrid: {
@@ -1574,6 +1584,7 @@ export default React.memo(function ParcelMapView({
   const compassBtnRef = useRef(null);
   const popupCardRef = useRef(null);
   const mapInstanceRef = useRef(null);
+  const backdropTileLayerRef = useRef(null);
   const tileLayerRef = useRef(null);
   const labelOverlayRef = useRef(null);
   const polygonsGroupRef = useRef(null);
@@ -1587,6 +1598,9 @@ export default React.memo(function ParcelMapView({
   const lotLayersRef = useRef(new Map());
   const kmlLayersRef = useRef(new Map());
   const activeLabelsRef = useRef(new Map());
+  const lotLabelCacheRef = useRef(new Map());
+  const labelReconcilerRef = useRef(null);
+  const hoveredLotIdRef = useRef(null);
   const labelItemsRef = useRef({ lots: [], kml: [] });
   const labelTimerRef = useRef(0);
   const labelZoomTargetRef = useRef(null);
@@ -1649,38 +1663,22 @@ export default React.memo(function ParcelMapView({
     [getViewportProjection]
   );
 
-  const syncLabelPositions = useCallback(() => {
-    const map = mapInstanceRef.current;
-    const labels = activeLabelsRef.current;
-    if (!map || !labels.size) return;
-
-    const projection = getViewportProjection();
-    if (!projection) return;
-    const target = labelZoomTargetRef.current;
-    const zoom = target?.zoom ?? map.getZoom();
-    const origin = target
-      ? map.project(target.center, zoom).subtract(map.getSize().divideBy(2)).round()
-      : map.getPixelOrigin().subtract(map.layerPointToContainerPoint([0, 0]));
-    // Keep the screen-space badge within the phone viewport after projecting its anchor.
-    const keepLabelInsideViewport = window.matchMedia('(width < 768px)').matches;
-
-    for (const label of labels.values()) {
-      if (label.zoom !== zoom) {
-        label.worldPoint = map.project(label.latLng, zoom).round();
-        label.zoom = zoom;
-      }
-      const point = projection.project(label.worldPoint.subtract(origin));
-      const visible = !keepLabelInsideViewport ||
-        (point.x >= 0 && point.x <= projection.vw && point.y >= 0 && point.y <= projection.vh);
-      const insetX = LABEL_BOX_W / 2;
-      const insetY = LABEL_BOX_H / 2;
-      const x = keepLabelInsideViewport ? Math.max(insetX, Math.min(projection.vw - insetX, point.x)) : point.x;
-      const y = keepLabelInsideViewport ? Math.max(insetY, Math.min(projection.vh - insetY, point.y)) : point.y;
-      const transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      label.element.hidden = !visible;
-      if (label.element.style.transform !== transform) label.element.style.transform = transform;
+  const getLabelReconciler = useCallback(() => {
+    if (!labelReconcilerRef.current) {
+      labelReconcilerRef.current = createLabelReconciler({
+        getMap: () => mapInstanceRef.current,
+        getLabelLayer: () => screenLabelsRef.current,
+        getProjection: getViewportProjection,
+        activeLabelsRef,
+        getZoomTarget: () => labelZoomTargetRef.current,
+      });
     }
+    return labelReconcilerRef.current;
   }, [getViewportProjection]);
+
+  const syncLabelPositions = useCallback(() => {
+    getLabelReconciler().syncPositions();
+  }, [getLabelReconciler]);
 
   // Fit any set of [lat, lng] points into the ACTUAL visible screen area
   // (accounts for oversized diagonal rotation canvas, open left side panel, and map rotation angle)
@@ -2979,130 +2977,29 @@ export default React.memo(function ParcelMapView({
 
   // ---- Screen-space parcel labels -----------------------------------------------
   const refreshLabels = useCallback(() => {
-    const map = mapInstanceRef.current;
-    const labelLayer = screenLabelsRef.current;
-    if (!map || !labelLayer || labelZoomTargetRef.current) return;
-
-    const zoom = map.getZoom();
-    labelLayer.classList.toggle('cane-labels-compact', zoom < LABEL_DETAIL_MIN_ZOOM);
-    const activeLabels = activeLabelsRef.current;
-
-    if (zoom < LABEL_MIN_ZOOM_LOTS) {
-      if (activeLabels.size > 0) {
-        labelLayer.replaceChildren();
-        activeLabels.clear();
-      }
-      return;
-    }
-
-    const projection = getViewportProjection();
-    if (!projection) return;
-    const { vw, vh, project } = projection;
-    const padPx = 90;
+    const sel = selectionRef.current;
+    const priorityLotIds = new Set();
+    if (activePopupLotIdRef.current != null) priorityLotIds.add(activePopupLotIdRef.current);
+    if (hoveredLotIdRef.current != null) priorityLotIds.add(hoveredLotIdRef.current);
+    if (sel?.mergeSet) sel.mergeSet.forEach((id) => priorityLotIds.add(id));
+    if (sel?.multiLotSet) sel.multiLotSet.forEach((id) => priorityLotIds.add(id));
 
     const { lots: lotItems, kml: kmlItems } = labelItemsRef.current;
-    const hiddenLots = hiddenLotSetRef.current;
-    const hiddenKmls = hiddenKmlSetRef.current;
-
-    const candidates = [];
-    for (let i = 0; i < lotItems.length; i++) {
-      const it = lotItems[i];
-      if (hiddenLots.has(it.ref.id)) continue;
-      const rawPt = map.latLngToContainerPoint([it.lat, it.lng]);
-      const pt = project(rawPt);
-      if (
-        pt.x >= -padPx &&
-        pt.x <= vw + padPx &&
-        pt.y >= -padPx &&
-        pt.y <= vh + padPx
-      ) {
-        candidates.push({ it, pt });
-      }
-    }
-    if (zoom >= LABEL_MIN_ZOOM_KML) {
-      for (let i = 0; i < kmlItems.length; i++) {
-        const it = kmlItems[i];
-        if (hiddenKmls.has(it.ref.id)) continue;
-        const rawPt = map.latLngToContainerPoint([it.lat, it.lng]);
-        const pt = project(rawPt);
-        if (
-          pt.x >= -padPx &&
-          pt.x <= vw + padPx &&
-          pt.y >= -padPx &&
-          pt.y <= vh + padPx
-        ) {
-          candidates.push({ it, pt });
-        }
-      }
-    }
-
-    candidates.sort((a, b2) => b2.it.rank - a.it.rank);
-
-    const occupiedBoxes = [];
-    const accepted = [];
-
-    for (let i = 0; i < candidates.length && accepted.length < MAX_VISIBLE_LABELS; i++) {
-      const { it, pt } = candidates[i];
-      const box = {
-        x1: pt.x - LABEL_BOX_W / 2,
-        y1: pt.y - LABEL_BOX_H / 2,
-        x2: pt.x + LABEL_BOX_W / 2,
-        y2: pt.y + LABEL_BOX_H / 2,
-      };
-
-      let collides = false;
-      for (let j = 0; j < occupiedBoxes.length; j++) {
-        const ob = occupiedBoxes[j];
-        if (
-          box.x1 < ob.x2 &&
-          box.x2 > ob.x1 &&
-          box.y1 < ob.y2 &&
-          box.y2 > ob.y1
-        ) {
-          collides = true;
-          break;
-        }
-      }
-
-      if (!collides) {
-        occupiedBoxes.push(box);
-        accepted.push(it);
-      }
-    }
-
-    const nextKeys = new Set();
-    for (let i = 0; i < accepted.length; i++) {
-      const it = accepted[i];
-      nextKeys.add(it.key);
-
-      let label = activeLabels.get(it.key);
-      if (!label) {
-        const element = document.createElement('div');
-        element.className = 'cane-screen-label';
-        label = { element };
-        activeLabels.set(it.key, label);
-        labelLayer.appendChild(element);
-      }
-      if (label.item !== it) {
-        label.item = it;
-        label.latLng = L.latLng(it.lat, it.lng);
-        label.zoom = null;
-        label.element.innerHTML = it.html;
-      }
-    }
-
-    activeLabels.forEach(({ element }, key) => {
-      if (!nextKeys.has(key)) {
-        element.remove();
-        activeLabels.delete(key);
-      }
+    getLabelReconciler().reconcile({
+      lotItems,
+      kmlItems,
+      hiddenLots: hiddenLotSetRef.current,
+      hiddenKmls: hiddenKmlSetRef.current,
+      priorityLotIds,
+      onComplete: import.meta.env.DEV
+        ? (elapsedMs, count) => recordLabelBuild(elapsedMs, count)
+        : undefined,
     });
-    syncLabelPositions();
-  }, [getViewportProjection, syncLabelPositions]);
+  }, [getLabelReconciler]);
 
   const scheduleLabelRefresh = useCallback(() => {
     clearTimeout(labelTimerRef.current);
-    labelTimerRef.current = setTimeout(refreshLabels, 35);
+    labelTimerRef.current = setTimeout(refreshLabels, LABEL_REFRESH_DEBOUNCE_MS);
   }, [refreshLabels]);
 
   // ---- Map creation + Viewport Sizing -------------------------------------------
@@ -3121,6 +3018,8 @@ export default React.memo(function ParcelMapView({
       doubleClickZoom: false,
       boxZoom: false,
       fadeAnimation: false,
+      wheelPxPerZoomLevel: 150,
+      wheelDebounceTime: 60,
       trackResize: false, // The viewport ResizeObserver manages the map size.
       preferCanvas: true,
       renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
@@ -3158,13 +3057,22 @@ export default React.memo(function ParcelMapView({
     mapInstanceRef.current = map;
 
     const animateLabelsZoom = ({ center, zoom }) => {
+      clearTimeout(labelTimerRef.current);
+      labelReconcilerRef.current?.cancelBatch();
       labelZoomTargetRef.current = { center, zoom };
       labelLayer.classList.add('cane-labels-zooming');
       syncLabelPositions();
     };
 
+    const handleMoveStart = () => {
+      clearTimeout(labelTimerRef.current);
+      labelReconcilerRef.current?.cancelBatch();
+    };
+
     // Track the open search popup during Leaflet's CSS zoom transition.
     const startZoomTrackLoop = () => {
+      clearTimeout(labelTimerRef.current);
+      labelReconcilerRef.current?.cancelBatch();
       if (!searchPopupRef.current) return;
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       const tick = () => {
@@ -3184,14 +3092,23 @@ export default React.memo(function ParcelMapView({
       }
       syncSearchPopupPosition();
       scheduleLabelRefresh();
+      if (import.meta.env.DEV) markMapGestureEnd(map, tileLayerRef.current);
     };
+
+    const handleMoveEnd = () => {
+      scheduleLabelRefresh();
+      if (import.meta.env.DEV) markMapGestureEnd(map, tileLayerRef.current);
+    };
+
+    const stopPerfObserver = import.meta.env.DEV ? initMapPerfObserver() : () => {};
 
     map.on('move zoom viewreset', syncSearchPopupPosition);
     map.on('move viewreset', syncLabelPositions);
+    map.on('movestart', handleMoveStart);
     map.on('zoomstart', startZoomTrackLoop);
     map.on('zoomanim', animateLabelsZoom);
     map.on('zoomend', stopZoomTrackLoop);
-    map.on('moveend', scheduleLabelRefresh);
+    map.on('moveend', handleMoveEnd);
 
     // Cover all angles during rotation, then keep only the bounds needed at the settled heading.
     const syncCanvasSize = () => {
@@ -3248,6 +3165,8 @@ export default React.memo(function ParcelMapView({
     resizeObserver.observe(mapViewportRef.current);
 
     return () => {
+      stopPerfObserver();
+      labelReconcilerRef.current?.cancelBatch();
       if (rotAnimFrameRef.current) cancelAnimationFrame(rotAnimFrameRef.current);
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       clearTimeout(labelTimerRef.current);
@@ -3545,24 +3464,41 @@ export default React.memo(function ParcelMapView({
     if (!map) return;
 
     const config = BASEMAPS[basemapKey] || BASEMAPS.googleSat;
-    const highDensityTiles = L.Browser.retina && !L.Browser.mobile;
 
     // Keep the previous basemap on screen until the new one has painted, so the
     // map never shows the empty container background during a switch.
+    const prevBackdrop = backdropTileLayerRef.current;
     const prevTile = tileLayerRef.current;
     const prevOverlay = labelOverlayRef.current;
+
+    let nextBackdrop = null;
+    if (ENABLE_LOW_RES_BACKDROP) {
+      nextBackdrop = L.tileLayer(config.url, {
+        subdomains: config.subdomains || 'abc',
+        tileSize: 1024,
+        zoomOffset: -2,
+        detectRetina: false,
+        maxNativeZoom: config.maxNativeZoom,
+        maxZoom: config.maxZoom,
+        updateWhenIdle: L.Browser.mobile,
+        updateWhenZooming: false,
+        keepBuffer: 4,
+        zIndex: 1,
+        className: 'cane-backdrop-tile-layer',
+      }).addTo(map);
+    }
 
     const nextTile = L.tileLayer(config.url, {
       attribution: config.attribution,
       subdomains: config.subdomains || 'abc',
-      detectRetina: highDensityTiles,
-      // Leaflet adds one to the URL zoom and lowers its layer max when using half-size tiles.
-      maxNativeZoom: config.maxNativeZoom - (highDensityTiles ? 1 : 0),
-      maxZoom: config.maxZoom + (highDensityTiles ? 1 : 0),
+      detectRetina: false,
+      maxNativeZoom: config.maxNativeZoom,
+      maxZoom: config.maxZoom,
       // Load the approaching desktop tiles during a drag; touch still waits for the gesture to end.
       updateWhenIdle: L.Browser.mobile,
       updateWhenZooming: false,
-      keepBuffer: 6,
+      keepBuffer: 8,
+      zIndex: 2,
     }).addTo(map);
 
     let nextOverlay = null;
@@ -3577,6 +3513,7 @@ export default React.memo(function ParcelMapView({
       }).addTo(map);
     }
 
+    backdropTileLayerRef.current = nextBackdrop;
     tileLayerRef.current = nextTile;
     labelOverlayRef.current = nextOverlay;
 
@@ -3586,6 +3523,7 @@ export default React.memo(function ParcelMapView({
       if (handoffDone) return;
       handoffDone = true;
       clearTimeout(fallbackTimer);
+      if (prevBackdrop && map.hasLayer(prevBackdrop)) map.removeLayer(prevBackdrop);
       if (prevTile && map.hasLayer(prevTile)) map.removeLayer(prevTile);
       if (prevOverlay && map.hasLayer(prevOverlay)) map.removeLayer(prevOverlay);
     };
@@ -3639,92 +3577,85 @@ export default React.memo(function ParcelMapView({
     });
   }, []);
 
+  const mapModeRef = useRef(mapMode);
+  mapModeRef.current = mapMode;
+  const focusPolygonWithPopupOffsetRef = useRef(focusPolygonWithPopupOffset);
+  focusPolygonWithPopupOffsetRef.current = focusPolygonWithPopupOffset;
+  const toggleLotInMultiSelectionRef = useRef(toggleLotInMultiSelection);
+  toggleLotInMultiSelectionRef.current = toggleLotInMultiSelection;
+  const containerPtToViewportPtRef = useRef(containerPtToViewportPt);
+  containerPtToViewportPtRef.current = containerPtToViewportPt;
+  const scheduleLabelRefreshRef = useRef(scheduleLabelRefresh);
+  scheduleLabelRefreshRef.current = scheduleLabelRefresh;
+  const isEditingMapMode = mapMode === 'edit';
+
   useEffect(() => {
+    const polyStart = import.meta.env.DEV ? performance.now() : 0;
     const map = mapInstanceRef.current;
     const group = polygonsGroupRef.current;
     if (!map || !group) return;
 
-    group.clearLayers();
-    const layerMap = new Map();
-    const labelItems = [];
-    const holesMap = getSavedHolesMap();
-
-    lots.forEach((lot, idx) => {
-      if (mapMode === 'edit' && editingLotId === lot.id) return;
-
-      const rings = getLotRings(lot, idx);
-      const bounds = getRingsBounds(rings);
-      const { style, selected } = getLotStyle(lot, selectionRef.current);
-      const lotHoles =
-        lot.holes ?? holesMap[String(lot.id)] ?? [];
-      const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), style);
-
-      if (mapMode === 'view') {
-        polygon.on('mouseover', (event) => {
-          if (!selectionRef.current.yieldResults) return;
-          const point = containerPtToViewportPt(event.containerPoint);
-          setYieldHover({ id: lot.id, ...point });
-        });
-        polygon.on('mouseout', () => setYieldHover((current) => current?.id === lot.id ? null : current));
-        polygon.on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          setYieldHover(null);
-          if (isMergeModeRef.current) {
-            if (onSelectLotRef.current) onSelectLotRef.current(lot);
-            return;
-          }
-          const orig = e.originalEvent;
-          if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
-            toggleLotInMultiSelection(lot);
-            return;
-          }
-          focusPolygonWithPopupOffset(lot);
-        });
-      }
-
-      if (!hiddenLotSetRef.current.has(lot.id)) {
-        polygon.addTo(group);
-        if (selected) polygon.bringToFront();
-      }
-
-      layerMap.set(lot.id, {
-        layer: polygon,
-        lot,
-        rings,
-        bounds,
-        key: styleKey(style),
-      });
-
-      const [lat, lng] = ringCentroid(rings[0]);
-      labelItems.push({
-        key: `lot:${lot.id}:${lot.planter}:${lot.hacienda || ''}:${lot.areaHa}`,
-        kind: 'lot',
-        ref: lot,
-        slices: rings.length,
-        html: lotLabelHtml(lot, rings.length),
-        lat,
-        lng,
-        rank: 1e9 + (Number(lot.areaHa) || 0),
-      });
+    const layerMap = lotLayersRef.current;
+    reconcileLotPolygons({
+      lots,
+      group,
+      layerMap,
+      isEditingMapMode,
+      editingLotId,
+      holesMap: getSavedHolesMap(),
+      hiddenLotSet: hiddenLotSetRef.current,
+      selection: selectionRef.current,
+      getLotRings,
+      getRingsBounds,
+      ringsToLatLngsWithHoles,
+      getLotStyle,
+      styleKey,
+      onPolygonMouseOver: (lot, event) => {
+        if (mapModeRef.current !== 'view') return;
+        hoveredLotIdRef.current = lot.id;
+        if (!selectionRef.current.yieldResults) return;
+        const point = containerPtToViewportPtRef.current(event.containerPoint);
+        setYieldHover({ id: lot.id, ...point });
+      },
+      onPolygonMouseOut: (lotId) => {
+        if (hoveredLotIdRef.current === lotId) hoveredLotIdRef.current = null;
+        if (mapModeRef.current !== 'view') return;
+        setYieldHover((current) => (current?.id === lotId ? null : current));
+      },
+      onPolygonClick: (lot, e) => {
+        if (mapModeRef.current !== 'view') return;
+        L.DomEvent.stopPropagation(e);
+        setYieldHover(null);
+        if (isMergeModeRef.current) {
+          if (onSelectLotRef.current) onSelectLotRef.current(lot);
+          return;
+        }
+        const orig = e.originalEvent;
+        if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
+          toggleLotInMultiSelectionRef.current(lot);
+          return;
+        }
+        focusPolygonWithPopupOffsetRef.current(lot);
+      },
     });
 
-    lotLayersRef.current = layerMap;
-    labelItemsRef.current.lots = labelItems;
-    scheduleLabelRefresh();
-  }, [
-    lots,
-    mapMode,
-    editingLotId,
-    focusPolygonWithPopupOffset,
-    toggleLotInMultiSelection,
-    scheduleLabelRefresh,
-    containerPtToViewportPt,
-    holesTick,
-  ]);
+    const labeledLots = [];
+    layerMap.forEach((entry) => labeledLots.push(entry.lot));
+    labelItemsRef.current.lots = buildLotLabelModels(
+      labeledLots,
+      (lot) => layerMap.get(lot.id)?.rings,
+      lotLabelCacheRef.current
+    );
+    if (import.meta.env.DEV) {
+      recordPolygonBuild(performance.now() - polyStart, group.getLayers().length);
+    }
+    scheduleLabelRefreshRef.current();
+  }, [lots, isEditingMapMode, editingLotId, holesTick]);
 
   useEffect(() => {
     restyleLots();
-  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, yieldResults, restyleLots]);
+    scheduleLabelRefresh();
+  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, yieldResults, restyleLots, scheduleLabelRefresh]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -3836,15 +3767,7 @@ export default React.memo(function ParcelMapView({
           poly.addTo(kmlGroup);
         }
         layerMap.set(feat.id, { layer: poly, key: styleKey(initStyle) });
-        labelItems.push({
-          key: `kml:${feat.id}`,
-          kind: 'kml',
-          ref: feat,
-          html: kmlLabelHtml(feat),
-          lat: feat.latitude,
-          lng: feat.longitude,
-          rank: Number(feat.areaHa) || 0,
-        });
+        labelItems.push(buildKmlLabelModel(feat));
       }
 
       if (i < feats.length) {
@@ -4773,12 +4696,14 @@ export default React.memo(function ParcelMapView({
       data-has-map-tool={isPhone && activeMapTool ? 'true' : undefined}
     >
       <style>{
-        '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; white-space: nowrap; text-align: center; line-height: 1.15; }' +
-        '.cane-labels-zooming .cane-screen-label { transition: transform 250ms cubic-bezier(0, 0, 0.25, 1); }' +
-        '.cane-map-label-pill { flex-shrink: 0; padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.76); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48); }' +
+        '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; overflow: visible; white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; opacity: 1; transition: opacity 120ms ease-out; }' +
+        '.cane-screen-label.cane-screen-label-enter { opacity: 0; }' +
+        '.cane-labels-zooming .cane-screen-label { transition: transform 250ms cubic-bezier(0, 0, 0.25, 1), opacity 120ms ease-out; }' +
+        '@media (prefers-reduced-motion: reduce) { .cane-screen-label, .cane-labels-zooming .cane-screen-label { transition: none !important; } }' +
+        '.cane-map-label-pill { flex-shrink: 0; max-width: 160px; overflow: hidden; contain: layout paint; padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36); }' +
         '.cane-map-label-pill-kml { background: rgba(12, 74, 110, 0.82); border-color: rgba(56, 189, 248, 0.38); }' +
-        '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; }' +
-        '.cane-map-label-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 700; font-size: 11px; color: #cbd5e1; }' +
+        '.cane-map-label-title { font-weight: 800; font-size: 11px; color: #ffffff; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
+        '.cane-backdrop-tile-layer .leaflet-tile { transition: none !important; }' +
         '.leaflet-container { background-color: #1f2a1c !important; cursor: ' +
         (isRotatingMap ? 'grabbing' : mapMode === 'view' ? 'grab' : 'crosshair') +
         ' !important; }'

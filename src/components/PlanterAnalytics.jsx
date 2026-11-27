@@ -600,6 +600,8 @@ export default React.memo(function PlanterAnalytics({
   onRetry,
   onRefresh,
   onSelectLot,
+  scrollContainerRef,
+  preserveMobileScroll = false,
 }) {
   const [rankMetric, setRankMetric] = useState('totalHa');
   const [sort, setSort] = useState('name');
@@ -614,13 +616,16 @@ export default React.memo(function PlanterAnalytics({
   const directoryId = useId();
   const rankingListId = useId();
   const directoryRowsRef = useRef(null);
-  const pageScrollRef = useRef(null);
+  const internalPageScrollRef = useRef(null);
+  const pageScrollRef = scrollContainerRef || internalPageScrollRef;
   const overlayRef = useRef(null);
   const lastSettledLots = useRef(scopedLots);
 
   useLayoutEffect(() => {
-    pageScrollRef.current?.scrollTo(0, 0);
-  }, []);
+    if (!preserveMobileScroll) {
+      pageScrollRef.current?.scrollTo(0, 0);
+    }
+  }, [pageScrollRef, preserveMobileScroll]);
 
   useEffect(() => {
     if (!isLoading && !loadError) lastSettledLots.current = scopedLots;

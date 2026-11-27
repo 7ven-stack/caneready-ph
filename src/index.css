@@ -1579,3 +1579,114 @@ body:has(.cane-app-shell) {
     transform: scale(1);
   }
 }
+
+/* ==========================================================================
+   Mobile-only Facebook-style scroll mode (html[data-mobile-scroll="true"])
+   Desktop rendering and behavior are 100% untouched.
+   ========================================================================== */
+html[data-mobile-scroll="true"] .cane-app-shell {
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+}
+
+html[data-mobile-scroll="true"] :is(
+  .scroll-clean,
+  .cane-table-list,
+  .planter-analytics-scroll,
+  .planter-analytics-ranking-body,
+  .cane-table-filter-sheet,
+  .cane-mobile-overflow,
+  .cane-notification-list,
+  .harvest-table-menu,
+  [data-mobile-table-sheet] [role="dialog"],
+  [data-mobile-table-sheet] .overflow-y-auto
+) {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+html[data-mobile-scroll="true"] :is(
+  .scroll-clean,
+  .cane-table-list,
+  .planter-analytics-scroll,
+  .planter-analytics-ranking-body,
+  .cane-table-filter-sheet,
+  .cane-mobile-overflow,
+  .cane-notification-list,
+  .harvest-table-menu,
+  [data-mobile-table-sheet] [role="dialog"],
+  [data-mobile-table-sheet] .overflow-y-auto
+)::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+html[data-mobile-scroll="true"] .cane-table-list {
+  --mobile-toolbar-h: 7.25rem;
+  overflow-x: hidden;
+  padding-block-start: 0 !important;
+  padding-inline: max(0.5rem, env(safe-area-inset-left, 0px)) max(0.5rem, env(safe-area-inset-right, 0px)) !important;
+  padding-block-end: calc(var(--mobile-nav-h, 4rem) + env(safe-area-inset-bottom, 0px) + 16px) !important;
+  scroll-padding-block-start: var(--mobile-toolbar-h, 7.25rem);
+  scroll-padding-block-end: calc(var(--mobile-nav-h, 4rem) + env(safe-area-inset-bottom, 0px) + 16px);
+}
+
+html[data-mobile-scroll="true"] .cane-table-list > .cane-mobile-kpi-wrap {
+  padding-block-start: 0.5rem;
+}
+
+html[data-mobile-scroll="true"] .planter-analytics-scroll {
+  padding-block-end: calc(var(--mobile-nav-h, 4rem) + env(safe-area-inset-bottom, 0px) + 16px) !important;
+  scroll-padding-block-end: calc(var(--mobile-nav-h, 4rem) + env(safe-area-inset-bottom, 0px) + 16px);
+}
+
+/* Auto-hiding sticky search/filter toolbar with opaque theme surface so cards never peek behind */
+html[data-mobile-scroll="true"] .cane-mobile-sticky-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 25;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+  padding-block: 0.375rem;
+  background-color: var(--harvest-canvas);
+  border-block-end: 1px solid transparent;
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms ease-out, box-shadow 150ms ease, border-color 150ms ease;
+  will-change: transform;
+}
+
+html[data-mobile-scroll="true"] .cane-mobile-sticky-toolbar[data-toolbar-scrolled="true"]:not([data-toolbar-hidden="true"]) {
+  border-block-end-color: var(--harvest-divider);
+  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.16);
+}
+
+html[data-mobile-scroll="true"] .cane-mobile-sticky-toolbar[data-toolbar-hidden="true"] {
+  transform: translate3d(0, -105%, 0);
+  pointer-events: none;
+  box-shadow: none;
+}
+
+/* Card content-visibility optimization & native press feedback on mobile */
+html[data-mobile-scroll="true"] .cane-mobile-lot-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 100ms ease, background-color 100ms ease;
+}
+
+html[data-mobile-scroll="true"] .cane-mobile-lot-list > li:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-mobile-scroll="true"] .cane-mobile-sticky-toolbar,
+  html[data-mobile-scroll="true"] .cane-mobile-lot-list > li {
+    transition: none !important;
+  }
+  html[data-mobile-scroll="true"] .cane-mobile-lot-list > li:active {
+    transform: none;
+  }
+}

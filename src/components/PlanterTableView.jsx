@@ -557,7 +557,7 @@ export default React.memo(function PlanterTableView({
 
         {!isDesktop && (
           <>
-            <ul className="py-2 grid grid-cols-1 gap-2.5">
+            <ul className="cane-mobile-lot-list py-2 grid grid-cols-1 gap-2.5">
               {mobileLots.map(renderCompactMobileCard)}
             </ul>
 
