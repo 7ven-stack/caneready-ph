@@ -18,6 +18,96 @@ export function isDrivePhotosConfigured(source = 'harvest') {
   return Boolean(getDrivePhotosApiUrl(source));
 }
 
+export function getDirectDownloadUrl(photo) {
+  return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(photo.id)}`;
+}
+
+const MIME_BY_EXTENSION = {
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  webp: 'image/webp',
+};
+
+export function setPhotoDragData(dataTransfer, photo) {
+  const filename = String(photo.name || 'Drive photo')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .trim()
+    .replace(/[. ]+$/, '') || 'Drive photo';
+  const safeFilename = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename)
+    ? `_${filename}`
+    : filename;
+  const extension = safeFilename.split('.').pop().toLowerCase();
+  const mimeType = Object.hasOwn(MIME_BY_EXTENSION, extension)
+    ? MIME_BY_EXTENSION[extension]
+    : 'image/jpeg';
+  const fullUrl = getDefaultPhotoUrls(encodeURIComponent(photo.id)).lh3FullUrl;
+  const htmlAlt = safeFilename.replaceAll('&', '&amp;');
+  dataTransfer.setData('DownloadURL', `${mimeType}:${safeFilename}:${getDirectDownloadUrl(photo)}`);
+  dataTransfer.setData('text/uri-list', fullUrl);
+  dataTransfer.setData('text/html', `<img src="${fullUrl}" alt="${htmlAlt}" />`);
+  dataTransfer.effectAllowed = 'copy';
+}
+
+export async function fetchPhotoBlobForClipboard(photo, source = 'harvest') {
+  const endpoint = getDrivePhotosApiUrl(source);
+  if (!endpoint) throw new Error('The Drive Photos endpoint is unavailable.');
+
+  const url = new URL(endpoint, globalThis.location?.href);
+  url.searchParams.set('action', 'image');
+  url.searchParams.set('id', photo.id);
+  const response = await fetch(url.href, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Drive returned HTTP ${response.status}.`);
+  const image = await response.json();
+  if (image?.error) throw new Error(String(image.error));
+  if (image?.id !== photo.id || !image.base64 || !/^image\//i.test(image.mimeType)) {
+    throw new Error('The Drive endpoint did not return image bytes. Check the Apps Script deployment.');
+  }
+
+  const bytes = Uint8Array.from(atob(image.base64), (character) => character.charCodeAt(0));
+  const canvas = document.createElement('canvas');
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: image.mimeType }));
+  try {
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('This browser could not prepare the image for copying.');
+    context.drawImage(bitmap, 0, 0);
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((png) => {
+        if (png) resolve(png);
+        else reject(new Error('This image could not be converted to PNG.'));
+      }, 'image/png');
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function copyPhotoToClipboard(photo, source = 'harvest') {
+  if (typeof ClipboardItem !== 'function' || !globalThis.navigator?.clipboard?.write) {
+    throw new Error('Image copying needs a browser with clipboard access.');
+  }
+  // Start the write during the click, while the image is being fetched.
+  let imageError;
+  const pngBlob = fetchPhotoBlobForClipboard(photo, source).catch((err) => {
+    imageError = err;
+    throw err;
+  });
+  void pngBlob.catch(() => {});
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+  } catch (err) {
+    throw imageError || err;
+  }
+}
+
 /**
  * Normalizes planter / sender names for tolerant matching:
  * case-insensitive, collapses whitespace, ignores punctuation (e.g. `JR.` / `SR.`).

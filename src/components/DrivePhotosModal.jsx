@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import DrivePhotoActions from './DrivePhotoActions.jsx';
+import DrivePhotoImage from './DrivePhotoImage.jsx';
 import DrivePhotoSourceControls from './DrivePhotoSourceControls.jsx';
 import {
   X,
@@ -12,10 +14,7 @@ import {
   AlertCircle,
   ArrowUpDown,
 } from 'lucide-react';
-import {
-  getPhotoCandidateUrls,
-  normalizeSenderName,
-} from '../services/drivePhotosService.js';
+import { normalizeSenderName } from '../services/drivePhotosService.js';
 
 function getLocalDateKey(isoOrMs) {
   if (!isoOrMs) return '';
@@ -61,118 +60,59 @@ function formatSenderLatestDate(iso) {
   return formatPhotoDate(iso);
 }
 
-function DrivePhotoImage({
-  photo,
-  size = 'thumb',
-  alt,
-  loading = 'lazy',
-  skeletonClassName,
-  imgClassName,
-  fallbackNode,
-}) {
-  const candidates = useMemo(
-    () => getPhotoCandidateUrls(photo, size),
-    [photo?.id, size]
-  );
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  const [status, setStatus] = useState(() =>
-    candidates.length > 0 ? 'loading' : 'error'
-  );
-
-  useEffect(() => {
-    setCandidateIndex(0);
-    setStatus(candidates.length > 0 ? 'loading' : 'error');
-  }, [photo?.id, size, candidates.length]);
-
-  const currentSrc = candidates[candidateIndex] || '';
-
-  const handleError = () => {
-    if (candidateIndex + 1 < candidates.length) {
-      setCandidateIndex((prev) => prev + 1);
-      setStatus('loading');
-    } else {
-      setStatus('error');
-    }
-  };
-
-  if (status === 'error' || !currentSrc) {
-    return fallbackNode;
-  }
-
+function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
   return (
-    <>
-      {status === 'loading' && (
-        <div aria-hidden="true" className={skeletonClassName} />
-      )}
-      <img
-        key={`${photo?.id || ''}:${size}:${candidateIndex}`}
-        src={currentSrc}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        loading={loading}
-        decoding="async"
-        onLoad={() => setStatus('loaded')}
-        onError={handleError}
-        className={
-          imgClassName +
-          ' ' +
-          (status === 'loaded' ? 'opacity-100' : 'opacity-0 pointer-events-none')
-        }
-      />
-    </>
-  );
-}
-
-function PhotoThumbCard({ photo, categoryLabel, onOpen }) {
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(photo)}
-      className="group flex flex-col overflow-hidden rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-left transition-colors hover:border-[var(--harvest-teal)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)]"
-    >
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--harvest-track)]">
-        <DrivePhotoImage
-          key={photo.id}
-          photo={photo}
-          size="thumb"
-          alt={`${categoryLabel}: ${photo.name}`}
-          loading="lazy"
-          skeletonClassName="absolute inset-0 animate-pulse bg-[var(--harvest-track)]"
-          imgClassName="h-full w-full object-cover transition-opacity duration-200"
-          fallbackNode={
-            <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-center text-[11px] text-[var(--harvest-muted)]">
-              <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              <span>Preview unavailable</span>
-            </div>
-          }
-        />
-      </div>
-      <div className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--harvest-divider)] px-2.5 py-2">
-        <span
-          title={photo.name}
-          className="truncate text-xs font-semibold text-[var(--harvest-ink)] group-hover:text-[var(--harvest-teal)]"
-        >
-          {photo.name}
-        </span>
-        {(photo.inspectorName || photo.inspectorEmail) && (
+    <div className="group relative min-w-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-left transition-colors hover:border-[var(--harvest-teal)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)]"
+      >
+        <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--harvest-track)]">
+          <DrivePhotoImage
+            key={photo.id}
+            photo={photo}
+            size="thumb"
+            alt={`${categoryLabel}: ${photo.name}`}
+            loading="lazy"
+            skeletonClassName="absolute inset-0 animate-pulse bg-[var(--harvest-track)]"
+            imgClassName="h-full w-full object-cover transition-opacity duration-200"
+            fallbackNode={
+              <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-center text-[11px] text-[var(--harvest-muted)]">
+                <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                <span>Preview unavailable</span>
+              </div>
+            }
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-0.5 border-t border-[var(--harvest-divider)] px-2.5 py-2">
           <span
-            title={[photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ')}
-            className="truncate text-[11px] font-medium text-[var(--harvest-muted)]"
+            title={photo.name}
+            className="truncate text-xs font-semibold text-[var(--harvest-ink)] group-hover:text-[var(--harvest-teal)]"
           >
-            {photo.inspectorName || photo.inspectorEmail}
+            {photo.name}
           </span>
-        )}
-        {photo.uploadedAt && (
-          <span className="text-[11px] tabular-nums text-[var(--harvest-muted)]">
-            {formatPhotoDateTime(photo.uploadedAt)}
-          </span>
-        )}
-      </div>
-    </button>
+          {(photo.inspectorName || photo.inspectorEmail) && (
+            <span
+              title={[photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ')}
+              className="truncate text-[11px] font-medium text-[var(--harvest-muted)]"
+            >
+              {photo.inspectorName || photo.inspectorEmail}
+            </span>
+          )}
+          {photo.uploadedAt && (
+            <span className="text-[11px] tabular-nums text-[var(--harvest-muted)]">
+              {formatPhotoDateTime(photo.uploadedAt)}
+            </span>
+          )}
+        </div>
+      </button>
+      <DrivePhotoActions photo={photo} source={source} overlay />
+    </div>
   );
 }
 
-function PhotoLightbox({ photos, index, senderName, fieldPhotoLabel, onClose, onNavigate }) {
+function PhotoLightbox({ photos, index, source, senderName, fieldPhotoLabel, onClose, onNavigate }) {
   const closeBtnRef = useRef(null);
   const photo = photos[index];
 
@@ -240,13 +180,16 @@ function PhotoLightbox({ photos, index, senderName, fieldPhotoLabel, onClose, on
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <DrivePhotoActions key={photo.id} photo={photo} source={source} />
           <a
             href={photo.driveUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+            aria-label="Open in Drive"
+            title="Open in Drive"
+            className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-3"
           >
-            <span>Open in Drive</span>
+            <span className="hidden sm:inline">Open in Drive</span>
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
           <button
@@ -943,6 +886,7 @@ export default function DrivePhotosModal({
                             <PhotoThumbCard
                               key={photo.id}
                               photo={photo}
+                              source={activeSource}
                               categoryLabel={
                                 categoryTab === 'screenshot'
                                   ? 'Google Earth Screenshot'
@@ -975,6 +919,7 @@ export default function DrivePhotosModal({
         <PhotoLightbox
           photos={lightboxState.photos}
           index={lightboxState.index}
+          source={activeSource}
           fieldPhotoLabel={fieldPhotoLabel}
           senderName={selectedSender?.senderName || ''}
           onClose={() => setLightboxState(null)}

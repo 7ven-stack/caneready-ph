@@ -26,6 +26,7 @@
  *    - Who has access: "Anyone"
  *    - Copy the Web App URL (`https://script.google.com/macros/s/.../exec`)
  *      and set it as `VITE_DRIVE_PHOTOS_API_URL` in your app `.env`.
+ * Copy Image uses this deployment to read images already shared by link in Drive.
  * RSSI uses the same deployment with `?source=rssi`. Run
  * `organizeExistingRssiFiles()` for RSSI backfill and `makeRssiPhotosPublic()`
  * to enable link viewing for the backfill.
@@ -1281,13 +1282,47 @@ function collectDeduplicatedInspectors(geotaggedPhotos, googleEarthScreenshots) 
   return list;
 }
 
+function getDrivePhotoImage(fileId) {
+  var unavailable = { error: "Could not read a link-shared image from Drive." };
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId || "")) return unavailable;
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var access = file.getSharingAccess();
+    // The web app runs as its owner. Check link access before reading any bytes.
+    if (
+      file.isTrashed() ||
+      (access !== DriveApp.Access.ANYONE && access !== DriveApp.Access.ANYONE_WITH_LINK) ||
+      (file.getSecurityUpdateEnabled() && file.getResourceKey())
+    ) {
+      return unavailable;
+    }
+    var mimeType = file.getMimeType();
+    if (!/^image\//i.test(mimeType)) {
+      return { error: "This Drive file is not an image." };
+    }
+    return {
+      id: fileId,
+      name: file.getName(),
+      mimeType: mimeType,
+      base64: Utilities.base64Encode(file.getBlob().getBytes()),
+    };
+  } catch (err) {
+    return unavailable;
+  }
+}
+
 /**
  * Web App GET endpoint returning CORS-friendly JSON grouped by sender.
  * Reads directly from the Google Sheet as the primary source of truth,
  * enriched with Drive folder metadata when available.
  */
 function doGet(e) {
-  var sourceKey = (e && e.parameter && e.parameter.source) || CONFIG.DEFAULT_SOURCE;
+  var params = (e && e.parameter) || {};
+  if (params.action === "image") {
+    return ContentService.createTextOutput(JSON.stringify(getDrivePhotoImage(params.id)))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var sourceKey = params.source || CONFIG.DEFAULT_SOURCE;
   if (!Object.prototype.hasOwnProperty.call(CONFIG.SOURCES, sourceKey)) {
     return ContentService.createTextOutput(JSON.stringify({
       error: "Unknown photo source. Use 'harvest' or 'rssi'.",
