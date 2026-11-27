@@ -520,11 +520,6 @@ export default function DrivePhotosModal({
     }
   }, [selectedSender, categoryTab]);
 
-  if (!isOpen) return null;
-
-  const matchedFiltered = filteredSenders.filter((s) => s.isMatched);
-  const unmatchedFiltered = filteredSenders.filter((s) => !s.isMatched);
-
   const activeCategoryPhotos = useMemo(() => {
     if (!selectedSender) return [];
     const list =
@@ -537,6 +532,11 @@ export default function DrivePhotosModal({
         : (b.uploadedMs || 0) - (a.uploadedMs || 0)
     );
   }, [selectedSender, categoryTab, photoSort]);
+
+  if (!isOpen) return null;
+
+  const matchedFiltered = filteredSenders.filter((s) => s.isMatched);
+  const unmatchedFiltered = filteredSenders.filter((s) => !s.isMatched);
 
   const renderSenderRow = (sender) => {
     const isSelected = selectedSender?.normalizedName === sender.normalizedName;
