@@ -531,7 +531,39 @@ function parseFormRowData(headers, columnMap, rowValues) {
   };
 }
 
-function getFormSheet() {
+function sheetContainsDriveLinksOrHeaders(values) {
+  if (!values || values.length < 2) return false;
+  var headers = values[0] || [];
+  var colMap = resolveColumnMap(headers);
+  if (
+    colMap.geotaggedCols.length > 0 ||
+    colMap.screenshotCols.length > 0 ||
+    colMap.timestamp >= 0
+  ) {
+    return true;
+  }
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    for (var c = 0; c < row.length; c++) {
+      var cell = row[c];
+      if (cell == null || cell === "") continue;
+      var s = String(cell);
+      if (
+        s.indexOf("drive.google.com") !== -1 ||
+        s.indexOf("docs.google.com") !== -1
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns ALL relevant tabs in the active spreadsheet (loaded with their values)
+ * so older tabs or archived form-response tabs are never missed.
+ */
+function getAllFormSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) {
     throw new Error(
@@ -540,16 +572,41 @@ function getFormSheet() {
   }
   if (CONFIG.FORM_SHEET_NAME) {
     var named = ss.getSheetByName(CONFIG.FORM_SHEET_NAME);
-    if (named) return named;
+    if (!named) return [];
+    var nRow = named.getLastRow();
+    var nCol = named.getLastColumn();
+    if (nRow < 2 || nCol < 1) return [];
+    return [
+      {
+        sheet: named,
+        name: named.getName(),
+        values: named.getRange(1, 1, nRow, nCol).getValues(),
+      },
+    ];
   }
+
   var sheets = ss.getSheets();
-  // Prefer a sheet with "Form Responses" or at least 2 rows
+  var matched = [];
   for (var i = 0; i < sheets.length; i++) {
-    if (/form responses/i.test(sheets[i].getName()) && sheets[i].getLastRow() >= 1) {
-      return sheets[i];
+    var sh = sheets[i];
+    var lastRow = sh.getLastRow();
+    var lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    var vals = sh.getRange(1, 1, lastRow, lastCol).getValues();
+    if (sheetContainsDriveLinksOrHeaders(vals)) {
+      matched.push({
+        sheet: sh,
+        name: sh.getName(),
+        values: vals,
+      });
     }
   }
-  return sheets[0];
+  return matched;
+}
+
+function getFormSheet() {
+  var all = getAllFormSheets();
+  return all.length > 0 ? all[0].sheet : SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
 }
 
 function folderContainsFile(folder, fileId) {
@@ -572,7 +629,7 @@ function folderContainsFile(folder, fileId) {
 }
 
 /**
- * Builds a fast lookup set of all file IDs already inside `Organized by Sender/*/*`
+ * Builds a fast lookup set of all file IDs already inside `Organized by Sender` subfolders
  * so `organizeExistingFiles()` can skip them immediately and resume after timeouts.
  */
 function buildOrganizedFileIdSet(organizedRoot) {
@@ -751,17 +808,12 @@ function organizeBySender(e) {
  */
 function organizeExistingFiles() {
   var startTime = Date.now();
-  var sheet = getFormSheet();
-  var lastRow = sheet.getLastRow();
-  var lastCol = sheet.getLastColumn();
-  if (lastRow < 2 || lastCol < 1) {
-    Logger.log("No form submission rows found.");
+  var sheetTabs = getAllFormSheets();
+  if (sheetTabs.length === 0) {
+    Logger.log("No form submission rows found across any spreadsheet tab.");
     return 0;
   }
 
-  var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
-  var headers = values[0];
-  var columnMap = resolveColumnMap(headers);
   var rootFolder = getRootFolder();
   var organizedRoot = getOrCreateSubfolder(
     rootFolder,
@@ -773,35 +825,45 @@ function organizeExistingFiles() {
   var alreadyOrganizedSet = buildOrganizedFileIdSet(organizedRoot);
   var folderCache = {};
   var processedCount = 0;
+  var totalRowsScanned = 0;
 
-  for (var r = 1; r < values.length; r++) {
-    if (Date.now() - startTime > CONFIG.MAX_BACKFILL_RUNTIME_MS) {
-      Logger.log(
-        "Paused safely at row " +
-          (r + 1) +
-          " of " +
-          values.length +
-          " after organizing " +
-          processedCount +
-          " new file(s). Re-run organizeExistingFiles() to continue.",
+  for (var t = 0; t < sheetTabs.length; t++) {
+    var values = sheetTabs[t].values;
+    var headers = values[0];
+    var columnMap = resolveColumnMap(headers);
+
+    for (var r = 1; r < values.length; r++) {
+      if (Date.now() - startTime > CONFIG.MAX_BACKFILL_RUNTIME_MS) {
+        Logger.log(
+          "Paused safely on tab \"" +
+            sheetTabs[t].name +
+            "\" row " +
+            (r + 1) +
+            " after organizing " +
+            processedCount +
+            " new file(s). Re-run organizeExistingFiles() to continue.",
+        );
+        return processedCount;
+      }
+      totalRowsScanned += 1;
+      processedCount += processFormRow(
+        organizedRoot,
+        headers,
+        columnMap,
+        values[r],
+        alreadyOrganizedSet,
+        folderCache,
       );
-      return processedCount;
     }
-    processedCount += processFormRow(
-      organizedRoot,
-      headers,
-      columnMap,
-      values[r],
-      alreadyOrganizedSet,
-      folderCache,
-    );
   }
 
   Logger.log(
     "Finished organizing " +
       processedCount +
       " new photo file(s) across " +
-      (values.length - 1) +
+      sheetTabs.length +
+      " tab(s) and " +
+      totalRowsScanned +
       " row(s).",
   );
   return processedCount;
@@ -899,89 +961,135 @@ function buildPhotoObject(fileId, opts) {
 function scanDriveFoldersFast(rootFolder) {
   var fileIndex = {}; // fileId -> { name, uploadedAt }
   var folderSenders = {}; // normSender -> { senderName, geoIds: [], ssIds: [] }
+  var unlinkedGeoIds = [];
+  var unlinkedSsIds = [];
+  var seenUnlinkedGeo = {};
+  var seenUnlinkedSs = {};
   var startTime = Date.now();
-  var MAX_SCAN_MS = 18000;
+  var MAX_SCAN_MS = 45000;
 
-  function indexSimpleFolder(folder) {
+  function recordIndexedFile(file) {
+    var fid = file.getId();
+    if (
+      typeof file.getTargetId === "function" &&
+      file.getMimeType() === "application/vnd.google-apps.shortcut"
+    ) {
+      try {
+        var tid = file.getTargetId();
+        if (tid) fid = tid;
+      } catch (err) {
+        // Keep shortcut ID if target lookup fails
+      }
+    }
+    var created = file.getDateCreated();
+    fileIndex[fid] = {
+      name: file.getName(),
+      uploadedAt: created ? created.toISOString() : null,
+    };
+    return fid;
+  }
+
+  function indexSourceFolder(folder, isScreenshot) {
     if (!folder || Date.now() - startTime > MAX_SCAN_MS) return;
     var files = folder.getFiles();
     while (files.hasNext()) {
       if (Date.now() - startTime > MAX_SCAN_MS) return;
       var file = files.next();
       if (file.isTrashed()) continue;
-      var fid = file.getId();
-      var created = file.getDateCreated();
-      fileIndex[fid] = {
-        name: file.getName(),
-        uploadedAt: created ? created.toISOString() : null,
-      };
+      var fid = recordIndexedFile(file);
+      if (isScreenshot) {
+        if (!seenUnlinkedSs[fid]) {
+          seenUnlinkedSs[fid] = true;
+          unlinkedSsIds.push(fid);
+        }
+      } else if (!seenUnlinkedGeo[fid]) {
+        seenUnlinkedGeo[fid] = true;
+        unlinkedGeoIds.push(fid);
+      }
     }
   }
 
   try {
-    // 1. Index raw Google Form response subfolders
-    var geoSourceIter = rootFolder.getFoldersByName(CONFIG.GEOTAGGED_SOURCE_FOLDER);
-    if (geoSourceIter.hasNext()) indexSimpleFolder(geoSourceIter.next());
-
-    var ssSourceIter = rootFolder.getFoldersByName(CONFIG.SCREENSHOTS_SOURCE_FOLDER);
-    if (ssSourceIter.hasNext()) indexSimpleFolder(ssSourceIter.next());
-
-    // 2. Index `Organized by Sender` subfolders
-    var organizedIter = rootFolder.getFoldersByName(CONFIG.ORGANIZED_PARENT_NAME);
-    if (organizedIter.hasNext()) {
-      var organizedRoot = organizedIter.next();
-      var senderFolders = organizedRoot.getFolders();
-
-      while (senderFolders.hasNext()) {
-        if (Date.now() - startTime > MAX_SCAN_MS) break;
-        var senderFolder = senderFolders.next();
-        if (senderFolder.isTrashed()) continue;
-
-        var sName = sanitizeFolderName(senderFolder.getName());
-        var sNorm = normalizeName(sName);
-        if (!folderSenders[sNorm]) {
-          folderSenders[sNorm] = {
-            senderName: sName,
-            geoIds: [],
-            ssIds: [],
-          };
+    // 1. Index any image/PDF files sitting directly in the root folder
+    var rootFiles = rootFolder.getFiles();
+    while (rootFiles.hasNext()) {
+      if (Date.now() - startTime > MAX_SCAN_MS) break;
+      var rf = rootFiles.next();
+      if (rf.isTrashed()) continue;
+      var mime = String(rf.getMimeType() || "").toLowerCase();
+      if (
+        mime.indexOf("image/") === 0 ||
+        mime.indexOf("pdf") !== -1 ||
+        /\.(jpe?g|png|webp|heic|gif|bmp|pdf)$/i.test(rf.getName())
+      ) {
+        var rfId = recordIndexedFile(rf);
+        if (!seenUnlinkedGeo[rfId]) {
+          seenUnlinkedGeo[rfId] = true;
+          unlinkedGeoIds.push(rfId);
         }
+      }
+    }
 
-        var geoIter = senderFolder.getFoldersByName(CONFIG.SENDER_GEOTAGGED_SUBFOLDER);
-        if (geoIter.hasNext()) {
-          var gFolder = geoIter.next();
-          var gFiles = gFolder.getFiles();
-          while (gFiles.hasNext()) {
-            if (Date.now() - startTime > MAX_SCAN_MS) break;
-            var gf = gFiles.next();
-            if (gf.isTrashed()) continue;
-            var gId = gf.getId();
-            var gCreated = gf.getDateCreated();
-            fileIndex[gId] = {
-              name: gf.getName(),
-              uploadedAt: gCreated ? gCreated.toISOString() : null,
+    // 2. Index raw Google Form response subfolders (plus any additional upload subfolders)
+    var subFolders = rootFolder.getFolders();
+    while (subFolders.hasNext()) {
+      if (Date.now() - startTime > MAX_SCAN_MS) break;
+      var sub = subFolders.next();
+      if (sub.isTrashed()) continue;
+      var subName = sub.getName();
+
+      if (subName === CONFIG.ORGANIZED_PARENT_NAME) {
+        var senderFolders = sub.getFolders();
+        while (senderFolders.hasNext()) {
+          if (Date.now() - startTime > MAX_SCAN_MS) break;
+          var senderFolder = senderFolders.next();
+          if (senderFolder.isTrashed()) continue;
+
+          var sName = sanitizeFolderName(senderFolder.getName());
+          var sNorm = normalizeName(sName);
+          if (!folderSenders[sNorm]) {
+            folderSenders[sNorm] = {
+              senderName: sName,
+              geoIds: [],
+              ssIds: [],
             };
-            folderSenders[sNorm].geoIds.push(gId);
+          }
+
+          var geoIter = senderFolder.getFoldersByName(
+            CONFIG.SENDER_GEOTAGGED_SUBFOLDER,
+          );
+          if (geoIter.hasNext()) {
+            var gFolder = geoIter.next();
+            var gFiles = gFolder.getFiles();
+            while (gFiles.hasNext()) {
+              if (Date.now() - startTime > MAX_SCAN_MS) break;
+              var gf = gFiles.next();
+              if (gf.isTrashed()) continue;
+              var gId = recordIndexedFile(gf);
+              folderSenders[sNorm].geoIds.push(gId);
+            }
+          }
+
+          var ssIter = senderFolder.getFoldersByName(
+            CONFIG.SENDER_SCREENSHOTS_SUBFOLDER,
+          );
+          if (ssIter.hasNext()) {
+            var sFolder = ssIter.next();
+            var sFiles = sFolder.getFiles();
+            while (sFiles.hasNext()) {
+              if (Date.now() - startTime > MAX_SCAN_MS) break;
+              var sf = sFiles.next();
+              if (sf.isTrashed()) continue;
+              var sId = recordIndexedFile(sf);
+              folderSenders[sNorm].ssIds.push(sId);
+            }
           }
         }
-
-        var ssIter = senderFolder.getFoldersByName(CONFIG.SENDER_SCREENSHOTS_SUBFOLDER);
-        if (ssIter.hasNext()) {
-          var sFolder = ssIter.next();
-          var sFiles = sFolder.getFiles();
-          while (sFiles.hasNext()) {
-            if (Date.now() - startTime > MAX_SCAN_MS) break;
-            var sf = sFiles.next();
-            if (sf.isTrashed()) continue;
-            var sId = sf.getId();
-            var sCreated = sf.getDateCreated();
-            fileIndex[sId] = {
-              name: sf.getName(),
-              uploadedAt: sCreated ? sCreated.toISOString() : null,
-            };
-            folderSenders[sNorm].ssIds.push(sId);
-          }
-        }
+      } else {
+        var isScreenshotSub =
+          subName === CONFIG.SCREENSHOTS_SOURCE_FOLDER ||
+          headerMatchesAny(subName, CONFIG.SCREENSHOT_HEADER_KEYWORDS);
+        indexSourceFolder(sub, isScreenshotSub);
       }
     }
   } catch (err) {
@@ -991,6 +1099,8 @@ function scanDriveFoldersFast(rootFolder) {
   return {
     fileIndex: fileIndex,
     folderSenders: folderSenders,
+    unlinkedGeoIds: unlinkedGeoIds,
+    unlinkedSsIds: unlinkedSsIds,
   };
 }
 
@@ -1031,12 +1141,18 @@ function doGet(e) {
     var driveScan = scanDriveFoldersFast(rootFolder);
     var fileIndex = driveScan.fileIndex;
     var folderSenders = driveScan.folderSenders;
+    var unlinkedGeoIds = driveScan.unlinkedGeoIds || [];
+    var unlinkedSsIds = driveScan.unlinkedSsIds || [];
 
     var sendersByNorm = {};
     var seenFileIdsGlobal = {};
     var stats = {
+      tabsScanned: 0,
       totalSheetRows: 0,
       rowsWithPhotos: 0,
+      sheetPhotosFound: 0,
+      organizedOnlyPhotosFound: 0,
+      sourceFolderOnlyPhotosFound: 0,
       totalPhotosReturned: 0,
       skippedUrls: 0,
     };
@@ -1057,16 +1173,16 @@ function doGet(e) {
       return sendersByNorm[norm];
     }
 
-    // 1. Primary source of truth: read every row in the Google Sheet
+    // 1. Primary source of truth: read every row across ALL Form Response tabs in the Google Sheet
     try {
-      var sheet = getFormSheet();
-      var lastRow = sheet.getLastRow();
-      var lastCol = sheet.getLastColumn();
-      if (lastRow >= 2 && lastCol >= 1) {
-        var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+      var sheetTabs = getAllFormSheets();
+      stats.tabsScanned = sheetTabs.length;
+
+      for (var t = 0; t < sheetTabs.length; t++) {
+        var values = sheetTabs[t].values;
         var headers = values[0];
         var columnMap = resolveColumnMap(headers);
-        stats.totalSheetRows = values.length - 1;
+        stats.totalSheetRows += values.length - 1;
 
         for (var r = 1; r < values.length; r++) {
           var rowData = parseFormRowData(headers, columnMap, values[r]);
@@ -1084,6 +1200,7 @@ function doGet(e) {
             if (bucket.seenGeo[gid]) continue;
             bucket.seenGeo[gid] = true;
             seenFileIdsGlobal[gid] = true;
+            stats.sheetPhotosFound += 1;
 
             var gMeta = fileIndex[gid] || null;
             bucket.geotaggedPhotos.push(
@@ -1103,6 +1220,7 @@ function doGet(e) {
             if (bucket.seenSs[sid]) continue;
             bucket.seenSs[sid] = true;
             seenFileIdsGlobal[sid] = true;
+            stats.sheetPhotosFound += 1;
 
             var sMeta = fileIndex[sid] || null;
             bucket.googleEarthScreenshots.push(
@@ -1132,6 +1250,7 @@ function doGet(e) {
         if (fBucket.seenGeo[fgId] || seenFileIdsGlobal[fgId]) continue;
         fBucket.seenGeo[fgId] = true;
         seenFileIdsGlobal[fgId] = true;
+        stats.organizedOnlyPhotosFound += 1;
         var fgMeta = fileIndex[fgId] || null;
         fBucket.geotaggedPhotos.push(
           buildPhotoObject(fgId, {
@@ -1147,6 +1266,7 @@ function doGet(e) {
         if (fBucket.seenSs[fsId] || seenFileIdsGlobal[fsId]) continue;
         fBucket.seenSs[fsId] = true;
         seenFileIdsGlobal[fsId] = true;
+        stats.organizedOnlyPhotosFound += 1;
         var fsMeta = fileIndex[fsId] || null;
         fBucket.googleEarthScreenshots.push(
           buildPhotoObject(fsId, {
@@ -1156,6 +1276,44 @@ function doGet(e) {
           }),
         );
       }
+    }
+
+    // 3. Include any older/unlinked files still sitting in source folders or root folder
+    var FALLBACK_OLDER_BUCKET_NAME = "Older / Unassigned Drive Photos";
+    for (var ug = 0; ug < unlinkedGeoIds.length; ug++) {
+      var ugId = unlinkedGeoIds[ug];
+      if (seenFileIdsGlobal[ugId]) continue;
+      seenFileIdsGlobal[ugId] = true;
+      stats.sourceFolderOnlyPhotosFound += 1;
+
+      var ugMeta = fileIndex[ugId] || null;
+      var ugBucket = getOrCreateSenderBucket(FALLBACK_OLDER_BUCKET_NAME);
+      ugBucket.seenGeo[ugId] = true;
+      ugBucket.geotaggedPhotos.push(
+        buildPhotoObject(ugId, {
+          category: "geotagged",
+          name: ugMeta ? ugMeta.name : null,
+          uploadedAt: ugMeta ? ugMeta.uploadedAt : null,
+        }),
+      );
+    }
+
+    for (var us = 0; us < unlinkedSsIds.length; us++) {
+      var usId = unlinkedSsIds[us];
+      if (seenFileIdsGlobal[usId]) continue;
+      seenFileIdsGlobal[usId] = true;
+      stats.sourceFolderOnlyPhotosFound += 1;
+
+      var usMeta = fileIndex[usId] || null;
+      var usBucket = getOrCreateSenderBucket(FALLBACK_OLDER_BUCKET_NAME);
+      usBucket.seenSs[usId] = true;
+      usBucket.googleEarthScreenshots.push(
+        buildPhotoObject(usId, {
+          category: "screenshot",
+          name: usMeta ? usMeta.name : null,
+          uploadedAt: usMeta ? usMeta.uploadedAt : null,
+        }),
+      );
     }
 
     // 3. Finalize sender objects & compute totalPhotosReturned
@@ -1207,8 +1365,12 @@ function doGet(e) {
           err && err.message ? err.message : "Failed to read Drive photos.",
         updatedAt: new Date().toISOString(),
         stats: {
+          tabsScanned: 0,
           totalSheetRows: 0,
           rowsWithPhotos: 0,
+          sheetPhotosFound: 0,
+          organizedOnlyPhotosFound: 0,
+          sourceFolderOnlyPhotosFound: 0,
           totalPhotosReturned: 0,
           skippedUrls: 0,
         },

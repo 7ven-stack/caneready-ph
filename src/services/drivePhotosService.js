@@ -188,8 +188,12 @@ function normalizePayload(data) {
   const rawStats = data?.stats;
   const stats = rawStats
     ? {
+        tabsScanned: Number(rawStats.tabsScanned) || 0,
         totalSheetRows: Number(rawStats.totalSheetRows) || 0,
         rowsWithPhotos: Number(rawStats.rowsWithPhotos) || 0,
+        sheetPhotosFound: Number(rawStats.sheetPhotosFound) || 0,
+        organizedOnlyPhotosFound: Number(rawStats.organizedOnlyPhotosFound) || 0,
+        sourceFolderOnlyPhotosFound: Number(rawStats.sourceFolderOnlyPhotosFound) || 0,
         totalPhotosReturned: Number(rawStats.totalPhotosReturned) || 0,
         skippedUrls: Number(rawStats.skippedUrls) || 0,
       }
