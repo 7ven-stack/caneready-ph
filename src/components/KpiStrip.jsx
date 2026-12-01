@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
-import { getCanonicalStatusBucket, isPartiallyHarvested } from '../utils/caneCalculations';
+import { getCanonicalStatusBucket, isPartiallyHarvested, sumParcelAreaHa } from '../utils/caneCalculations';
 
 const STATUS_CATEGORIES = [
   {
@@ -67,18 +67,14 @@ export default function KpiStrip({
 
   const metrics = useMemo(() => {
     const totalLots = lots.length;
-    const totalHa = Number(
-      lots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
-    );
+    const totalHa = sumParcelAreaHa(lots, { round: false });
     const byStatus = STATUS_CATEGORIES.map((cat) => {
       const matched = lots.filter((lot) =>
         cat.key === 'Partially Harvested'
           ? isPartiallyHarvested(lot)
           : getCanonicalStatusBucket(lot) === cat.key
       );
-      const ha = Number(
-        matched.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0).toFixed(2)
-      );
+      const ha = sumParcelAreaHa(matched, { round: false });
       const pct = totalHa > 0 ? (ha / totalHa) * 100 : 0;
 
       return {

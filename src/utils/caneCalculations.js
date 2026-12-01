@@ -742,6 +742,19 @@ export function computePolygonAreaHa(coords = []) {
 
 export const calculatePolygonAreaHa = computePolygonAreaHa;
 
+export function getLotHarvestEntries(lot) {
+  return normalizeHarvestEntries(lot?.harvestEntries ?? lot?.harvest_entries ?? lot?.dispatch?.harvestEntries);
+}
+
+function sumLoggedHarvestAreaHa(entries) {
+  return entries.reduce((sum, entry) => sum + (Number(entry.areaHa) || 0), 0);
+}
+
+function getCreditedHarvestAreaHa(areaHa, entries) {
+  const loggedHa = sumLoggedHarvestAreaHa(entries);
+  return Number(Math.min(areaHa || loggedHa, loggedHa).toFixed(2));
+}
+
 function knownFieldAreaHa(lot) {
   const area = Number(lot.areaHa);
   return Number.isFinite(area) && area > 0 ? area : 0;
@@ -752,17 +765,22 @@ export function sumParcelAreaHa(parcels, { round = true } = {}) {
   return round ? Number(total.toFixed(2)) : total;
 }
 
+export function hasLoggedHarvestOverrun(lot, entries = getLotHarvestEntries(lot)) {
+  const area = knownFieldAreaHa(lot);
+  return area > 0 && Math.round(sumLoggedHarvestAreaHa(entries) * 100) > Math.round(area * 100);
+}
+
 export function summarizeKnownHarvestArea(lots) {
-  let totalHa = 0;
+  const totalHa = sumParcelAreaHa(lots, { round: false });
   let cutHa = 0;
   let remainingInStarted = 0;
   let lotsWithArea = 0;
   for (const lot of lots) {
     const area = knownFieldAreaHa(lot);
     if (!area) continue;
-    totalHa += area;
     lotsWithArea += 1;
-    const cut = Math.min(area, Math.max(0, Number(lot.harvestedAreaHa) || 0));
+    const credited = lot.harvestedAreaHa ?? getCreditedHarvestAreaHa(area, getLotHarvestEntries(lot));
+    const cut = Math.min(area, Math.max(0, Number(credited) || 0));
     cutHa += cut;
     if (cut > 0) remainingInStarted += area - cut;
   }
@@ -827,11 +845,8 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
     : null;
 
   // Partial Harvest Progress evaluation
-  const harvestEntries = normalizeHarvestEntries(
-    lot?.harvestEntries ?? lot?.harvest_entries ?? lot?.dispatch?.harvestEntries
-  );
-  const rawCutHa = harvestEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
-  const harvestedAreaHa = Number(Math.min(areaHa || rawCutHa, rawCutHa).toFixed(2));
+  const harvestEntries = getLotHarvestEntries(lot);
+  const harvestedAreaHa = getCreditedHarvestAreaHa(areaHa, harvestEntries);
   const remainingAreaHa = Number(Math.max(0, areaHa - harvestedAreaHa).toFixed(2));
 
   let harvestProgress = 0;

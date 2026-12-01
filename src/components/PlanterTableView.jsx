@@ -19,6 +19,7 @@ import {
   harvestPickerFromLot,
   harvestPayloadFromPicker,
   isPartiallyHarvested,
+  sumParcelAreaHa,
   summarizeTableLotProduction,
 } from '../utils/caneCalculations';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
@@ -323,7 +324,7 @@ export default React.memo(function PlanterTableView({
     );
   }
 
-  const visibleHa = visibleLots.reduce((sum, l) => sum + (Number(l.areaHa) || 0), 0);
+  const visibleHa = sumParcelAreaHa(visibleLots, { round: false });
 
   const renderCompactMobileCard = (lot) => {
     const isChecked = !isReadOnly && selectedIdSet.has(lot.id);
