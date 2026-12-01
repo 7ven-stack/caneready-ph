@@ -1,15 +1,12 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import DrivePhotoActions from './DrivePhotoActions.jsx';
 import DrivePhotoImage from './DrivePhotoImage.jsx';
+import DrivePhotoPreview from './DrivePhotoPreview.jsx';
 import DrivePhotoSourceControls from './DrivePhotoSourceControls.jsx';
 import {
   X,
   Search,
   MapPin,
-  ExternalLink,
-  ChevronLeft,
-  ChevronRight,
   Images,
   AlertCircle,
   ArrowUpDown,
@@ -35,22 +32,6 @@ function formatPhotoDate(iso) {
     day: 'numeric',
     year: 'numeric',
   });
-}
-
-function formatPhotoDateTime(iso) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const datePart = d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-  const timePart = d.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  return `${datePart} · ${timePart}`;
 }
 
 function formatPhotoTime(iso) {
@@ -80,7 +61,7 @@ function formatSenderLatestDate(iso) {
   return formatShortSyncDate(iso);
 }
 
-const VISIBLE_PHOTOS_STEP = 48;
+const VISIBLE_PHOTOS_STEP = 24;
 
 function getPhotoInspectorKeys(photo) {
   const keys = [];
@@ -89,7 +70,7 @@ function getPhotoInspectorKeys(photo) {
   return keys;
 }
 
-function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
+const PhotoThumbCard = memo(function PhotoThumbCard({ photo, source, categoryLabel, index, onOpenIndex }) {
   const primaryInspector = photo.inspectorName || photo.inspectorEmail || 'Field upload';
   const inspectorTooltip = [photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ') || 'Field upload';
   const timeLabel = formatPhotoTime(photo.uploadedAt);
@@ -98,7 +79,7 @@ function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
     <div className="group relative min-w-0">
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => onOpenIndex(index)}
         className="flex h-full w-full flex-col overflow-hidden rounded-sm border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-left transition-all hover:border-emerald-600/60 dark:hover:border-emerald-500/60 hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)]"
       >
         <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-zinc-800">
@@ -111,7 +92,7 @@ function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
             skeletonClassName="absolute inset-0 animate-pulse bg-slate-100 dark:bg-zinc-800"
             imgClassName="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
             fallbackNode={
-              <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-center text-[11px] text-slate-500 dark:text-zinc-400">
+              <div className="flex flex-col items-center justify-center gap-1 text-[11px] text-slate-500 dark:text-zinc-400">
                 <AlertCircle className="h-4 w-4" aria-hidden="true" />
                 <span>Preview unavailable</span>
               </div>
@@ -143,186 +124,59 @@ function PhotoThumbCard({ photo, source, categoryLabel, onOpen }) {
       <DrivePhotoActions photo={photo} source={source} overlay />
     </div>
   );
-}
+});
 
-function PhotoLightbox({ photos, index, source, senderName, categories, onClose, onNavigate }) {
-  const closeBtnRef = useRef(null);
-  const photo = photos[index];
-
-  useEffect(() => {
-    closeBtnRef.current?.focus({ preventScroll: true });
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      } else if (e.key === 'ArrowLeft' && photos.length > 1) {
-        e.preventDefault();
-        onNavigate((index - 1 + photos.length) % photos.length);
-      } else if (e.key === 'ArrowRight' && photos.length > 1) {
-        e.preventDefault();
-        onNavigate((index + 1) % photos.length);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [index, photos.length, onClose, onNavigate]);
-
-  if (!photo) return null;
-
-  const categoryLabel = categories.find(({ key }) => key === photo.category)?.label;
-
-  const lightboxContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Photo preview: ${photo.name}`}
-      onClick={onClose}
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.96)' }}
-      className="fixed inset-0 z-[10000] flex flex-col bg-black/95 text-slate-100 backdrop-blur-sm"
-    >
-      {/* Top metadata bar */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-black/60 px-4 py-3"
-      >
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold text-white truncate">
-              {senderName}
-            </span>
-            <span className="rounded border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
-              {categoryLabel}
-            </span>
-            <span className="text-xs tabular-nums text-slate-400">
-              {index + 1} / {photos.length}
-            </span>
-          </div>
-          <p className="mt-0.5 truncate text-xs text-slate-300" title={photo.name}>
-            {photo.name}
-            {photo.uploadedAt ? ` · ${formatPhotoDateTime(photo.uploadedAt)}` : ''}
-          </p>
-          {(photo.inspectorName || photo.inspectorEmail) && (
-            <p className="mt-0.5 truncate text-[11px] text-slate-400">
-              Inspector: {[photo.inspectorName, photo.inspectorEmail].filter(Boolean).join(' · ')}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <DrivePhotoActions key={photo.id} photo={photo} source={source} />
-          <a
-            href={photo.driveUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open in Drive"
-            title="Open in Drive"
-            className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-3"
-          >
-            <span className="hidden sm:inline">Open in Drive</span>
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close photo preview"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* Main image stage: clicking dark backdrop outside image/buttons closes lightbox */}
-      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden px-16 py-6">
-        {photos.length > 1 && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onNavigate((index - 1 + photos.length) % photos.length);
-            }}
-            aria-label="Previous photo"
-            className="absolute left-4 top-1/2 -translate-y-1/2 z-20 inline-flex h-11 w-11 items-center justify-center rounded-sm border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
-          >
-            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-          </button>
-        )}
-
-        <DrivePhotoImage
-          key={photo.id}
-          photo={photo}
-          size="full"
-          alt={`${categoryLabel}: ${photo.name}`}
-          loading="eager"
-          onImgClick={(e) => e.stopPropagation()}
-          skeletonClassName="w-[min(760px,78vw)] h-[min(520px,68vh)] rounded-sm bg-slate-800/70 border border-slate-700/60 animate-pulse"
-          imgClassName="max-h-full max-w-full object-contain mx-auto rounded-sm shadow-2xl transition-opacity duration-150"
-          fallbackNode={
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex flex-col items-center gap-2 rounded-sm border border-white/15 bg-slate-900 px-6 py-5 text-center text-sm text-slate-300"
-            >
-              <AlertCircle className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <p>Could not render preview in browser.</p>
-              <a
-                href={photo.driveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-sm bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-600"
-              >
-                <span>Open in Google Drive</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            </div>
-          }
-        />
-
-        {photos.length > 1 && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onNavigate((index + 1) % photos.length);
-            }}
-            aria-label="Next photo"
-            className="absolute right-4 top-1/2 -translate-y-1/2 z-20 inline-flex h-11 w-11 items-center justify-center rounded-sm border border-white/20 bg-slate-900/90 text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
-          >
-            <ChevronRight className="h-5 w-5" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-
-  return typeof document !== 'undefined'
-    ? createPortal(lightboxContent, document.body)
-    : lightboxContent;
-}
-
-export default function DrivePhotosModal({
-  isOpen,
-  onClose,
+const DrivePhotosModal = forwardRef(function DrivePhotosModal({
+  isOpen: controlledIsOpen,
+  onClose: controlledOnClose,
   drivePhotos,
-  initialSenderKey = '',
+  initialSenderKey: controlledInitialSenderKey = '',
   onLocateLot,
-}) {
+}, ref) {
   const {
     activeSource,
     setActiveSource,
     configured,
     isLoading,
+    isRefreshing,
     error,
     updatedAt,
     stats,
     categories,
     allSenders,
     refresh,
+    abortPending,
   } = drivePhotos;
+
+  const [internalModal, setInternalModal] = useState({ open: false, senderKey: '' });
+  const isControlled = controlledIsOpen !== undefined;
+  const isOpen = isControlled ? controlledIsOpen : internalModal.open;
+  const initialSenderKey = isControlled ? controlledInitialSenderKey : internalModal.senderKey;
+
+  const onClose = useCallback(() => {
+    abortPending?.();
+    if (!isControlled) {
+      setInternalModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+    }
+    controlledOnClose?.();
+  }, [abortPending, isControlled, controlledOnClose]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open(senderKey = '') {
+        setInternalModal({ open: true, senderKey: senderKey || '' });
+      },
+      close() {
+        onClose();
+      },
+    }),
+    [onClose]
+  );
 
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'matched' | 'unmatched'
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [senderSort, setSenderSort] = useState('latest'); // 'latest' | 'oldest' | 'name' | 'most'
   const [datePreset, setDatePreset] = useState('all'); // 'all' | 'today' | '7d' | '30d' | 'custom'
   const [customDate, setCustomDate] = useState('');
@@ -331,6 +185,15 @@ export default function DrivePhotosModal({
   const [categorySelection, setCategorySelection] = useState(null);
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
   const closeBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!searchQuery) {
+      setDebouncedSearchQuery('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearchQuery(searchQuery), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   function handleSourceChange(source) {
     if (source === activeSource) return;
@@ -436,6 +299,7 @@ export default function DrivePhotosModal({
   const dateUnmatchedCount = dateScopedSenders.length - dateMatchedCount;
 
   const filteredSenders = useMemo(() => {
+    if (!isOpen) return [];
     const base =
       filterMode === 'matched'
         ? dateScopedSenders.filter((s) => s.isMatched)
@@ -443,8 +307,8 @@ export default function DrivePhotosModal({
         ? dateScopedSenders.filter((s) => !s.isMatched)
         : dateScopedSenders;
 
-    const rawQuery = String(searchQuery || '').trim().toLowerCase();
-    const normQuery = normalizeSenderName(searchQuery);
+    const rawQuery = String(debouncedSearchQuery || '').trim().toLowerCase();
+    const normQuery = normalizeSenderName(debouncedSearchQuery);
     const searched = !rawQuery
       ? base
       : base.filter((s) => {
@@ -480,7 +344,7 @@ export default function DrivePhotosModal({
       return a.senderName.localeCompare(b.senderName);
     });
     return sorted;
-  }, [filterMode, dateScopedSenders, searchQuery, senderSort]);
+  }, [isOpen, filterMode, dateScopedSenders, debouncedSearchQuery, senderSort]);
 
   const selectedSender = useMemo(() => {
     if (!filteredSenders.length) {
@@ -504,6 +368,7 @@ export default function DrivePhotosModal({
   const [gridCols, setGridCols] = useState(3);
   const [visiblePhotoCount, setVisiblePhotoCount] = useState(VISIBLE_PHOTOS_STEP);
   const photoScrollRef = useRef(null);
+  const loadMoreSentinelRef = useRef(null);
 
   useEffect(() => {
     setSelectedInspector('');
@@ -579,11 +444,44 @@ export default function DrivePhotosModal({
     [stats?.totalPhotosReturned, allSenders]
   );
 
+  const { matchedFiltered, unmatchedFiltered } = useMemo(() => {
+    const matched = [];
+    const unmatched = [];
+    for (const sender of filteredSenders) {
+      if (sender.isMatched) matched.push(sender);
+      else unmatched.push(sender);
+    }
+    return { matchedFiltered: matched, unmatchedFiltered: unmatched };
+  }, [filteredSenders]);
+
+  const remainingPhotosCount = Math.max(0, activeCategoryPhotos.length - visiblePhotos.length);
+
+  const handleOpenLightbox = useCallback(
+    (index) => {
+      setLightboxState({ photos: activeCategoryPhotos, index });
+    },
+    [activeCategoryPhotos]
+  );
+
+  useEffect(() => {
+    if (!isOpen || remainingPhotosCount <= 0) return undefined;
+    const sentinel = loadMoreSentinelRef.current;
+    const root = photoScrollRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisiblePhotoCount((prev) => prev + VISIBLE_PHOTOS_STEP);
+        }
+      },
+      { root, rootMargin: '200px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [isOpen, remainingPhotosCount, visiblePhotos.length]);
+
   if (!isOpen) return null;
 
-  const matchedFiltered = filteredSenders.filter((s) => s.isMatched);
-  const unmatchedFiltered = filteredSenders.filter((s) => !s.isMatched);
-  const remainingPhotosCount = Math.max(0, activeCategoryPhotos.length - visiblePhotos.length);
   const syncTechnicalTooltip = stats?.rowsWithPhotos
     ? `${stats.rowsWithPhotos}/${stats.totalSheetRows} spreadsheet rows with photos${stats.tabsScanned ? ` across ${stats.tabsScanned} tab(s)` : ''}`
     : undefined;
@@ -646,7 +544,7 @@ export default function DrivePhotosModal({
         aria-modal="true"
         aria-labelledby="drive-photos-modal-title"
         onClick={onClose}
-        className="fixed inset-0 z-[1400] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-[2px]"
+        className="fixed inset-0 z-[1400] flex items-center justify-center bg-slate-950/75 dark:bg-black/80 p-2 sm:p-4"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -680,10 +578,16 @@ export default function DrivePhotosModal({
 
             <DrivePhotoSourceControls
               activeSource={activeSource} onSourceChange={handleSourceChange}
-              configured={configured} isLoading={isLoading} refresh={refresh}
+              configured={configured} isLoading={isLoading} isRefreshing={isRefreshing} refresh={refresh}
               onClose={onClose} closeBtnRef={closeBtnRef}
             />
           </div>
+
+          {configured && isRefreshing && (
+            <p role="status" className="shrink-0 border-b border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2 text-xs font-medium text-emerald-900 dark:text-emerald-200">
+              Refreshing photos from Google Drive… rebuilding the snapshot can take up to a minute.
+            </p>
+          )}
 
           {configured && updatedAt && !error && (stats?.sheetError || !stats) && (
             <p role="status" className="shrink-0 border-b border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-4 py-2 text-xs text-[var(--harvest-ink)]">
@@ -875,7 +779,7 @@ export default function DrivePhotosModal({
                       {matchedFiltered.length > 0 && (
                         <div>
                           {filterMode === 'all' && unmatchedFiltered.length > 0 && (
-                            <p className="sticky top-0 z-10 border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/95 dark:bg-zinc-900/95 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 backdrop-blur-sm">
+                            <p className="sticky top-0 z-10 border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                               Matched Planters ({matchedFiltered.length})
                             </p>
                           )}
@@ -886,7 +790,7 @@ export default function DrivePhotosModal({
                       {unmatchedFiltered.length > 0 && (
                         <div>
                           {(filterMode === 'all' || filterMode === 'unmatched') && (
-                            <p className="sticky top-0 z-10 border-y border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/95 dark:bg-zinc-900/95 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 backdrop-blur-sm">
+                            <p className="sticky top-0 z-10 border-y border-slate-200/80 dark:border-zinc-800/80 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                               Unmatched Planters ({unmatchedFiltered.length})
                             </p>
                           )}
@@ -1103,12 +1007,8 @@ export default function DrivePhotosModal({
                                     photo={photo}
                                     source={activeSource}
                                     categoryLabel={activeCategory?.label}
-                                    onOpen={() =>
-                                      setLightboxState({
-                                        photos: activeCategoryPhotos,
-                                        index: globalIndex,
-                                      })
-                                    }
+                                    index={globalIndex}
+                                    onOpenIndex={handleOpenLightbox}
                                   />
                                 ))}
                               </div>
@@ -1116,7 +1016,7 @@ export default function DrivePhotosModal({
                           ))}
 
                           {remainingPhotosCount > 0 && (
-                            <div className="flex justify-center pt-2 pb-1">
+                            <div ref={loadMoreSentinelRef} className="flex justify-center pt-2 pb-1">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1144,12 +1044,13 @@ export default function DrivePhotosModal({
       </div>
 
       {lightboxState && (
-        <PhotoLightbox
-          photos={lightboxState.photos}
+        <DrivePhotoPreview
+          photo={lightboxState.photos[lightboxState.index]}
           index={lightboxState.index}
+          count={lightboxState.photos.length}
           source={activeSource}
-          categories={categories}
-          senderName={selectedSender?.senderName || ''}
+          categoryLabel={activeCategory?.label}
+          planter={selectedSender?.senderName}
           onClose={() => setLightboxState(null)}
           onNavigate={(nextIndex) =>
             setLightboxState((prev) => (prev ? { ...prev, index: nextIndex } : null))
@@ -1158,5 +1059,7 @@ export default function DrivePhotosModal({
       )}
     </>
   );
-}
+});
+
+export default DrivePhotosModal;
 

@@ -806,10 +806,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const lastTableScrollTopRef = useRef(0);
 
   const drivePhotos = useDrivePhotos(evaluatedLots);
-  const [drivePhotosModal, setDrivePhotosModal] = useState({
-    open: false,
-    senderKey: '',
-  });
+  const drivePhotosModalRef = useRef(null);
   const [locateMapLot, setLocateMapLot] = useState(null);
 
   const handleOpenDrivePhotos = useCallback((senderOrLot = null) => {
@@ -817,7 +814,7 @@ export default function App({ session, user, isReadOnly = false }) {
       typeof senderOrLot === 'string'
         ? senderOrLot
         : senderOrLot?.planter || '';
-    setDrivePhotosModal({ open: true, senderKey });
+    drivePhotosModalRef.current?.open(senderKey);
   }, []);
 
   const handleViewModeChange = useCallback((mode) => {
@@ -1849,10 +1846,8 @@ export default function App({ session, user, isReadOnly = false }) {
       />
 
       <DrivePhotosModal
-        isOpen={drivePhotosModal.open}
-        onClose={() => setDrivePhotosModal((prev) => ({ ...prev, open: false }))}
+        ref={drivePhotosModalRef}
         drivePhotos={drivePhotos}
-        initialSenderKey={drivePhotosModal.senderKey}
         onLocateLot={handleLocateLotFromPhotos}
       />
 

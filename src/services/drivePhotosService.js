@@ -1,6 +1,8 @@
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_KEY_PREFIX = 'caneready_drive_photos_v2:';
 const memoryCache = new Map();
+const inFlightRequests = new Map();
+let idlePrefetchScheduled = false;
 
 export const DRIVE_PHOTO_SOURCES = {
   harvest: 'Harvest Schedule',
@@ -168,14 +170,19 @@ function extractInspectorFromFilename(filename) {
   return null;
 }
 
-function getDefaultPhotoUrls(id) {
+export function buildPhotoUrls(id) {
+  const safeId = String(id || '').trim();
   return {
-    thumbnailUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w800`,
-    fullUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w2000`,
-    lh3ThumbnailUrl: `https://lh3.googleusercontent.com/d/${id}=w800`,
-    lh3FullUrl: `https://lh3.googleusercontent.com/d/${id}=w2000`,
-    driveUrl: `https://drive.google.com/file/d/${id}/view`,
+    thumbnailUrl: `https://drive.google.com/thumbnail?id=${safeId}&sz=w400`,
+    fullUrl: `https://drive.google.com/thumbnail?id=${safeId}&sz=w2000`,
+    lh3ThumbnailUrl: `https://lh3.googleusercontent.com/d/${safeId}=w400`,
+    lh3FullUrl: `https://lh3.googleusercontent.com/d/${safeId}=w2000`,
+    driveUrl: `https://drive.google.com/file/d/${safeId}/view`,
   };
+}
+
+function getDefaultPhotoUrls(id) {
+  return buildPhotoUrls(id);
 }
 
 function normalizePhotoItem(raw, category) {
@@ -191,7 +198,7 @@ function normalizePhotoItem(raw, category) {
   const uploadedAt = raw?.uploadedAt ? String(raw.uploadedAt) : '';
   const parsedMs = uploadedAt ? Date.parse(uploadedAt) : NaN;
   const uploadedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
-  const urls = getDefaultPhotoUrls(id);
+  const urls = buildPhotoUrls(id);
   for (const key of Object.keys(urls)) {
     if (raw[key]) urls[key] = String(raw[key]);
   }
@@ -216,19 +223,14 @@ export function getPhotoCandidateUrls(photo, size = 'thumb') {
   const id = String(photo?.id || '').trim();
   if (!id) return [];
 
-  if (size === 'full') {
-    return [
-      `https://lh3.googleusercontent.com/d/${id}=w2000`,
-      `https://drive.google.com/thumbnail?id=${id}&sz=w2000`,
-      `https://drive.google.com/uc?export=view&id=${id}`,
-    ];
-  }
+  const built = buildPhotoUrls(id);
+  const ucUrl = `https://drive.google.com/uc?export=view&id=${id}`;
+  const raw =
+    size === 'full'
+      ? [photo?.lh3FullUrl || built.lh3FullUrl, photo?.fullUrl || built.fullUrl, ucUrl]
+      : [photo?.lh3ThumbnailUrl || built.lh3ThumbnailUrl, photo?.thumbnailUrl || built.thumbnailUrl, ucUrl];
 
-  return [
-    `https://lh3.googleusercontent.com/d/${id}=w800`,
-    `https://drive.google.com/thumbnail?id=${id}&sz=w800`,
-    `https://drive.google.com/uc?export=view&id=${id}`,
-  ];
+  return [...new Set(raw.filter(Boolean))];
 }
 
 function normalizePayload(data, source) {
@@ -346,9 +348,34 @@ function isFreshCacheEntry(entry, apiUrl) {
   return entry?.apiUrl === apiUrl && Date.now() - entry.savedAt < CACHE_TTL_MS;
 }
 
-async function readCachedPayload(source, apiUrl) {
+export function getCachedDrivePhotos(source = 'harvest') {
+  const apiUrl = getDrivePhotosApiUrl(source);
+  if (!apiUrl) return null;
   const inMemory = memoryCache.get(source);
-  if (isFreshCacheEntry(inMemory, apiUrl)) return inMemory;
+  if (!inMemory || inMemory.apiUrl !== apiUrl) return null;
+  return {
+    payload: inMemory.payload,
+    isFresh: isFreshCacheEntry(inMemory, apiUrl),
+  };
+}
+
+export async function readCachedDrivePhotos(source = 'harvest') {
+  const apiUrl = getDrivePhotosApiUrl(source);
+  if (!apiUrl) return null;
+  const cached = await readCachedPayload(source, apiUrl, true);
+  if (!cached) return null;
+  memoryCache.set(source, cached);
+  return {
+    payload: cached.payload,
+    isFresh: isFreshCacheEntry(cached, apiUrl),
+  };
+}
+
+async function readCachedPayload(source, apiUrl, allowStale = false) {
+  const inMemory = memoryCache.get(source);
+  if (inMemory?.apiUrl === apiUrl && (allowStale || isFreshCacheEntry(inMemory, apiUrl))) {
+    return inMemory;
+  }
   try {
     const stored = window.sessionStorage.getItem(CACHE_KEY_PREFIX + source);
     if (!stored) return null;
@@ -359,7 +386,11 @@ async function readCachedPayload(source, apiUrl) {
       serialized = await new Response(stream).text();
     }
     const entry = JSON.parse(serialized);
-    if (isFreshCacheEntry(entry, apiUrl) && entry.payload?.source === source) {
+    if (
+      entry?.apiUrl === apiUrl &&
+      entry.payload?.source === source &&
+      (allowStale || isFreshCacheEntry(entry, apiUrl))
+    ) {
       return { ...entry, payload: { ...entry.payload, ...normalizePayload(entry.payload, source) } };
     }
   } catch {
@@ -418,17 +449,43 @@ export function clearDrivePhotosCache(source) {
   }
 }
 
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
  * Fetches Drive photos grouped by sender from the configured Apps Script endpoint.
  */
-export async function fetchDrivePhotos({ source = 'harvest', forceRefresh = false, signal } = {}) {
+export async function fetchDrivePhotos({
+  source = 'harvest',
+  forceRefresh = false,
+  revalidate = false,
+  signal,
+} = {}) {
   const apiUrl = getDrivePhotosApiUrl(source);
   if (!apiUrl) {
     return { configured: false, source, updatedAt: null, senders: [] };
   }
 
-  if (!forceRefresh) {
-    const cached = await readCachedPayload(source, apiUrl);
+  if (!forceRefresh && !revalidate) {
+    const cached = await readCachedPayload(source, apiUrl, false);
     signal?.throwIfAborted();
     if (cached) {
       memoryCache.set(source, cached);
@@ -436,44 +493,105 @@ export async function fetchDrivePhotos({ source = 'harvest', forceRefresh = fals
     }
   }
 
-  const requestUrl = new URL(apiUrl, globalThis.location?.href);
-  requestUrl.searchParams.set('source', source);
-  const response = await fetch(requestUrl.href, {
-    method: 'GET',
-    cache: 'no-store',
-    signal,
-  });
+  const dedupeKey = `${source}:${forceRefresh ? 'refresh' : 'std'}`;
+  let shared = inFlightRequests.get(dedupeKey);
+  if (!shared) {
+    const controller = new AbortController();
+    const requestPromise = (async () => {
+      const requestUrl = new URL(apiUrl, globalThis.location?.href);
+      requestUrl.searchParams.set('source', source);
+      requestUrl.searchParams.set('slim', '1');
+      if (forceRefresh) {
+        requestUrl.searchParams.set('refresh', '1');
+      }
+      const response = await fetch(requestUrl.href, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
 
-  if (!response.ok) {
-    throw new Error(`Drive photos API returned HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`Drive photos API returned HTTP ${response.status}`);
+      }
+
+      const json = await response.json();
+      if (json?.error) {
+        throw new Error(String(json.error));
+      }
+      if (json?.source !== source && (source !== 'harvest' || json?.source != null)) {
+        throw new Error(`The Drive endpoint did not return ${DRIVE_PHOTO_SOURCES[source]}. Check the Apps Script deployment.`);
+      }
+      if (!Array.isArray(json?.senders)) {
+        throw new Error('The Drive endpoint did not return a photo list.');
+      }
+
+      const payload = {
+        configured: true,
+        source,
+        sourceLabel: json.sourceLabel || DRIVE_PHOTO_SOURCES[source],
+        ...normalizePayload(json, source),
+      };
+      if (payload.stats?.tabsScanned > 0 && !payload.stats.sheetError) {
+        const entry = { apiUrl, savedAt: Date.now(), payload };
+        memoryCache.set(source, entry);
+        void persistCacheEntry(source, entry);
+      } else {
+        clearDrivePhotosCache(source);
+      }
+      return payload;
+    })().finally(() => {
+      if (inFlightRequests.get(dedupeKey) === shared) {
+        inFlightRequests.delete(dedupeKey);
+      }
+    });
+
+    shared = { promise: requestPromise, controller, waiters: 0 };
+    inFlightRequests.set(dedupeKey, shared);
   }
 
-  const json = await response.json();
-  if (json?.error) {
-    throw new Error(String(json.error));
-  }
-  if (json?.source !== source && (source !== 'harvest' || json?.source != null)) {
-    throw new Error(`The Drive endpoint did not return ${DRIVE_PHOTO_SOURCES[source]}. Check the Apps Script deployment.`);
-  }
-  if (!Array.isArray(json?.senders)) {
-    throw new Error('The Drive endpoint did not return a photo list.');
-  }
-
-  signal?.throwIfAborted();
-  const payload = {
-    configured: true,
-    source,
-    sourceLabel: json.sourceLabel || DRIVE_PHOTO_SOURCES[source],
-    ...normalizePayload(json, source),
+  shared.waiters += 1;
+  const onCallerAbort = () => {
+    shared.waiters = Math.max(0, shared.waiters - 1);
+    if (shared.waiters === 0) {
+      shared.controller.abort();
+    }
   };
-  if (payload.stats?.tabsScanned > 0 && !payload.stats.sheetError) {
-    const entry = { apiUrl, savedAt: Date.now(), payload };
-    memoryCache.set(source, entry);
-    void persistCacheEntry(source, entry);
-  } else {
-    clearDrivePhotosCache(source);
+  if (signal) {
+    if (signal.aborted) {
+      onCallerAbort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    signal.addEventListener('abort', onCallerAbort, { once: true });
   }
-  return payload;
+
+  try {
+    return await raceWithAbort(shared.promise, signal);
+  } finally {
+    if (signal) {
+      signal.removeEventListener('abort', onCallerAbort);
+    }
+    shared.waiters = Math.max(0, shared.waiters - 1);
+  }
+}
+
+export function prefetchAllDrivePhotos() {
+  if (idlePrefetchScheduled || typeof window === 'undefined') return;
+  const sources = Object.keys(DRIVE_PHOTO_SOURCES).filter((key) => isDrivePhotosConfigured(key));
+  if (sources.length === 0) return;
+  idlePrefetchScheduled = true;
+
+  const runPrefetch = () => {
+    for (const source of sources) {
+      if (getCachedDrivePhotos(source)?.isFresh) continue;
+      void fetchDrivePhotos({ source }).catch(() => {});
+    }
+  };
+
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(runPrefetch, { timeout: 4000 });
+  } else {
+    window.setTimeout(runPrefetch, 2500);
+  }
 }
 
 /**

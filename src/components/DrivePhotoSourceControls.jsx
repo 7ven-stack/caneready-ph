@@ -6,10 +6,12 @@ export default function DrivePhotoSourceControls({
   onSourceChange,
   configured,
   isLoading,
+  isRefreshing = false,
   refresh,
   onClose,
   closeBtnRef,
 }) {
+  const busy = isLoading || isRefreshing;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
       <div
@@ -42,11 +44,12 @@ export default function DrivePhotoSourceControls({
         <button
           type="button"
           onClick={() => void refresh()}
-          disabled={isLoading}
+          disabled={busy}
+          title={isRefreshing ? 'Rebuilding photo index from Google Drive (can take up to a minute)' : 'Force rebuild from Google Drive'}
           className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
         >
-          <RefreshCw className={'h-3.5 w-3.5 ' + (isLoading ? 'animate-spin' : '')} aria-hidden="true" />
-          <span className="hidden sm:inline">Refresh</span>
+          <RefreshCw className={'h-3.5 w-3.5 ' + (busy ? 'animate-spin' : '')} aria-hidden="true" />
+          <span className="hidden sm:inline">{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
         </button>
       )}
       <button

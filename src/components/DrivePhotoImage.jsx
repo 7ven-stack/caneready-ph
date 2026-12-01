@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { getPhotoCandidateUrls, setPhotoDragData } from '../services/drivePhotosService.js';
 
-export default function DrivePhotoImage({
+const DrivePhotoImage = memo(function DrivePhotoImage({
   photo,
   size = 'thumb',
   alt,
@@ -13,10 +13,12 @@ export default function DrivePhotoImage({
 }) {
   const candidates = useMemo(() => getPhotoCandidateUrls(photo, size), [photo, size]);
   const [candidateIndex, setCandidateIndex] = useState(0);
-  const [status, setStatus] = useState(() => candidates.length ? 'loading' : 'error');
+  const [retryCount, setRetryCount] = useState(0);
+  const [status, setStatus] = useState(() => (candidates.length ? 'loading' : 'error'));
 
   useEffect(() => {
     setCandidateIndex(0);
+    setRetryCount(0);
     setStatus(candidates.length ? 'loading' : 'error');
   }, [photo?.id, size, candidates.length]);
 
@@ -30,7 +32,36 @@ export default function DrivePhotoImage({
     }
   }
 
-  if (status === 'error' || !currentSrc) return fallbackNode;
+  function handleRetry(event) {
+    event.stopPropagation();
+    setCandidateIndex(0);
+    setRetryCount((prev) => prev + 1);
+    setStatus(candidates.length ? 'loading' : 'error');
+  }
+
+  if (status === 'error' || !currentSrc) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center">
+        {fallbackNode}
+        {candidates.length > 0 && (
+          <span
+            role="button"
+            tabIndex={0}
+            onClick={handleRetry}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleRetry(e);
+              }
+            }}
+            className="inline-flex min-h-7 items-center rounded-sm border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          >
+            Retry
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -43,7 +74,7 @@ export default function DrivePhotoImage({
         </div>
       )}
       <img
-        key={`${photo.id}:${size}:${candidateIndex}`}
+        key={`${photo.id}:${size}:${candidateIndex}:${retryCount}`}
         src={currentSrc}
         alt={alt}
         referrerPolicy="no-referrer"
@@ -58,4 +89,6 @@ export default function DrivePhotoImage({
       />
     </>
   );
-}
+});
+
+export default DrivePhotoImage;
