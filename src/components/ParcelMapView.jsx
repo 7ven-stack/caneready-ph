@@ -6222,6 +6222,7 @@ export default React.memo(function ParcelMapView({
         <ParcelMapReportDialog
           report={mapReport}
           imagery={BASEMAPS.esriWorld}
+          drivePhotos={drivePhotos}
           onClose={() => {
             setMapReport(null);
             focusReportButton(reportOpenerRef.current);

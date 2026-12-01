@@ -1,5 +1,5 @@
 import L from 'leaflet';
-import { getCanonicalStatusBucket, getStatusStyles, normalizeHarvestEntries, sumParcelAreaHa } from './caneCalculations.js';
+import { getCanonicalStatusBucket, getLotHarvestEntries, getStatusStyles, hasLoggedHarvestOverrun, summarizeKnownHarvestArea } from './caneCalculations.js';
 
 const WIDTH = 1600;
 const HEIGHT = 1132;
@@ -11,6 +11,7 @@ const IMAGERY_CREDIT = 'Esri, Vantor, Earthstar Geographics, and the GIS User Co
 const MAX_VIEW_ZOOM = 19;
 export const REPORT_SIZE = { width: WIDTH, height: HEIGHT };
 export const MAP_REPORT_SCALE = { min: 0.5, max: 2 };
+export const MAP_REPORT_ZOOM = { min: 25, fit: 100, max: 200 };
 export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.62 };
 
 export function cleanReportSubtitle(value) {
@@ -43,6 +44,10 @@ export const MAP_REPORT_RESOLUTIONS = [1, 1.5, 2, 2.5].map((scale) => ({
   height: HEIGHT * scale,
 }));
 
+export function getUniqueReportParcels(parcels) {
+  return [...new Map(parcels.map((parcel) => [String(parcel.lot.id), parcel])).values()];
+}
+
 export function getMapReportTitle(parcels) {
   if (parcels.length === 1) {
     return [parcels[0].lot.planter || 'Unnamed planter', parcels[0].lot.hacienda].filter(Boolean);
@@ -63,18 +68,16 @@ export function getMapReportTitle(parcels) {
 export function getReportTextDefaults(parcels, appearance = DEFAULT_PLOT_APPEARANCE) {
   const [title] = getMapReportTitle(parcels);
   const locations = [...new Set(parcels.map(({ lot }) => cleanReportSubtitle(lot.hacienda)).filter(Boolean))];
-  const mapped = sumParcelAreaHa(parcels.map(({ lot }) => lot));
-  const harvested = parcels.reduce((total, { lot }) =>
-    total + normalizeHarvestEntries(lot.harvestEntries).reduce((sum, entry) => sum + (entry.areaHa ?? 0), 0), 0);
+  const { totalHa, cutHa, percent } = summarizeKnownHarvestArea(parcels.map(({ lot }) => lot));
 
   return {
     kicker: 'PLOTTED AREA REPORT',
     title,
     subtitle: cleanReportSubtitle(locations.join(' · ')),
     stats: [
-      { label: 'Total mapped area', value: `${mapped.toFixed(2)} ha`, visible: true },
-      { label: 'Total harvested area', value: `${harvested.toFixed(2)} ha`, visible: true },
-      { label: '% of area harvested', value: mapped > 0 ? `${(100 * harvested / mapped).toFixed(1)}%` : '—', visible: true },
+      { label: 'Total mapped area', value: `${totalHa.toFixed(2)} ha`, visible: true },
+      { label: 'Total harvested area', value: `${cutHa.toFixed(2)} ha`, visible: true },
+      { label: '% of area harvested', value: totalHa > 0 ? `${percent.toFixed(1)}%` : '—', visible: true },
     ],
     legendTitle: 'Map legend',
     legendUnscheduled: 'Unscheduled',
@@ -113,7 +116,7 @@ function loadImage(src, signal, errorMessage, remote = false) {
   });
 }
 
-function fitParcel(polygons, maxTileZoom, outputScale, headerOffset) {
+function fitParcel(polygons, imagery, outputScale, headerOffset, mapZoom) {
   const crs = L.CRS.EPSG3857;
   const allPoints = polygons.flatMap(([outer]) => outer);
   const bounds = L.bounds(allPoints.map((point) => crs.latLngToPoint(L.latLng(point), 0)));
@@ -122,39 +125,76 @@ function fitParcel(polygons, maxTileZoom, outputScale, headerOffset) {
     throw new Error('This lot needs a valid plotted boundary before it can be exported.');
   }
   // Auto-fit so plots fill ~65% (60-70%) of the available map frame with balanced padding.
-  const zoom = Math.min(MAX_VIEW_ZOOM, Math.log2(Math.min(1040 / size.x, (640 - headerOffset) / size.y)));
-  const tileZoom = Math.min(maxTileZoom, Math.max(0, Math.floor(zoom + Math.log2(outputScale))));
-  const scale = 2 ** (zoom - tileZoom);
-  const center = bounds.getCenter().multiplyBy(2 ** tileZoom);
   const centerY = CENTER_Y + headerOffset / 2;
+  const fitCenter = bounds.getCenter();
+  const minTileZoom = imagery.minNativeZoom ?? 0;
+  // Keep the full frame inside the imagery's projected latitude range.
+  const minViewZoom = Math.max(minTileZoom, Math.log2(Math.max(
+    WIDTH / TILE_SIZE, centerY / fitCenter.y, (HEIGHT - centerY) / (TILE_SIZE - fitCenter.y),
+  )));
+  const fitZoom = Math.max(minViewZoom, Math.min(MAX_VIEW_ZOOM,
+    Math.log2(Math.min(1040 / size.x, (640 - headerOffset) / size.y))));
+  const { min, fit, max } = MAP_REPORT_ZOOM;
+  const minZoom = Math.max(min, Math.min(fit, Math.ceil(fit * 2 ** (minViewZoom - fitZoom))));
+  const percent = Math.max(minZoom, Math.min(max, Number.isFinite(mapZoom) ? mapZoom : fit));
+  const zoomFactor = percent / fit;
+  const zoom = fitZoom + Math.log2(zoomFactor);
+  const tileZoom = Math.min(imagery.maxNativeZoom, Math.max(minTileZoom, Math.floor(zoom + Math.log2(outputScale))));
+  const scale = 2 ** (zoom - tileZoom);
+  const center = fitCenter.multiplyBy(2 ** tileZoom);
   const origin = center.subtract(L.point(WIDTH / 2, centerY).divideBy(scale));
   const project = (point) => crs.latLngToPoint(L.latLng(point), tileZoom).subtract(origin).multiplyBy(scale);
   const avgLat = allPoints.reduce((sum, pt) => sum + (Number(Array.isArray(pt) ? pt[0] : pt?.lat) || 10.8), 0) / Math.max(1, allPoints.length);
   const metersPerPixel = (40075016.686 * Math.cos((avgLat * Math.PI) / 180)) / (256 * (2 ** zoom));
-  return { origin, tileZoom, scale, project, centerY, headerOffset, halfSize: size.multiplyBy(2 ** zoom / 2), metersPerPixel };
+  return { origin, tileZoom, scale, project, centerY, halfSize: size.multiplyBy(2 ** zoom / 2), metersPerPixel,
+    zoomFactor, zoomRange: { min: minZoom, max } };
 }
 
-async function drawImagery(ctx, view, urlTemplate, signal, outputScale) {
+async function drawImagery(ctx, view, imagery, signal, outputScale) {
   const { origin, tileZoom, scale } = view;
   const end = origin.add(L.point(WIDTH, HEIGHT).divideBy(scale));
   const tiles = [];
   const tileCount = 2 ** tileZoom;
+  const coverageCanvas = document.createElement('canvas');
+  coverageCanvas.width = coverageCanvas.height = 32;
+  const coverage = coverageCanvas.getContext('2d', { willReadFrequently: true });
+  const loadedTiles = new Map();
+  const loadTile = (x, y, z) => {
+    const url = L.Util.template(imagery.url, { x, y, z });
+    if (!loadedTiles.has(url)) {
+      const loading = loadImage(url, signal, 'Satellite imagery could not be loaded. Check your connection and try again.', true)
+        .then((image) => isPlaceholderTile(image, coverage) ? null : image);
+      loadedTiles.set(url, loading);
+    }
+    return loadedTiles.get(url);
+  };
   for (let y = Math.max(0, Math.floor(origin.y / TILE_SIZE)); y < Math.min(tileCount, Math.ceil(end.y / TILE_SIZE)); y += 1) {
     for (let x = Math.floor(origin.x / TILE_SIZE); x < Math.ceil(end.x / TILE_SIZE); x += 1) {
-      const wrappedX = ((x % tileCount) + tileCount) % tileCount;
-      tiles.push({ x, y, url: L.Util.template(urlTemplate, { x: wrappedX, y, z: tileZoom }) });
+      tiles.push({ x, y });
     }
   }
   // Snap shared tile edges to output pixels to avoid seams at fractional scales.
   const outputPixel = (coordinate) => Math.round(coordinate * scale * outputScale) / outputScale;
   for (let start = 0; start < tiles.length; start += 8) {
-    await Promise.all(tiles.slice(start, start + 8).map(async ({ x, y, url }) => {
-      const image = await loadImage(url, signal, 'Satellite imagery could not be loaded. Check your connection and try again.', true);
+    await Promise.all(tiles.slice(start, start + 8).map(async ({ x, y }) => {
       const left = outputPixel(x * TILE_SIZE - origin.x);
       const top = outputPixel(y * TILE_SIZE - origin.y);
       const right = outputPixel((x + 1) * TILE_SIZE - origin.x);
       const bottom = outputPixel((y + 1) * TILE_SIZE - origin.y);
-      ctx.drawImage(image, left, top, right - left, bottom - top);
+      const wrappedX = ((x % tileCount) + tileCount) % tileCount;
+      // Use a nearby parent only for a tile with no coverage to preserve surrounding detail.
+      const minZoom = Math.max(imagery.minNativeZoom ?? 0, tileZoom - 2);
+      for (let z = tileZoom; z >= minZoom; z -= 1) {
+        const factor = 2 ** (tileZoom - z);
+        const image = await loadTile(Math.floor(wrappedX / factor), Math.floor(y / factor), z);
+        if (!image) continue;
+        const cropWidth = image.naturalWidth / factor;
+        const cropHeight = image.naturalHeight / factor;
+        ctx.drawImage(image, (wrappedX % factor) * cropWidth, (y % factor) * cropHeight, cropWidth, cropHeight,
+          left, top, right - left, bottom - top);
+        return;
+      }
+      throw new Error('Satellite imagery is unavailable for part of this map. Try a different map zoom.');
     }));
   }
   ctx.fillStyle = 'rgba(15, 23, 42, .15)';
@@ -329,14 +369,18 @@ function layoutReportTitle(ctx, [title, subtitle], titleWidth = TITLE_WIDTH) {
   }
 }
 
-function layoutPhoto(photo, { slot, center }, headerOffset) {
+export function getReportPhotoFrames(headerOffset) {
   const frameWidth = 380;
   const frameHeight = 360;
   const right = WIDTH - frameWidth - 26;
   const bottom = HEIGHT - frameHeight - 76;
   const top = 172 + headerOffset;
-  const positions = [[26, top], [right, top], [26, bottom], [right, bottom]];
-  const [frameX, frameY] = positions[slot];
+  return [[26, top], [right, top], [26, bottom], [right, bottom]]
+    .map(([x, y]) => ({ x, y, width: frameWidth, height: frameHeight }));
+}
+
+function layoutPhoto(photo, { slot, center }, headerOffset) {
+  const { x: frameX, y: frameY, width: frameWidth, height: frameHeight } = getReportPhotoFrames(headerOffset)[slot];
   const ratio = Math.min(frameWidth / photo.naturalWidth, frameHeight / photo.naturalHeight);
   const width = photo.naturalWidth * ratio;
   const height = photo.naturalHeight * ratio;
@@ -368,9 +412,10 @@ function transformPoint(point, box, transform, inverse = false) {
   return { x: x + dx * Math.cos(angle) - dy * Math.sin(angle), y: y + dx * Math.sin(angle) + dy * Math.cos(angle) };
 }
 
-export function scaleMapReportPoint(point, scale) {
+function scaleMapReportPoint(point, scale, centerY = HEIGHT / 2) {
   if (scale === 1) return point;
-  return { x: 0.5 + (point.x - 0.5) * scale, y: 0.5 + (point.y - 0.5) * scale };
+  const y = centerY / HEIGHT;
+  return { x: 0.5 + (point.x - 0.5) * scale, y: y + (point.y - y) * scale };
 }
 
 function anchorArrow(arrow, photo, transform) {
@@ -441,9 +486,7 @@ function drawPhoto(ctx, photo, { x, y, width, height }) {
   ctx.restore();
 }
 
-function getReportNotes(parcelAreaHa, entries, cuts) {
-  const logged = entries.reduce((total, entry) => total + (entry.areaHa ?? 0), 0);
-  const exceedsParcelArea = parcelAreaHa > 0 && Math.round(logged * 100) > Math.round(parcelAreaHa * 100);
+function getReportNotes(exceedsParcelArea, entries, cuts) {
   const missingCuts = entries.some((entry) => entry.areaHa !== null && !entry.coordinates);
   const notes = [];
   if (exceedsParcelArea) notes.push({ text: 'Logged harvest exceeds parcel area.', color: '#9a3412' });
@@ -454,7 +497,7 @@ function getReportNotes(parcelAreaHa, entries, cuts) {
     });
   }
 
-  return { notes, exceedsParcelArea };
+  return notes;
 }
 
 function getLegendContent(legend, cuts, parcelCount, notes) {
@@ -573,15 +616,12 @@ function layoutReportLabels(ctx, text, legend, legendCenter, exceedsParcelArea, 
 }
 
 function chooseNiceScaleBar(metersPerPixel) {
-  const candidates = [10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000];
   const mpp = Number.isFinite(metersPerPixel) && metersPerPixel > 0 ? metersPerPixel : 2.2;
-  let chosen = 100;
-  for (const dist of candidates) {
-    const px = dist / mpp;
-    chosen = dist;
-    if (px >= 56 && px <= 135) break;
-  }
-  const barPx = Math.min(140, Math.max(48, Math.round(chosen / mpp)));
+  const magnitude = 10 ** Math.floor(Math.log10(90 * mpp));
+  const candidates = [0.5, 1, 2, 2.5, 5, 10].map((step) => step * magnitude);
+  const chosen = candidates.find((distance) => distance / mpp >= 56 && distance / mpp <= 135) ??
+    candidates.reduce((best, distance) => Math.abs(distance / mpp - 90) < Math.abs(best / mpp - 90) ? distance : best);
+  const barPx = Math.round(chosen / mpp);
   const label = chosen >= 1000 ? `${chosen / 1000} km` : `${chosen} m`;
   return { barPx, label };
 }
@@ -769,11 +809,9 @@ async function setPngDpi(png, dpi) {
 }
 
 // Esri's "no data" tile is neutral gray with a text pattern; real imagery has color.
-function isPlaceholderTile(image) {
-  const size = 32;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
+function isPlaceholderTile(image, context) {
+  const size = context.canvas.width;
+  context.clearRect(0, 0, size, size);
   context.drawImage(image, 0, 0, size, size);
   const { data } = context.getImageData(0, 0, size, size);
   let neutral = 0;
@@ -784,33 +822,13 @@ function isPlaceholderTile(image) {
   return neutral / (size * size) > 0.97;
 }
 
-// Checks the tile under the parcel centre, stepping down a zoom level until it has real imagery.
-async function findImageryZoom(view, urlTemplate, signal) {
-  const centre = view.origin.add(L.point(WIDTH / 2, view.centerY).divideBy(view.scale));
-  const x = Math.floor(centre.x / TILE_SIZE);
-  const y = Math.floor(centre.y / TILE_SIZE);
-  for (let z = view.tileZoom; z > 10; z -= 1) {
-    const shift = view.tileZoom - z;
-    const url = L.Util.template(urlTemplate, { x: x >> shift, y: y >> shift, z });
-    try {
-      const image = await loadImage(url, signal, 'Could not check imagery coverage.', true);
-      if (!isPlaceholderTile(image)) return z;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return view.tileZoom; // couldn't probe, keep the default behavior
-    }
-  }
-  return view.tileZoom;
-}
-
-// Loads the imagery and photos once, then returns a render() that can redraw the
-// report quickly with different arrow positions (no tiles are fetched again).
+// Loads imagery for one map view and returns a renderer for edits to the layout.
 // Call dispose() when the report is no longer needed.
-export async function prepareParcelMapReport({ lot, polygons, parcels, photos, imagery, signal, width = WIDTH, dpi = 96 }) {
-  const selected = [...new Map((parcels ?? [{ lot, polygons }]).map((parcel) => [String(parcel.lot.id), parcel])).values()];
+export async function prepareParcelMapReport({ lot, polygons, parcels, photos, imagery, signal, width = WIDTH, dpi = 96,
+  mapZoom = MAP_REPORT_ZOOM.fit }) {
+  const selected = getUniqueReportParcels(parcels ?? [{ lot, polygons }]);
   if (!selected.length) throw new Error('Select at least one plotted area.');
   const allPolygons = selected.flatMap((parcel) => parcel.polygons);
-  const parcelAreaHa = sumParcelAreaHa(selected.map(({ lot }) => lot));
   const outputScale = width / WIDTH;
   const makeCanvas = () => {
     const canvas = document.createElement('canvas');
@@ -827,16 +845,14 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
 
   const defaults = getReportTextDefaults(selected);
   const title = layoutReportTitle(ctx, [defaults.title, defaults.subtitle]);
-  let view = fitParcel(allPolygons, imagery.maxNativeZoom, outputScale, title.headerOffset);
-  const usableZoom = await findImageryZoom(view, imagery.url, signal);
-  if (usableZoom < view.tileZoom) view = fitParcel(allPolygons, usableZoom, outputScale, title.headerOffset);
+  const view = fitParcel(allPolygons, imagery, outputScale, title.headerOffset, mapZoom);
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   const photoUrls = photos.map((file) => URL.createObjectURL(file));
   const dispose = () => photoUrls.forEach((url) => URL.revokeObjectURL(url));
   try {
     const [, images] = await Promise.all([
-      drawImagery(ctx, view, imagery.url, signal, outputScale),
+      drawImagery(ctx, view, imagery, signal, outputScale),
       Promise.all(photoUrls.map((url, index) => loadImage(url, signal, `Photo ${index + 1} could not be opened. Try a JPG or PNG file.`))),
     ]);
     const plots = selected.map((parcel) => {
@@ -847,7 +863,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
         return [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
       }, [Infinity, Infinity, -Infinity, -Infinity]);
       const [x, y, right, bottom] = bounds;
-      const harvestEntries = normalizeHarvestEntries(parcel.lot.harvestEntries);
+      const harvestEntries = getLotHarvestEntries(parcel.lot);
       const parcelCuts = harvestEntries.filter((entry) => entry.coordinates);
       const cutPaths = parcelCuts.map((entry) => polygonPath([entry.coordinates], view.project));
       return { id: String(parcel.lot.id), parcel, path, style, cutPaths, harvestEntries, parcelCuts,
@@ -856,7 +872,10 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
 
     const layouts = images.map((image, index) => layoutPhoto(image, { slot: index }, title.headerOffset));
     const defaultArrows = layouts.map((layout, index) => defaultArrow(layout, index, view));
-    const getLayout = ({ text = defaults, placements = [], legendCenter, legendSize, arrows, headerSize, mapScale = 1,
+    // Saved arrow tips live in the fit view, so old drafts and new edits share the same coordinates.
+    const toFitMapPoint = (point, mapScale) =>
+      scaleMapReportPoint(scaleMapReportPoint(point, 1 / mapScale), 1 / view.zoomFactor, view.centerY);
+    const getLayout = ({ text, placements = [], legendCenter, legendSize, arrows, headerSize, mapScale = 1,
       appearance = DEFAULT_PLOT_APPEARANCE, plotIds, plotStyles = {}, plotOrder = [], transforms = {} } = {}) => {
       const mapBox = { x: WIDTH * (1 - mapScale) / 2, y: HEIGHT * (1 - mapScale) / 2,
         width: WIDTH * mapScale, height: HEIGHT * mapScale };
@@ -865,22 +884,24 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       const currentParcels = layers.map(({ parcel }) => parcel);
       const cuts = layers.flatMap(({ parcelCuts }) => parcelCuts);
       const entries = layers.flatMap(({ harvestEntries }) => harvestEntries);
-      const area = layers.length === plots.length ? parcelAreaHa : sumParcelAreaHa(currentParcels.map(({ lot }) => lot));
-      const harvestedArea = entries.reduce((sum, entry) => sum + (entry.areaHa ?? 0), 0);
-      const harvestRatio = area > 0 ? harvestedArea / area : 0;
+      const { percent } = summarizeKnownHarvestArea(currentParcels.map(({ lot }) => lot));
+      const exceedsParcelArea = layers.some(({ parcel, harvestEntries }) => hasLoggedHarvestOverrun(parcel.lot, harvestEntries));
       const showCustomLegendNote = Boolean(
         appearance.fillColor ||
         appearance.outlineColor ||
         layers.some(({ id }) => plotStyles[id]?.fillColor || plotStyles[id]?.outlineColor)
       );
-      const { notes, exceedsParcelArea } = getReportNotes(area, entries, cuts);
+      const notes = getReportNotes(exceedsParcelArea, entries, cuts);
       const legendContent = getLegendContent(buildStatusLegend(currentParcels), cuts, layers.length, notes);
-      const labels = layoutReportLabels(ctx, text, legendContent, legendCenter, exceedsParcelArea, headerSize, legendSize, harvestRatio, showCustomLegendNote);
+      const reportText = text ?? getReportTextDefaults(currentParcels, appearance);
+      const labels = layoutReportLabels(ctx, reportText, legendContent, legendCenter, exceedsParcelArea, headerSize, legendSize,
+        percent / 100, showCustomLegendNote);
       const photoBoxes = images.map((image, index) =>
         layoutPhoto(image, placements[index] ?? { slot: index }, labels.headerOffset));
       const callouts = defaultArrows.map((fallback, index) => {
-        const stored = arrows?.[index] ?? { ...fallback, attachToPhoto: true };
-        const arrow = { ...stored, end: scaleMapReportPoint(stored.end, mapScale) };
+        const stored = arrows?.[index];
+        const target = stored ? scaleMapReportPoint(stored.end, view.zoomFactor, view.centerY) : fallback.end;
+        const arrow = { ...(stored ?? { ...fallback, attachToPhoto: true }), end: scaleMapReportPoint(target, mapScale) };
         return arrow.attachToPhoto ? anchorArrow(arrow, photoBoxes[index], transforms[`photo:${index}`]) : arrow;
       });
       return { ...labels, mapScale, mapBox, photoBoxes, arrows: callouts, appearance, transforms, legendContent, notes,
@@ -905,54 +926,32 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       return plot?.id;
     }
 
-    let previewAssets;
-    const outputWidth = Math.round(WIDTH * outputScale);
-    const outputHeight = Math.round(HEIGHT * outputScale);
-
-    function makePreviewAssets() {
-      const scaledCanvas = (source, targetWidth, targetHeight) => {
-        const target = document.createElement('canvas');
-        target.width = Math.max(1, Math.ceil(targetWidth));
-        target.height = Math.max(1, Math.ceil(targetHeight));
-        const context = target.getContext('2d');
-        context.imageSmoothingQuality = 'high';
-        context.drawImage(source, 0, 0, target.width, target.height);
-        return target;
-      };
-      return {
-        map: scaledCanvas(base, outputWidth, outputHeight),
-        appearance: null,
-        photos: images.map((image, index) =>
-          scaledCanvas(image, layouts[index].width * outputScale, layouts[index].height * outputScale)
-        ),
-      };
-    }
-
-    // Both outputs composite the same layout at the selected output resolution.
-    const draw = (target, layout, interactive = true) => {
-      if (interactive && (target.width !== outputWidth || target.height !== outputHeight)) {
-        target.width = outputWidth;
-        target.height = outputHeight;
-      }
+    let mapWithPlots;
+    let cachedAppearance;
+    let cachedLayers;
+    // Preview and PNG composite the same artwork at the selected output resolution.
+    const draw = (target, layout) => {
+      if (target.width !== base.width) target.width = base.width;
+      if (target.height !== base.height) target.height = base.height;
       const out = target.getContext('2d');
       if (!out) throw new Error('This browser cannot create a map image.');
-      if (interactive) previewAssets ??= makePreviewAssets();
       out.setTransform(target.width / WIDTH, 0, 0, target.height / HEIGHT, 0, 0);
       out.imageSmoothingQuality = 'high';
-      if (interactive && (previewAssets.appearance !== layout.appearance ||
-        previewAssets.layers?.length !== layout.plotLayers.length || layout.plotLayers.some((plot, index) => {
-          const cached = previewAssets.layers[index];
+      const { mapBox, mapScale } = layout;
+      if (mapScale === 1 && (cachedAppearance !== layout.appearance ||
+        cachedLayers?.length !== layout.plotLayers.length || layout.plotLayers.some((plot, index) => {
+          const cached = cachedLayers[index];
           return plot.id !== cached.id || plot.override !== cached.override || plot.transform !== cached.transform;
         }))) {
-        const mapContext = previewAssets.map.getContext('2d');
+        mapWithPlots ??= makeCanvas();
+        const mapContext = mapWithPlots.context;
         mapContext.setTransform(outputScale, 0, 0, outputScale, 0, 0);
         mapContext.imageSmoothingQuality = 'high';
-        if (previewAssets.appearance) mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
+        mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
         drawPlots(mapContext, layout.plotLayers);
-        previewAssets.appearance = layout.appearance;
-        previewAssets.layers = layout.plotLayers;
+        cachedAppearance = layout.appearance;
+        cachedLayers = layout.plotLayers;
       }
-      const { mapBox, mapScale } = layout;
       if (mapScale < 1) {
         out.fillStyle = '#e2e8f0';
         out.fillRect(0, 0, WIDTH, HEIGHT);
@@ -963,11 +962,11 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       out.beginPath();
       out.rect(0, 0, WIDTH, HEIGHT);
       out.clip();
-      out.drawImage(interactive ? previewAssets.map : base, 0, 0, WIDTH, HEIGHT);
-      if (!interactive) drawPlots(out, layout.plotLayers);
+      out.drawImage(mapScale === 1 ? mapWithPlots.canvas : base, 0, 0, WIDTH, HEIGHT);
+      if (mapScale !== 1) drawPlots(out, layout.plotLayers);
       out.restore();
       layout.arrows.forEach((arrow) => drawArrow(out, arrow));
-      (interactive ? previewAssets.photos : images).forEach((image, index) =>
+      images.forEach((image, index) =>
         drawTransformed(out, layout.photoBoxes[index], layout.transforms[`photo:${index}`],
           () => drawPhoto(out, image, layout.photoBoxes[index])));
       drawReportLabels(out, layout, layout.legendContent, layout.notes);
@@ -975,13 +974,13 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
 
     const render = async (arrows, layout = getLayout({ arrows }), exportDpi = dpi) => {
       const { canvas } = makeCanvas();
-      draw(canvas, layout, false);
+      draw(canvas, layout);
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not create the PNG.')), 'image/png');
       });
       return setPngDpi(png, exportDpi);
     };
-    return { arrows: defaultArrows, getLayout, hitPlot, draw, render, dispose };
+    return { arrows: defaultArrows, zoomRange: view.zoomRange, toFitMapPoint, getLayout, hitPlot, draw, render, dispose };
   } catch (error) {
     dispose();
     throw error;

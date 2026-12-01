@@ -5,8 +5,11 @@ import {
   Plus, RefreshCw, RotateCcw, Search, Sparkles, X, Undo2, Redo2, MessageSquare, Share2,
   SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2,
 } from 'lucide-react';
-import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, MAP_REPORT_RESOLUTIONS, prepareParcelMapReport, scaleMapReportPoint } from '../utils/parcelMapReport.js';
-import { ReportPreviewCanvas } from './ParcelMapReportEditing.jsx';
+import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, getUniqueReportParcels, MAP_REPORT_RESOLUTIONS, MAP_REPORT_ZOOM, prepareParcelMapReport } from '../utils/parcelMapReport.js';
+import { sumParcelAreaHa } from '../utils/caneCalculations.js';
+import { ReportMapZoomControl, ReportPreviewCanvas } from './ParcelMapReportEditing.jsx';
+import DriveReportPanel from './DriveReportPanel.jsx';
+import { addDriveReportPhoto, DRIVE_REPORT_PHOTO_TYPE, findDriveReportPhoto, getDriveReportPhotoSlot, importDriveReportPhoto } from '../utils/driveReportPhoto.js';
 import { ColorPicker } from './PlotAppearanceSettings.jsx';
 import { useMapReportDraft } from './useMapReportDraft.js';
 
@@ -24,6 +27,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 const editorTabs = [
   ['settings', 'Settings', SlidersHorizontal],
   ['photos', 'Photos', Images],
+  ['drive', 'Drive', ImagePlus],
   ['styling', 'Styling', Palette],
   ['text', 'Text', Type],
   ['layers', 'Plots', Layers],
@@ -244,7 +248,7 @@ function ExportDropdown({ label, value, options, onChange }) {
   );
 }
 
-export default function ParcelMapReportDialog({ report, imagery, onClose }) {
+export default function ParcelMapReportDialog({ report, imagery, drivePhotos, onClose }) {
   const dialogRef = useRef(null);
   const photoInputRef = useRef(null);
   const appendPhotos = useRef(false);
@@ -252,7 +256,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const shareButtonRef = useRef(null);
   const { draft, update, ready, status: draftStatus, travel, canUndo, canRedo } = useMapReportDraft(report);
   const { photos, excludedPlots, dirtyTextFields, photoPlacements, legendCenter, legendSize, headerSize, width, dpi,
-    mapScale, arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
+    mapScale, mapZoom, arrows, transforms, plotStyles, plotOrder, comment, snapping } = draft;
   const plotAppearance = draft.plotAppearance ?? DEFAULT_PLOT_APPEARANCE;
   const [thumbnails, setThumbnails] = useState([]);
   const [preview, setPreview] = useState(null);
@@ -274,7 +278,15 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const thumbnailDrag = useRef(null);
   const [working, setWorking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [driveImport, setDriveImport] = useState(null);
+  const [driveDropTarget, setDriveDropTarget] = useState(null);
+  const driveRequest = useRef(null);
+  const latestDraft = useRef(draft);
+  useLayoutEffect(() => { latestDraft.current = draft; }, [draft]);
+  useEffect(() => () => { driveRequest.current = null; }, []);
+  const [actionError, setError] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const error = previewError || actionError;
   const reportRef = useRef(null);
   const stageRef = useRef(null);
   const settingsRef = useRef(null);
@@ -312,7 +324,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   }, []);
 
   useEffect(() => setSavedAs(''), [preview, dirtyTextFields, excludedPlots, arrows, photoPlacements,
-    legendCenter, legendSize, headerSize, mapScale, plotAppearance, plotStyles, plotOrder, transforms]);
+    legendCenter, legendSize, headerSize, mapScale, mapZoom, plotAppearance, plotStyles, plotOrder, transforms]);
 
   useEffect(() => {
     const urls = photos.map((file) => ({ file, url: URL.createObjectURL(file) }));
@@ -347,6 +359,68 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     setError('');
   }
 
+  async function addDrivePhoto(reference, slot) {
+    if (!ready || working || saving || driveRequest.current) return;
+    const photo = findDriveReportPhoto(reference, drivePhotos);
+    if (!photo) return;
+    const { error } = getDriveReportPhotoSlot(latestDraft.current, photo.id, slot);
+    if (error) {
+      setDriveImport({ message: error, reference });
+      return;
+    }
+
+    const request = { reference, slot };
+    driveRequest.current = request;
+    setDriveImport({ addingId: photo.id });
+    try {
+      const file = await importDriveReportPhoto(photo, reference.source);
+      if (driveRequest.current !== request) return;
+      const destination = getDriveReportPhotoSlot(latestDraft.current, photo.id, slot);
+      if (destination.error) {
+        setDriveImport({ message: destination.error, reference });
+        return;
+      }
+      setLayoutDraft(null);
+      setSwapSource(null);
+      setError('');
+      update((current) => addDriveReportPhoto(current, photo.id, file, slot));
+      setDriveImport(null);
+    } catch (err) {
+      if (driveRequest.current === request) {
+        setDriveImport({ message: err?.message || 'Could not import the Drive photo.', reference, retry: request });
+      }
+    } finally {
+      if (driveRequest.current === request) driveRequest.current = null;
+    }
+  }
+
+  function allowDrivePhotoDrop(event, target) {
+    if (!event.dataTransfer.types.includes(DRIVE_REPORT_PHOTO_TYPE)) return false;
+    event.stopPropagation();
+    if (ready && !working && !saving && !driveRequest.current) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setDriveDropTarget(target);
+    }
+    return true;
+  }
+
+  function handleDrivePhotoDrop(event, slot) {
+    if (!event.dataTransfer.types.includes(DRIVE_REPORT_PHOTO_TYPE)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    setDriveDropTarget(null);
+    let reference;
+    try { reference = JSON.parse(event.dataTransfer.getData(DRIVE_REPORT_PHOTO_TYPE)); }
+    catch { return true; }
+    void addDrivePhoto(reference, slot);
+    return true;
+  }
+
+  function leaveDriveDropTarget(event) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setDriveDropTarget(null);
+  }
+
   async function generatePreview() {
     if (!ready || saving || !selectedParcels.length) return;
     requestRef.current?.abort();
@@ -355,11 +429,18 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     setLayoutDraft(null);
     setWorking(true);
     setError('');
+    setPreviewError('');
     let prepared = null;
     try {
-      const settings = { width, dpi, photos, plotIds: selectedParcels.map(({ lot }) => String(lot.id)) };
-      prepared = await prepareParcelMapReport({ ...report, parcels: selectedParcels, photos, imagery, width, dpi, signal: request.signal });
-      if (request.signal.aborted) {
+      // Zoom around the same fit bounds when the preview already contains the selected plots.
+      const fitParcels = isMapZoomDirty && !isPreviewAssetDirty
+        ? parcels.filter(({ lot }) => preview.plotIds.includes(String(lot.id)))
+        : selectedParcels;
+      const settings = { width, dpi, photos, mapZoom, plotIds: fitParcels.map(({ lot }) => String(lot.id)) };
+      prepared = await prepareParcelMapReport({ ...report, parcels: fitParcels, photos, imagery, width, dpi, mapZoom, signal: request.signal });
+      const current = latestDraft.current;
+      if (request.signal.aborted || current.mapZoom !== mapZoom || current.width !== width ||
+        current.photos !== photos || current.excludedPlots !== excludedPlots) {
         prepared.dispose();
         return;
       }
@@ -368,7 +449,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
       setPreview({ prepared, ...settings });
     } catch (err) {
       prepared?.dispose();
-      if (!request.signal.aborted) setError(err.message || 'Could not generate the map report.');
+      if (!request.signal.aborted) setPreviewError(err.message || 'Could not generate the map report.');
     } finally {
       if (requestRef.current === request) {
         requestRef.current = null;
@@ -378,16 +459,10 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     }
   }
 
-  useEffect(() => {
-    if (!ready || saving || (preview && !isPreviewDirty)) return;
-    const timer = setTimeout(() => { void generatePreview(); }, 120);
-    return () => clearTimeout(timer);
-  }, [ready, width, photos, excludedPlots, saving]);
-
   function moveArrow(index, arrow) {
     setLayoutDraft(null);
     update((current) => ({ arrows: { ...current.arrows,
-      [index]: { ...arrow, end: scaleMapReportPoint(arrow.end, 1 / current.mapScale) } } }), `arrow:${index}`);
+      [index]: { ...arrow, end: preview.prepared.toFitMapPoint(arrow.end, current.mapScale) } } }), `arrow:${index}`);
   }
 
   // Opens the system "Save as" dialog so the user picks the folder and file name.
@@ -448,9 +523,9 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     setError('');
   }
 
-  function togglePlot(index) {
+  function togglePlot(index, lotId) {
     if (!excludedPlots.has(index)) {
-      setSelection((current) => current.filter((id) => id !== `plot:${parcels[index].lot.id}`));
+      setSelection((current) => current.filter((id) => id !== `plot:${lotId}`));
     }
     update((current) => {
       const next = new Set(current.excludedPlots);
@@ -530,8 +605,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   function removeSelectedPlots() {
     const ids = new Set(plotSelection);
     update((current) => {
-      const next = new Set(current.excludedPlots);
-      parcels.forEach(({ lot }, index) => {
+      const next = new Set(parcels.filter(({ index }) => current.excludedPlots.has(index)).map(({ index }) => index));
+      parcels.forEach(({ lot, index }) => {
         if (ids.has(String(lot.id)) && parcels.length - next.size > 1) next.add(index);
       });
       return { excludedPlots: next };
@@ -598,14 +673,28 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const aspect = dimensions.width / dimensions.height;
   const stageWidth = Math.max(0, Math.min(stageBox.width - 24, (stageBox.height - 24) * aspect));
   const stageHeight = stageWidth / aspect;
-  const parcels = useMemo(() => report.parcels ?? [report], [report]);
-  const selectedParcels = useMemo(() => parcels.filter((_, index) => !excludedPlots.has(index)), [parcels, excludedPlots]);
+  // Draft exclusions use the source indices, including after duplicate IDs are removed.
+  const parcels = useMemo(() => getUniqueReportParcels((report.parcels ?? [report])
+    .map((parcel, index) => ({ ...parcel, index }))), [report]);
+  const reportPlanters = useMemo(() => [...new Set(parcels.map(({ lot }) => lot.planter).filter(Boolean))], [parcels]);
+  const selectedParcels = useMemo(() => parcels.filter(({ index }) => !excludedPlots.has(index)), [parcels, excludedPlots]);
   const plotIds = useMemo(() => selectedParcels.map(({ lot }) => String(lot.id)), [selectedParcels]);
   const plotSelection = selection.filter((id) => id.startsWith('plot:') && plotIds.includes(id.slice(5))).map((id) => id.slice(5));
-  const isPreviewDirty = Boolean(preview && (
+  const isMapZoomDirty = Boolean(preview && preview.mapZoom !== mapZoom);
+  const isPreviewAssetDirty = Boolean(preview && (
     preview.width !== width || preview.photos !== photos ||
     plotIds.some((id) => !preview.plotIds.includes(id))
   ));
+  const isPreviewDirty = isMapZoomDirty || isPreviewAssetDirty;
+  useEffect(() => {
+    // A slider change or Undo can make an in-flight request obsolete, including a return to the visible zoom.
+    requestRef.current?.abort();
+    setPreviewError('');
+    if (!ready || saving || !selectedParcels.length || (preview && !isPreviewDirty)) return;
+    const timer = setTimeout(() => { void generatePreview(); }, 120);
+    return () => clearTimeout(timer);
+  }, [ready, width, photos, selectedParcels, saving, mapZoom, imagery]);
+
   const textDefaults = useMemo(() => getReportTextDefaults(selectedParcels, plotAppearance), [selectedParcels, plotAppearance]);
   const reportCustomText = useMemo(() => ({
     ...textDefaults,
@@ -634,7 +723,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     arrows: preview.photos.map((_, index) => {
       if (layoutDraft?.index === 'arrow' && layoutDraft.position === index) {
         const arrow = layoutDraft.arrow;
-        return { ...arrow, end: scaleMapReportPoint(arrow.end, 1 / mapScale) };
+        return { ...arrow, end: preview.prepared.toFitMapPoint(arrow.end, mapScale) };
       }
       const arrow = arrows[index];
       return arrow && (layoutDraft?.index === index ? { ...arrow, attachToPhoto: true } : arrow);
@@ -663,7 +752,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const downloadName = fileTitle ? `${fileTitle}_plotted_area.png` : 'plotted_area.png';
   const downloadLabel = saving ? 'Exporting…' : canPickLocation ? 'Save PNG as…' : 'Download PNG';
   const previewReady = Boolean(preview && !isPreviewDirty && selectedParcels.length > 0);
-  const canSave = previewReady && !working && !saving && !layoutDraft;
+  const canSave = previewReady && !working && !saving && !layoutDraft && !driveImport?.addingId;
   const canCopyPng = typeof ClipboardItem !== 'undefined' && Boolean(navigator.clipboard?.write);
   const hasUnsavedLayoutChanges = Boolean(
     canUndo ||
@@ -673,6 +762,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     headerSize ||
     legendSize ||
     mapScale !== 1 ||
+    mapZoom !== MAP_REPORT_ZOOM.fit ||
     Object.keys(transforms).length > 0
   );
   const saveDisabledReason = selectedParcels.length === 0
@@ -683,6 +773,8 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     ? 'Waiting for preview generation…'
     : !preview
     ? 'Generate a preview first to enable export'
+    : isMapZoomDirty
+    ? previewError ? 'Retry or change the map zoom to enable export' : 'Wait for the selected map zoom to render'
     : isPreviewDirty
     ? 'Regenerate preview to apply resolution, DPI, photo, or plot changes'
     : '';
@@ -697,6 +789,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
     : '';
   const saveStatus = selectedParcels.length === 0 ? 'Select at least one plot to generate a report'
     : saving ? 'Exporting high-res PNG…'
+    : isMapZoomDirty ? 'Refreshing satellite imagery…'
     : working ? 'Generating preview…'
     : isPreviewDirty ? 'Preview out of date — click Regenerate preview'
     : savedAs === 'clipboard' ? 'PNG copied to clipboard'
@@ -716,19 +809,17 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
   const printWidthIn = (selectedResolution.width / dpi).toFixed(1);
   const printHeightIn = (selectedResolution.height / dpi).toFixed(1);
   const totalSelectedAreaHa = useMemo(
-    () => selectedParcels.reduce((sum, { lot }) => sum + (Number(lot.areaHa) || 0), 0),
+    () => sumParcelAreaHa(selectedParcels.map(({ lot }) => lot), { round: false }),
     [selectedParcels]
   );
   const filteredParcels = useMemo(() => {
     const query = plotSearch.trim().toLowerCase();
-    return parcels
-      .map((item, index) => ({ ...item, index }))
-      .filter(({ lot }) => {
-        if (!query) return true;
-        return [lot.planter, lot.hacienda, lot.id, lot.barangay, lot.city]
-          .filter(Boolean)
-          .some((val) => String(val).toLowerCase().includes(query));
-      });
+    return parcels.filter(({ lot }) => {
+      if (!query) return true;
+      return [lot.planter, lot.hacienda, lot.id, lot.barangay, lot.city]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(query));
+    });
   }, [parcels, plotSearch]);
   const hasCustomPlotStyles = useMemo(
     () => plotIds.some((id) => plotStyles[id]?.outlineColor || plotStyles[id]?.fillColor),
@@ -839,8 +930,16 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
         }
       }}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || working || saving || layoutDraft ||
-          event.target.closest('dialog') !== dialogRef.current || event.target.closest('input,textarea,[contenteditable]')) return;
+        if (event.defaultPrevented || saving || layoutDraft || event.target.closest('dialog') !== dialogRef.current ||
+          event.target.closest('input:not([type="range"]),textarea,[contenteditable]')) return;
+        const key = event.key.toLowerCase();
+        if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(key)) {
+          if (working && !isMapZoomDirty) return;
+          event.preventDefault();
+          travel(key === 'y' || event.shiftKey);
+          return;
+        }
+        if (working || isMapZoomDirty || event.target.closest('input')) return;
         const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
         if (delta && !event.ctrlKey && !event.metaKey && !event.altKey && selection.length > 0) {
           const step = event.shiftKey ? 20 : 4;
@@ -849,18 +948,10 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
             return;
           }
         }
-        const key = event.key.toLowerCase();
-        if (!event.ctrlKey && !event.metaKey && !event.altKey) {
-          if (!preview || !['+', '-', '0'].includes(key)) return;
-          event.preventDefault();
-          if (key === '0') fitPreview();
-          else zoomBy(key === '+' ? 0.15 : -0.15);
-          return;
-        }
-        if (!event.ctrlKey && !event.metaKey) return;
-        if (key !== 'z' && key !== 'y') return;
+        if (event.ctrlKey || event.metaKey || event.altKey || !preview || !['+', '-', '0'].includes(key)) return;
         event.preventDefault();
-        travel(key === 'y' || event.shiftKey);
+        if (key === '0') fitPreview();
+        else zoomBy(key === '+' ? 0.15 : -0.15);
       }}
       aria-labelledby="parcel-report-title"
       className={`max-h-none overflow-hidden bg-slate-50 p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/65 dark:bg-slate-900 dark:text-slate-100 ${isFullscreen
@@ -913,7 +1004,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                   type="button"
                   title={!canUndo ? 'Nothing to undo' : 'Undo (Ctrl+Z)'}
                   aria-label="Undo (Ctrl+Z)"
-                  disabled={!canUndo || working || saving || !!layoutDraft}
+                  disabled={!canUndo || (working && !isMapZoomDirty) || saving || !!layoutDraft}
                   onClick={() => travel(false)}
                   className={iconButton}
                 >
@@ -928,7 +1019,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                   type="button"
                   title={!canRedo ? 'Nothing to redo' : 'Redo (Ctrl+Shift+Z)'}
                   aria-label="Redo (Ctrl+Shift+Z)"
-                  disabled={!canRedo || working || saving || !!layoutDraft}
+                  disabled={!canRedo || (working && !isMapZoomDirty) || saving || !!layoutDraft}
                   onClick={() => travel(true)}
                   className={iconButton}
                 >
@@ -1145,11 +1236,14 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                       type="button"
                       aria-pressed={isActive}
                       onClick={() => openPanel(id)}
+                      onDragOver={id === 'photos' ? (event) => allowDrivePhotoDrop(event, 'photos-tab') : undefined}
+                      onDragLeave={id === 'photos' ? leaveDriveDropTarget : undefined}
+                      onDrop={id === 'photos' ? handleDrivePhotoDrop : undefined}
                       className={`relative flex min-h-11 min-w-14 flex-1 shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-semibold leading-tight transition-colors duration-150 motion-reduce:transition-none lg:min-h-12 lg:w-full lg:flex-none ${
                         isActive
                           ? 'bg-emerald-50/90 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
                           : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                      } ${focusRing}`}
+                      } ${driveDropTarget === 'photos-tab' && id === 'photos' ? 'ring-2 ring-inset ring-emerald-500' : ''} ${focusRing}`}
                     >
                       {isActive && (
                         <span
@@ -1183,6 +1277,11 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                 }
               >
                 {/* 1. SETTINGS PANEL */}
+                {panel === 'settings' && (
+                  <ReportMapZoomControl zoom={mapZoom} range={preview?.prepared.zoomRange}
+                    disabled={!ready || saving || !selectedParcels.length || Boolean(layoutDraft)}
+                    onChange={(value, group) => update({ mapZoom: value }, group)} />
+                )}
                 {panel === 'settings' && (
                   <fieldset className="flex min-w-0 shrink-0 flex-col gap-4" disabled={saving || !ready}>
                     <header className="space-y-1 border-b border-slate-200/80 pb-3 dark:border-slate-800">
@@ -1282,9 +1381,20 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                   </fieldset>
                 )}
 
+                {panel === 'drive' && (
+                  <DriveReportPanel drivePhotos={drivePhotos} planters={reportPlanters}
+                    busy={!ready || working || saving || Boolean(driveImport?.addingId)}
+                    driveImport={driveImport} reportPhotos={photos} drivePhotoFiles={draft.drivePhotoFiles}
+                    onAdd={addDrivePhoto} />
+                )}
+
                 {/* 2. PHOTOS PANEL */}
                 {panel === 'photos' && (
-                  <section aria-labelledby="parcel-report-photos-title" className="flex min-w-0 shrink-0 flex-col gap-4">
+                  <section aria-labelledby="parcel-report-photos-title"
+                    onDragOver={(event) => allowDrivePhotoDrop(event, 'photos')}
+                    onDragLeave={leaveDriveDropTarget}
+                    onDrop={handleDrivePhotoDrop}
+                    className={`flex min-w-0 shrink-0 flex-col gap-4 ${driveDropTarget === 'photos' ? 'rounded-lg ring-2 ring-emerald-500' : ''}`}>
                     <header className="space-y-1 border-b border-slate-200/80 pb-3 dark:border-slate-800">
                       <div className="flex items-center justify-between gap-2">
                         <h3 id="parcel-report-photos-title" className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -1318,10 +1428,13 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                         disabled={working || saving}
                         onClick={() => pickPhotos(photos.length > 0)}
                         onDragEnter={(event) => {
+                          if (!event.dataTransfer.types.includes('Files')) return;
                           event.preventDefault();
                           if (!working) setIsPhotoDragOver(true);
                         }}
                         onDragOver={(event) => {
+                          if (allowDrivePhotoDrop(event, 'photos')) return;
+                          if (!event.dataTransfer.types.includes('Files')) return;
                           event.preventDefault();
                           if (!working && !isPhotoDragOver) setIsPhotoDragOver(true);
                         }}
@@ -1329,6 +1442,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                           if (!event.currentTarget.contains(event.relatedTarget)) setIsPhotoDragOver(false);
                         }}
                         onDrop={(event) => {
+                          if (handleDrivePhotoDrop(event) || !event.dataTransfer.files.length) return;
                           event.preventDefault();
                           setIsPhotoDragOver(false);
                           if (!working) selectPhotos(event.dataTransfer.files, photos.length > 0);
@@ -1414,18 +1528,21 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                                   thumbnailDrag.current = null;
                                 }}
                                 onDragOver={(event) => {
+                                  if (allowDrivePhotoDrop(event, slot)) return;
                                   if (thumbnailDrag.current === null || working) return;
                                   event.preventDefault();
                                   event.dataTransfer.dropEffect = 'move';
                                 }}
+                                onDragLeave={leaveDriveDropTarget}
                                 onDrop={(event) => {
+                                  if (handleDrivePhotoDrop(event, slot)) return;
                                   if (thumbnailDrag.current === null || working) return;
                                   event.preventDefault();
                                   swapPhotos(photos, thumbnailDrag.current, index);
                                   thumbnailDrag.current = null;
                                 }}
                                 className={`group relative h-24 min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${
-                                  swapSource === index ? 'ring-2 ring-[#047857]' : ''
+                                  swapSource === index || driveDropTarget === slot ? 'ring-2 ring-[#047857]' : ''
                                 }`}
                               >
                                 <img src={url} alt={name} title={name} draggable={false} className="h-full w-full object-cover" />
@@ -1830,7 +1947,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                           disabled={working || saving || selectedParcels.length === 0}
                           title="Deselect all plots"
                           onClick={() => {
-                            const nextExcluded = new Set(parcels.map((_, idx) => idx));
+                            const nextExcluded = new Set(parcels.map(({ index }) => index));
                             update({ excludedPlots: nextExcluded });
                             setSelection([]);
                           }}
@@ -1884,7 +2001,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                                 checked={checked}
                                 aria-label={`Include ${lot.planter || lot.id}`}
                                 disabled={working || saving}
-                                onChange={() => togglePlot(index)}
+                                onChange={() => togglePlot(index, lotId)}
                                 className={`h-4 w-4 shrink-0 cursor-pointer accent-[#047857] ${focusRing}`}
                               />
 
@@ -1960,6 +2077,16 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
           </aside>
 
           <section aria-label="Report canvas workspace" className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-100/90 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] dark:bg-slate-950 dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)]">
+            {driveImport?.message && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 py-2 text-xs text-[var(--harvest-ink)]">
+                <p role={driveImport.retry ? 'alert' : 'status'}>{driveImport.message}</p>
+                {driveImport.retry && (
+                  <button type="button" className={`min-h-9 rounded-md px-2 font-semibold ${focusRing}`}
+                    disabled={!ready || working || saving}
+                    onClick={() => void addDrivePhoto(driveImport.retry.reference, driveImport.retry.slot)}>Retry</button>
+                )}
+              </div>
+            )}
             {preview && !isCanvasHintDismissed && (
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300">
                 <p className="inline-flex min-w-0 items-center gap-1.5">
@@ -1986,7 +2113,19 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                   aria-live="polite"
                   className="pointer-events-none absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-slate-700 shadow-xs backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200"
                 >
-                  {working ? (
+                  {isMapZoomDirty ? (
+                    previewError ? (
+                      <>
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-600 dark:bg-rose-400" aria-hidden="true" />
+                        <span>Map zoom unavailable</span>
+                      </>
+                    ) : (
+                      <>
+                        <LoaderCircle className="h-3 w-3 animate-spin text-amber-600 motion-reduce:animate-none dark:text-amber-400" aria-hidden="true" />
+                        <span>Refreshing satellite imagery…</span>
+                      </>
+                    )
+                  ) : working ? (
                     <>
                       <LoaderCircle className="h-3 w-3 animate-spin text-amber-600 motion-reduce:animate-none dark:text-amber-400" aria-hidden="true" />
                       <span>Rendering {selectedResolution.width} × {selectedResolution.height} px…</span>
@@ -2109,6 +2248,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                           onChangeText={editReportText}
                           onDraft={setLayoutDraft}
                           onDrop={placeReportItem}
+                          onDriveDrop={driveImport?.addingId ? undefined : handleDrivePhotoDrop}
                           onThumbnailDrop={(index, point) => {
                             const target = preview.photos.indexOf(photos[index]);
                             if (target < 0) {
@@ -2162,7 +2302,7 @@ export default function ParcelMapReportDialog({ report, imagery, onClose }) {
                               </div>
                             );
                           })()}
-                          {previewLayout.arrows.length > 0 && <ArrowEditor arrows={previewLayout.arrows} onMove={moveArrow}
+                          {previewReady && !working && !saving && previewLayout.arrows.length > 0 && <ArrowEditor arrows={previewLayout.arrows} onMove={moveArrow}
                             onDraft={(position, arrow) => setLayoutDraft(arrow ? { index: 'arrow', position, arrow } : null)} />}
                         </ReportPreviewCanvas>
                       </div>

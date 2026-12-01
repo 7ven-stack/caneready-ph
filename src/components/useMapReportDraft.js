@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLotStorageScope } from '../services/lotStorage.js';
+import { MAP_REPORT_ZOOM } from '../utils/parcelMapReport.js';
 
 const EMPTY_DRAFT = {
-  photos: [], excludedPlots: new Set(), dirtyTextFields: {}, photoPlacements: new Map(),
+  photos: [], excludedPlots: new Set(), dirtyTextFields: {}, photoPlacements: new Map(), drivePhotoFiles: new Map(),
   plotAppearance: null, legendCenter: null, legendSize: null, headerSize: null, width: 3200, dpi: 300,
-  mapScale: 1, arrows: {}, transforms: {}, plotStyles: {}, plotOrder: [], comment: '', snapping: true,
+  mapScale: 1, mapZoom: MAP_REPORT_ZOOM.fit, arrows: {}, transforms: {}, plotStyles: {}, plotOrder: [], comment: '', snapping: true,
 };
 
 function openDraftDatabase() {
@@ -77,8 +78,14 @@ export function useMapReportDraft(report) {
       const changes = typeof patch === 'function' ? patch(current.present) : patch;
       if (Object.entries(changes).every(([field, value]) => current.present[field] === value)) return current;
       const sameGroup = group && group === current.group && at - current.at < 650;
+      const present = { ...current.present, ...changes };
+      if (present.photos !== current.present.photos && present.drivePhotoFiles.size) {
+        present.drivePhotoFiles = new Map(
+          [...present.drivePhotoFiles].filter(([, file]) => present.photos.includes(file))
+        );
+      }
       return {
-        present: { ...current.present, ...changes }, at, group, future: [],
+        present, at, group, future: [],
         past: sameGroup ? current.past : [...current.past.slice(-39), current.present],
       };
     });

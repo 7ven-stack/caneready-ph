@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, MoveDiagonal, RotateCw } from 'lucide-react';
-import { MAP_REPORT_SCALE, REPORT_SIZE } from '../utils/parcelMapReport.js';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Check, ChevronDown, Minus, MoveDiagonal, Plus, RotateCw } from 'lucide-react';
+import { getReportPhotoFrames, MAP_REPORT_SCALE, MAP_REPORT_ZOOM, REPORT_SIZE } from '../utils/parcelMapReport.js';
+import { DRIVE_REPORT_PHOTO_TYPE } from '../utils/driveReportPhoto.js';
 
 const headerFields = [
   ['kicker', 'Kicker'],
@@ -21,6 +22,35 @@ const fieldNames = Object.fromEntries([
   ]),
 ]);
 const inputStyle = 'min-h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+
+export function ReportMapZoomControl({ zoom, range = MAP_REPORT_ZOOM, disabled, onChange }) {
+  const sliderId = useId();
+  const value = Math.max(range.min, Math.min(range.max, zoom));
+  const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:focus-visible:outline-emerald-400';
+  const button = `inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 text-slate-700 enabled:hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:enabled:hover:bg-slate-800 ${focus}`;
+
+  return (
+    <fieldset disabled={disabled} className="min-w-0 shrink-0 space-y-2 border-b border-slate-200/80 pb-3 dark:border-slate-800">
+      <legend className="text-sm font-bold text-slate-900 dark:text-slate-100">
+        <label htmlFor={sliderId}>Map zoom</label>
+      </legend>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs tabular-nums text-slate-700 dark:text-slate-300" aria-hidden="true">{value}%</span>
+        <button type="button" className={`${button} px-2.5 text-xs font-semibold`} aria-label="Reset map zoom to fit plots"
+          disabled={zoom === MAP_REPORT_ZOOM.fit} onClick={() => onChange(MAP_REPORT_ZOOM.fit)}>Reset</button>
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" className={button} aria-label="Zoom map out" disabled={value <= range.min}
+          onClick={() => onChange(Math.max(range.min, value - 10))}><Minus className="h-4 w-4" aria-hidden="true" /></button>
+        <input id={sliderId} type="range" min={range.min} max={range.max} value={value}
+          aria-valuetext={`${value}% of fit to plots`} onChange={(event) => onChange(event.target.valueAsNumber, 'map-zoom-slider')}
+          className={`h-11 min-w-0 flex-1 cursor-pointer accent-emerald-700 disabled:cursor-not-allowed dark:accent-emerald-400 ${focus}`} />
+        <button type="button" className={button} aria-label="Zoom map in" disabled={value >= range.max}
+          onClick={() => onChange(Math.min(range.max, value + 10))}><Plus className="h-4 w-4" aria-hidden="true" /></button>
+      </div>
+    </fieldset>
+  );
+}
 
 function fieldValue(text, field) {
   if (!field.startsWith('stats.')) return text[field];
@@ -84,7 +114,7 @@ function boxCenter(box) {
 }
 
 export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDraft, onDrop, onResize, interactive,
-  snapping, selection, onSelection, onTransform, renderPlotTools, onThumbnailDrop, children }) {
+  snapping, selection, onSelection, onTransform, renderPlotTools, onThumbnailDrop, onDriveDrop, children }) {
   const canvas = useRef(null);
   const surface = useRef(null);
   const drag = useRef(null);
@@ -95,6 +125,8 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
   const editAnchor = useRef(null);
   const [editingField, setEditingField] = useState(null);
   const [guides, setGuides] = useState(null);
+  const [driveDropTarget, setDriveDropTarget] = useState(null);
+  const photoFrames = getReportPhotoFrames(layout.headerOffset);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -124,6 +156,13 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
       x: (event.clientX - rect.left) * REPORT_SIZE.width / rect.width,
       y: (event.clientY - rect.top) * REPORT_SIZE.height / rect.height,
     };
+  }
+
+  function driveSlotAt(event) {
+    const { x, y } = pointAt(event);
+    const slot = photoFrames.findIndex((box) =>
+      x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height);
+    return slot < 0 ? undefined : slot;
   }
 
   function dragPosition(state, point) {
@@ -379,12 +418,26 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
   return (
     <div ref={surface} className="absolute inset-0"
       onDragOver={(event) => {
+        if (interactive && onDriveDrop && event.dataTransfer.types.includes(DRIVE_REPORT_PHOTO_TYPE)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDriveDropTarget(driveSlotAt(event) ?? 'artboard');
+          return;
+        }
         if (interactive && event.dataTransfer.types.includes('application/x-caneready-photo')) {
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
         }
       }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setDriveDropTarget(null);
+      }}
       onDrop={(event) => {
+        setDriveDropTarget(null);
+        if (interactive && onDriveDrop && event.dataTransfer.types.includes(DRIVE_REPORT_PHOTO_TYPE)) {
+          onDriveDrop(event, driveSlotAt(event));
+          return;
+        }
         if (!interactive || !event.dataTransfer.types.includes('application/x-caneready-photo')) return;
         event.preventDefault();
         const index = Number(event.dataTransfer.getData('application/x-caneready-photo'));
@@ -392,6 +445,16 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
         onThumbnailDrop(index, center);
       }}
     >
+      {interactive && driveDropTarget !== null && (
+        <div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-30 ${driveDropTarget === 'artboard' ? 'ring-2 ring-inset ring-emerald-500' : ''}`}>
+          {photoFrames.map((box, slot) => (
+            <div key={slot} style={boxStyle(box)}
+              className={`absolute grid place-items-center border-2 border-dashed border-emerald-500 ${driveDropTarget === slot ? 'bg-emerald-500/30' : 'bg-emerald-500/10'}`}>
+              <span className="rounded bg-emerald-900 px-2 py-1 text-xs font-semibold text-emerald-50">{['TL', 'TR', 'BL', 'BR'][slot]}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <canvas ref={canvas} width={REPORT_SIZE.width} height={REPORT_SIZE.height} aria-label="Plotted area report preview" role="img" className="block h-full w-full"
         onClick={(event) => {
           if (!interactive) return;
