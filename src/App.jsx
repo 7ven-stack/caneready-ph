@@ -45,6 +45,19 @@ import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
 import DrivePhotosModal from './components/DrivePhotosModal.jsx';
 import useDrivePhotos from './hooks/useDrivePhotos.js';
 import { useLotsRealtime } from './hooks/useLotsRealtime.js';
+import { usePlantingRealtime } from './hooks/usePlantingRealtime.js';
+import {
+  HARVEST_PROJECT_ID,
+  listProjects as listPlantingProjects,
+  listFields as listPlantingFields,
+  loadSavedActiveProjectId,
+  saveActiveProjectId,
+  loadCachedPlantingProjects,
+  saveCachedPlantingProjects,
+  loadCachedPlantingFields,
+  saveCachedPlantingFields,
+} from './services/plantingService.js';
+import { evaluatePlantingField } from './utils/plantingCalculations.js';
 import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
@@ -568,6 +581,135 @@ export default function App({ session, user, isReadOnly = false }) {
     onRetrySync: syncLots,
   });
   markLocalWriteRef.current = markLocalWrite;
+
+  // ---- Planting Projects data layer (isolated from harvest lots) ----------------
+  const currentUserId = session?.user?.id ?? user?.id ?? null;
+  const [plantingProjects, setPlantingProjects] = useState(() =>
+    loadCachedPlantingProjects(currentUserId)
+  );
+  const [isLoadingPlantingProjects, setIsLoadingPlantingProjects] = useState(false);
+  const [plantingProjectsError, setPlantingProjectsError] = useState('');
+  const [activeProjectId, setActiveProjectIdState] = useState(() =>
+    loadSavedActiveProjectId(currentUserId)
+  );
+  const [plantingFields, setPlantingFields] = useState(() => {
+    const savedId = loadSavedActiveProjectId(currentUserId);
+    return savedId ? loadCachedPlantingFields(currentUserId, savedId) : [];
+  });
+  const [isLoadingPlantingFields, setIsLoadingPlantingFields] = useState(false);
+  const [plantingFieldsError, setPlantingFieldsError] = useState('');
+  const plantingFieldsRef = useRef(plantingFields);
+  plantingFieldsRef.current = plantingFields;
+  const plantingFieldsLoadSeqRef = useRef(0);
+  const editingPlantingFieldIdRef = useRef(null);
+  const getEditingPlantingFieldIds = useCallback(() => {
+    const ids = new Set();
+    if (editingPlantingFieldIdRef.current) ids.add(String(editingPlantingFieldIdRef.current));
+    return ids;
+  }, []);
+
+  const setActiveProjectId = useCallback(
+    (nextProjectId) => {
+      const normalized = nextProjectId ? String(nextProjectId) : HARVEST_PROJECT_ID;
+      setActiveProjectIdState(normalized);
+      saveActiveProjectId(currentUserId, normalized);
+    },
+    [currentUserId]
+  );
+
+  const loadPlantingProjects = useCallback(async () => {
+    if (!currentUserId) return;
+    setIsLoadingPlantingProjects(true);
+    setPlantingProjectsError('');
+    const result = await listPlantingProjects();
+    if (!result.ok) {
+      setPlantingProjectsError(result.error || 'Could not load planting projects.');
+      setIsLoadingPlantingProjects(false);
+      return;
+    }
+    setPlantingProjects(result.projects);
+    saveCachedPlantingProjects(currentUserId, result.projects);
+    setActiveProjectIdState((prev) => {
+      if (!prev) return HARVEST_PROJECT_ID;
+      const stillActive = result.projects.some(
+        (project) => String(project.id) === String(prev) && !project.archivedAt
+      );
+      if (stillActive) return prev;
+      saveActiveProjectId(currentUserId, HARVEST_PROJECT_ID);
+      return HARVEST_PROJECT_ID;
+    });
+    setIsLoadingPlantingProjects(false);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    void loadPlantingProjects();
+  }, [loadPlantingProjects]);
+
+  const reloadPlantingFields = useCallback(async () => {
+    const seq = ++plantingFieldsLoadSeqRef.current;
+    if (!currentUserId || !activeProjectId) {
+      setPlantingFields([]);
+      setPlantingFieldsError('');
+      setIsLoadingPlantingFields(false);
+      return;
+    }
+    const targetProjectId = activeProjectId;
+    setPlantingFields(loadCachedPlantingFields(currentUserId, targetProjectId));
+    setIsLoadingPlantingFields(true);
+    setPlantingFieldsError('');
+    const result = await listPlantingFields(targetProjectId);
+    if (seq !== plantingFieldsLoadSeqRef.current) return;
+    if (!result.ok) {
+      setPlantingFieldsError(result.error || 'Could not load planting fields.');
+      setIsLoadingPlantingFields(false);
+      return;
+    }
+    setPlantingFields(result.fields);
+    saveCachedPlantingFields(currentUserId, targetProjectId, result.fields);
+    setIsLoadingPlantingFields(false);
+  }, [currentUserId, activeProjectId]);
+
+  useEffect(() => {
+    void reloadPlantingFields();
+  }, [reloadPlantingFields]);
+
+  useEffect(() => {
+    if (!currentUserId || !activeProjectId || isLoadingPlantingFields) return;
+    saveCachedPlantingFields(currentUserId, activeProjectId, plantingFields);
+  }, [currentUserId, activeProjectId, isLoadingPlantingFields, plantingFields]);
+
+  const plantingRealtime = usePlantingRealtime({
+    enabled: Boolean(currentUserId && activeProjectId),
+    userId: currentUserId,
+    projectId: activeProjectId,
+    fieldsRef: plantingFieldsRef,
+    getEditingFieldIds: getEditingPlantingFieldIds,
+    setFields: setPlantingFields,
+    onRetrySync: reloadPlantingFields,
+  });
+
+  const activePlantingProject = useMemo(
+    () =>
+      activeProjectId
+        ? plantingProjects.find(
+            (project) => String(project.id) === String(activeProjectId) && !project.archivedAt
+          ) || null
+        : null,
+    [activeProjectId, plantingProjects]
+  );
+
+  const evaluatedPlantingFields = useMemo(
+    () => plantingFields.map((field) => evaluatePlantingField(field)),
+    [plantingFields]
+  );
+
+  void isLoadingPlantingProjects;
+  void plantingProjectsError;
+  void plantingFieldsError;
+  void setActiveProjectId;
+  void plantingRealtime;
+  void activePlantingProject;
+  void evaluatedPlantingFields;
 
   const handleQuickScheduleCut = useCallback(
     (lot) => {
