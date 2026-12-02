@@ -1,5 +1,6 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Bell, X } from 'lucide-react';
+import { getStatusColors } from '../utils/statusColors.js';
 
 let hasShownReminderThisSession = false;
 
@@ -50,17 +51,19 @@ export default function NeedsAttentionPanel({
   };
 
   if (suppressed || !shouldRender || !hasItems) return null;
+  const dueColors = getStatusColors('Harvest Due');
 
   return (
     <div
       className={
-        'fixed top-16 right-4 z-[1150] max-w-sm bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-emerald-200 dark:border-emerald-800/80 p-3 flex items-center gap-3 transition-all duration-300 ' +
+        'fixed top-16 right-4 z-[1150] max-w-sm rounded-xl shadow-lg border p-3 flex items-center gap-3 transition-all duration-300 ' +
+        dueColors.cardTint + ' ' +
         (isVisible
           ? 'opacity-100 translate-y-0'
           : 'opacity-0 -translate-y-2 pointer-events-none')
       }
     >
-      <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+      <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${dueColors.badge}`}>
         <Bell className="w-4 h-4" />
       </div>
       <div className="text-xs flex-1 min-w-0">

@@ -12,6 +12,9 @@ import {
   MoreHorizontal,
   SearchX,
   RotateCcw,
+  AlertCircle,
+  RefreshCw,
+  Sprout,
 } from 'lucide-react';
 import {
   getCanonicalStatusBucket,
@@ -23,6 +26,7 @@ import {
   summarizeTableLotProduction,
 } from '../utils/caneCalculations';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
+import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 
 function EstTag() {
   return (
@@ -92,6 +96,10 @@ export default React.memo(function PlanterTableView({
   onPageSizeChange,
   isReadOnly = false,
   isLoading = false,
+  loadError = false,
+  onRetry,
+  totalLotsCount = null,
+  subscribeRemoteFlash,
 }) {
   const [sortCol, setSortCol] = useState(null);
   const [sortDir, setSortDir] = useState('asc');
@@ -102,6 +110,62 @@ export default React.memo(function PlanterTableView({
   const [openMenuLotId, setOpenMenuLotId] = useState(null);
   const [isBulkPickerOpen, setIsBulkPickerOpen] = useState(false);
   const menuContainerRef = useRef(null);
+  const tableRootRef = useRef(null);
+
+  useEffect(() => {
+    if (!subscribeRemoteFlash) return undefined;
+    const timers = new Map();
+
+    const clearFlash = (el) => {
+      el.classList.remove('cr-lot-remote-flash');
+      const existing = timers.get(el);
+      if (existing) {
+        if (existing.frame) window.cancelAnimationFrame?.(existing.frame);
+        if (existing.timer) clearTimeout(existing.timer);
+        timers.delete(el);
+      }
+    };
+
+    const unsubscribe = subscribeRemoteFlash((lotIds) => {
+      if (
+        typeof window === 'undefined' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
+      const root = tableRootRef.current;
+      if (!root) return;
+
+      const targets = new Set(lotIds.map((id) => String(id)));
+      const elements = root.querySelectorAll('[data-lot-id]');
+      elements.forEach((el) => {
+        if (!targets.has(el.getAttribute('data-lot-id'))) return;
+        clearFlash(el);
+        const state = { frame: null, timer: null };
+        timers.set(el, state);
+        state.frame = window.requestAnimationFrame(() => {
+          state.frame = null;
+          el.classList.add('cr-lot-remote-flash');
+          const onEnd = () => clearFlash(el);
+          el.addEventListener('animationend', onEnd, { once: true });
+          state.timer = setTimeout(() => {
+            el.removeEventListener('animationend', onEnd);
+            clearFlash(el);
+          }, 1300);
+        });
+      });
+    });
+
+    return () => {
+      unsubscribe();
+      for (const [el, state] of timers.entries()) {
+        if (state.frame) window.cancelAnimationFrame?.(state.frame);
+        if (state.timer) clearTimeout(state.timer);
+        el.classList.remove('cr-lot-remote-flash');
+      }
+      timers.clear();
+    };
+  }, [subscribeRemoteFlash]);
 
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
   const isDesktop = useSyncExternalStore(subscribeToDesktopLayout, getDesktopLayout, getServerLayout);
@@ -249,13 +313,18 @@ export default React.memo(function PlanterTableView({
     );
   };
 
-  if (isLoading) {
+  const showSkeleton = useDelayedSkeleton(isLoading);
+
+  if (showSkeleton) {
+    const rowHeightClass = isCompact ? 'h-12' : 'h-[58px]';
     return (
       <div
         role="status"
         aria-label="Loading planter lots"
+        aria-busy="true"
         className="harvest-table-card md:flex-1 md:min-h-0 flex flex-col overflow-hidden"
       >
+        <span className="sr-only">Loading planter lots…</span>
         <div className="harvest-table-header harvest-table-track hidden md:grid grid-cols-8 gap-4 px-4 py-3 text-[11px] font-semibold uppercase tracking-wider harvest-table-muted">
           <span className="col-span-2">Planter &amp; Contact</span>
           <span>Assoc.</span>
@@ -268,28 +337,28 @@ export default React.memo(function PlanterTableView({
           {Array.from({ length: 8 }).map((_, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-2 md:grid-cols-8 items-center gap-3 md:gap-4 px-3 md:px-4 py-3.5 animate-pulse"
+              className={`grid grid-cols-2 md:grid-cols-8 items-center gap-3 md:gap-4 px-3 md:px-4 ${rowHeightClass}`}
             >
               <div className="col-span-2 space-y-1.5">
-                <div className="h-3.5 w-36 rounded bg-[var(--harvest-track)]" />
-                <div className="h-2.5 w-24 rounded bg-[var(--harvest-track)]" />
+                <Skeleton className="h-3.5 w-36 max-w-full" />
+                <Skeleton className="h-2.5 w-24" />
               </div>
               <div className="hidden md:block">
-                <div className="h-5 w-14 rounded-md bg-[var(--harvest-track)]" />
+                <Skeleton className="h-5 w-14" rounded="md" />
               </div>
               <div className="col-span-2 hidden md:block space-y-1.5">
-                <div className="h-3.5 w-40 rounded bg-[var(--harvest-track)]" />
-                <div className="h-2.5 w-28 rounded bg-[var(--harvest-track)]" />
+                <Skeleton className="h-3.5 w-40 max-w-full" />
+                <Skeleton className="h-2.5 w-28" />
               </div>
               <div className="hidden md:flex justify-end">
-                <div className="h-3.5 w-16 rounded bg-[var(--harvest-track)]" />
+                <Skeleton className="h-3.5 w-16" />
               </div>
               <div className="space-y-1.5">
-                <div className="h-2.5 w-20 rounded bg-[var(--harvest-track)]" />
-                <div className="h-2 w-28 rounded-full bg-[var(--harvest-track)]" />
+                <Skeleton className="h-2.5 w-20" />
+                <Skeleton className="h-2 w-28 max-w-full" rounded="full" />
               </div>
               <div className="flex justify-end md:justify-start">
-                <div className="h-6 w-24 rounded-full bg-[var(--harvest-track)]" />
+                <Skeleton className="h-6 w-24" rounded="full" />
               </div>
             </div>
           ))}
@@ -298,19 +367,68 @@ export default React.memo(function PlanterTableView({
     );
   }
 
+  if (isLoading) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading planter lots"
+        aria-busy="true"
+        className="harvest-table-card min-h-[380px] md:flex-1 md:min-h-0"
+      >
+        <span className="sr-only">Loading planter lots…</span>
+      </div>
+    );
+  }
+
+  if (loadError && lots.length === 0) {
+    return (
+      <div
+        role="alert"
+        className="harvest-table-card md:flex-1 md:min-h-0 p-8 md:p-12 flex flex-col items-center justify-center text-center"
+      >
+        <div className="harvest-table-track mb-3 grid size-12 place-items-center rounded-full text-amber-600 dark:text-amber-400">
+          <AlertCircle className="size-6" aria-hidden="true" />
+        </div>
+        <p className="text-sm font-semibold harvest-table-ink">
+          Couldn’t load planter lots
+        </p>
+        <p className="text-xs harvest-table-muted mt-1 max-w-xs">
+          Check your connection and try again.
+        </p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="harvest-table-control harvest-table-primary mt-4 inline-flex min-h-10 items-center gap-1.5 px-4 text-xs font-semibold transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (lots.length === 0) {
+    const hasNoLotsAtAll = totalLotsCount === 0;
     return (
       <div className="harvest-table-card md:flex-1 md:min-h-0 p-8 md:p-12 flex flex-col items-center justify-center text-center">
         <div className="harvest-table-track mb-3 grid size-12 place-items-center rounded-full harvest-table-muted">
-          <SearchX className="size-6" aria-hidden="true" />
+          {hasNoLotsAtAll ? (
+            <Sprout className="size-6" aria-hidden="true" />
+          ) : (
+            <SearchX className="size-6" aria-hidden="true" />
+          )}
         </div>
         <p className="text-sm font-semibold harvest-table-ink">
-          No lots match your filters
+          {hasNoLotsAtAll ? 'No lots yet' : 'No lots match your filters'}
         </p>
         <p className="text-xs harvest-table-muted mt-1 max-w-xs">
-          Try adjusting your search query, location, association, or status filter above.
+          {hasNoLotsAtAll
+            ? 'Register a lot or draw one on the map to get started.'
+            : 'Try adjusting your search query, location, association, or status filter above.'}
         </p>
-        {onResetFilters && (
+        {!hasNoLotsAtAll && onResetFilters && (
           <button
             type="button"
             onClick={onResetFilters}
@@ -344,6 +462,7 @@ export default React.memo(function PlanterTableView({
     return (
       <li
         key={lot.id}
+        data-lot-id={lot.id}
         data-harvest-status={tableStatus(lot)}
         onClick={() => onSelectLot(lot)}
         className={
@@ -534,7 +653,7 @@ export default React.memo(function PlanterTableView({
   };
 
   return (
-    <div className="relative shrink-0 md:shrink md:flex-1 md:min-h-0 flex flex-col gap-2">
+    <div ref={tableRootRef} className="relative shrink-0 md:shrink md:flex-1 md:min-h-0 flex flex-col gap-2">
       <div className="harvest-table-card harvest-table-results shrink-0 md:shrink md:flex-1 md:min-h-0 flex flex-col md:overflow-hidden">
         {!isDesktop && (
           <div className="harvest-table-card flex shrink-0 flex-wrap items-center gap-2.5 px-3.5 py-2 text-xs">
@@ -710,6 +829,7 @@ export default React.memo(function PlanterTableView({
                   return (
                     <tr
                       key={lot.id}
+                      data-lot-id={lot.id}
                       data-harvest-status={tableStatus(lot)}
                       onClick={() => onSelectLot(lot)}
                       className={

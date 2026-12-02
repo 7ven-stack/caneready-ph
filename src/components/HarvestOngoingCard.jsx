@@ -1,10 +1,13 @@
 import { CalendarX } from 'lucide-react';
+import { getStatusColors } from '../utils/statusColors.js';
 
 const startDateFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', timeZone: 'UTC',
 });
 
 export default function HarvestOngoingCard({ lot, summary, children }) {
+  const ongoingColors = getStatusColors('Harvest Ongoing');
+  const unscheduledColors = getStatusColors('No Date Set');
   const progress = Number(lot.harvestProgress);
   const hasProgress = Number(lot.areaHa) > 0 && Number.isFinite(progress);
   const percent = hasProgress ? Math.max(0, Math.min(100, progress)) : null;
@@ -13,14 +16,14 @@ export default function HarvestOngoingCard({ lot, summary, children }) {
     : null;
 
   return (
-    <section aria-label="Harvest ongoing" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+    <section aria-label="Harvest ongoing" className="rounded-lg border border-slate-200 bg-slate-50 p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-          <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-600 motion-safe:animate-pulse dark:bg-emerald-400" />
+        <h3 className={`flex items-center gap-2 text-sm font-semibold ${ongoingColors.text}`}>
+          <span aria-hidden="true" className={`h-2 w-2 rounded-full motion-safe:animate-pulse ${ongoingColors.dot}`} />
           Harvest Ongoing
         </h3>
         {summary.unplanned && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium ${unscheduledColors.badge}`}>
             <CalendarX className="h-3.5 w-3.5" aria-hidden="true" />
             Unscheduled
           </span>
@@ -29,8 +32,8 @@ export default function HarvestOngoingCard({ lot, summary, children }) {
 
       {hasProgress && (
         <div role="progressbar" aria-label="Harvest progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-          className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-          <div className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400" style={{ width: `${percent}%` }} />
+          className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div className={`h-full rounded-full ${ongoingColors.bar}`} style={{ width: `${percent}%` }} />
         </div>
       )}
 

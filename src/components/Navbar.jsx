@@ -22,6 +22,8 @@ import {
   pruneNotificationState,
   saveNotificationState,
 } from '../utils/notificationState.js';
+import { getStatusColors } from '../utils/statusColors.js';
+import LiveStatusPill from './LiveStatusPill.jsx';
 
 // Hidden for now: the "View Only" badge and the database/sync status pill.
 // Change to true to show them again (the pill is also the re-sync button).
@@ -50,6 +52,8 @@ export default function Navbar({
   hasLoadError = false,
   user = null,
   isReadOnly = false,
+  liveStatus = 'offline',
+  onRetryLive,
 }) {
   const effectiveReadOnly = isReadOnly || (user ? checkIsReadOnly(user) : false);
   const canExport = !effectiveReadOnly && Boolean(onExport);
@@ -308,8 +312,14 @@ const handleInstallClick = async () => {
           </div>
         </div>
 
-        {/* Right Controls: Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
+        {/* Right Controls: Live Status + Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
         <div className="cane-navbar-actions flex items-center gap-2 shrink-0">
+          {viewMode !== 'analytics' && (
+            <LiveStatusPill
+              status={liveStatus}
+              onRetry={onRetryLive || onRefresh}
+            />
+          )}
           {/* Phone-only sync button: status dot + refresh icon */}
           {SHOW_STATUS_BADGES && (
             <IconButton
@@ -369,9 +379,11 @@ const handleInstallClick = async () => {
                 <span
                   aria-hidden="true"
                   className={
-                    'absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-slate-50 shadow-xs tabular-nums ' +
+                    'absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold shadow-xs tabular-nums ' +
                     (isBellPulsing ? 'cane-bell-pulse ' : '') +
-                    (dueCount > 0 ? 'bg-rose-600' : 'bg-emerald-600')
+                    (dueCount > 0
+                      ? getStatusColors('Harvest Due').bellBadge
+                      : getStatusColors('Upcoming').bellBadge)
                   }
                 >
                   {badgeText}

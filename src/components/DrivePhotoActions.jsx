@@ -28,12 +28,12 @@ export default function DrivePhotoActions({ photo, source, overlay = false }) {
   }
 
   const placement = overlay
-    ? 'absolute right-2 top-2 z-10 rounded-sm border border-white/15 bg-black/75 p-0.5 text-white shadow-sm backdrop-blur-sm transition-opacity duration-150 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100'
+    ? 'absolute right-2 top-2 z-10 rounded-lg border border-slate-100/15 bg-slate-900/80 p-0.5 text-slate-50 shadow-sm transition-opacity duration-150 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100'
     : 'relative z-20';
   const visibility = overlay && copyState === 'idle' && !error ? '[@media(hover:hover)]:opacity-0' : '';
   const buttonClassName = overlay
-    ? 'inline-flex h-7 items-center justify-center gap-1 rounded-sm px-2 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400'
-    : 'inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-sm border border-white/20 bg-white/10 px-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
+    ? 'inline-flex min-h-[28px] items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold text-slate-50 transition-colors hover:bg-slate-100/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400'
+    : 'inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-lg border border-slate-100/20 bg-slate-800/70 px-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
 
   return (
     <div className={`flex shrink-0 items-center gap-0.5 ${placement} ${visibility}`}>
@@ -75,7 +75,7 @@ export default function DrivePhotoActions({ photo, source, overlay = false }) {
       )}
       <span role="status" className="sr-only">{copyState !== 'idle' ? copyLabel : ''}</span>
       {error && (
-        <p role="alert" className="absolute right-0 top-full mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-sm border border-white/20 bg-slate-900 p-2 text-[11px] text-slate-100 shadow-sm">
+        <p role="alert" className="absolute right-0 top-full mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-lg border border-slate-100/20 bg-slate-900 p-2 text-[11px] text-slate-100 shadow-md">
           {error}
         </p>
       )}

@@ -496,8 +496,8 @@ html.dark .cr-login,
   align-items: center;
   justify-content: center;
   font-size: 15px;
-  color: #d1fae5;
-  background: #071912;
+  color: var(--harvest-muted);
+  background: var(--harvest-canvas);
 }
 
 /* ---------- Motion ---------- */

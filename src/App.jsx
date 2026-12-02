@@ -32,6 +32,7 @@ import {
 } from './services/lotService';
 import Navbar from './components/Navbar';
 import ErrorBoundary from './components/ErrorBoundary';
+import { MapViewSkeleton } from './components/Skeleton.jsx';
 import KpiStrip from './components/KpiStrip';
 import FilterToolbar from './components/FilterToolbar';
 import PlanterTableView from './components/PlanterTableView';
@@ -43,6 +44,7 @@ import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
 import DrivePhotosModal from './components/DrivePhotosModal.jsx';
 import useDrivePhotos from './hooks/useDrivePhotos.js';
+import { useLotsRealtime } from './hooks/useLotsRealtime.js';
 import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
@@ -97,7 +99,7 @@ function MapLoadBoundary({ children, toolsOnly = false, onErrorChange }) {
         </div>
       )}
     >
-      <Suspense fallback={toolsOnly ? null : <div className="m-auto text-sm text-slate-500" role="status">Loading map…</div>}>
+      <Suspense fallback={toolsOnly ? null : <MapViewSkeleton />}>
         {children}
       </Suspense>
     </ErrorBoundary>
@@ -117,6 +119,32 @@ export default function App({ session, user, isReadOnly = false }) {
   });
 
   const [rawLots, setRawLots] = useState(() => loadCachedLots({ includeGeometry: false }).lots);
+  const rawLotsRef = useRef(rawLots);
+  rawLotsRef.current = rawLots;
+  const drawerEditingLotIdRef = useRef(null);
+  const handleDrawerEditingChange = useCallback((lotId) => {
+    drawerEditingLotIdRef.current = lotId ? String(lotId) : null;
+  }, []);
+  const editingContextRef = useRef({
+    scheduleModalLotId: null,
+    isSplittingPlot: false,
+    gisSelectedLotId: null,
+    isMerging: false,
+    mergeSelectedIds: [],
+  });
+  const getEditingLotIds = useCallback(() => {
+    const ids = new Set();
+    if (drawerEditingLotIdRef.current) ids.add(drawerEditingLotIdRef.current);
+    const ctx = editingContextRef.current;
+    if (ctx.scheduleModalLotId) ids.add(String(ctx.scheduleModalLotId));
+    if (ctx.isSplittingPlot && ctx.gisSelectedLotId) ids.add(String(ctx.gisSelectedLotId));
+    if (ctx.isMerging && Array.isArray(ctx.mergeSelectedIds)) {
+      for (const id of ctx.mergeSelectedIds) {
+        if (id) ids.add(String(id));
+      }
+    }
+    return ids;
+  }, []);
   const [harvestDay, setHarvestDay] = useState(() => getHarvestDay());
   const enqueuePendingOperation = (op) => appendPendingOperation({
     ...op,
@@ -126,6 +154,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const geometryRequested = useRef(false);
   const geometryReady = useRef(false);
   const lotSync = useRef(null);
+  const markLocalWriteRef = useRef(null);
   const canCacheLots = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [dataSource, setDataSource] = useState('Connecting...');
@@ -144,6 +173,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const [pageSize, setPageSize] = useState(null);
   const [isMergeMode, setIsMergeMode] = useState(false);
   const [isSplittingPlot, setIsSplittingPlot] = useState(false);
+  const [isCuttingHole, setIsCuttingHole] = useState(false);
   const [hasMapError, setHasMapError] = useState(false);
   const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
   const [mergePrimaryId, setMergePrimaryId] = useState('');
@@ -276,7 +306,9 @@ export default function App({ session, user, isReadOnly = false }) {
     setDataSource('Syncing...');
 
     const promise = (async () => {
-      if (!isReadOnly && getPendingOperations().length > 0) {
+      const queuedBeforeReplay = !isReadOnly ? getPendingOperations() : [];
+      if (!isReadOnly && queuedBeforeReplay.length > 0) {
+        markLocalWriteRef.current?.(queuedBeforeReplay.map((op) => op.lotId));
         await replayPendingOperations(storageScope);
         setPendingOps(getPendingOperations());
       }
@@ -511,6 +543,32 @@ export default function App({ session, user, isReadOnly = false }) {
     [evaluatedLots, scheduleModalLotId]
   );
 
+  editingContextRef.current = {
+    scheduleModalLotId,
+    isSplittingPlot,
+    gisSelectedLotId: gisSelectedLot?.id ?? null,
+    isMerging,
+    mergeSelectedIds,
+  };
+
+  const {
+    status: liveStatus,
+    retry: handleRetryLive,
+    markLocalWrite,
+    subscribeRemoteFlash,
+  } = useLotsRealtime({
+    enabled: Boolean(session?.user?.id),
+    userId: session?.user?.id ?? null,
+    storageScope,
+    rawLotsRef,
+    includeGeometryRef: geometryReady,
+    getEditingLotIds,
+    setRawLots,
+    onRemoteApplied: () => setIsOnline(true),
+    onRetrySync: syncLots,
+  });
+  markLocalWriteRef.current = markLocalWrite;
+
   const handleQuickScheduleCut = useCallback(
     (lot) => {
       if (!lot) return;
@@ -537,6 +595,7 @@ export default function App({ session, user, isReadOnly = false }) {
       saveMultiPolygonsForLot(tempId, newLot.multiCoordinates);
     }
     setRawLots((prev) => [{ ...lotToSave, pendingSync: true }, ...prev]);
+    markLocalWrite(tempId);
 
     const res = await createFarmLot(lotToSave);
     if (storageScope !== getLotStorageScope()) return res;
@@ -577,9 +636,11 @@ export default function App({ session, user, isReadOnly = false }) {
         `Saved "${finalId}" as Pending`,
         `${res.error}. Queued locally and will sync when online.`
       );
+      setNewlyRegisteredLot({ lotId: finalId, nonce: ++registerNoticeNonceRef.current });
       return { ...res, id: finalId };
     }
 
+    markLocalWrite(finalId, res.data?.row_version);
     setRawLots((prev) =>
       prev.map((l) =>
         l.id === tempId ? { ...l, id: finalId, createdAt: res.data?.created_at ?? res.data?.createdAt ?? new Date().toISOString(),
@@ -591,6 +652,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setPendingPolygonAreaHa(null);
     setPendingPolygonLat(null);
     setPendingPolygonLng(null);
+    setNewlyRegisteredLot({ lotId: finalId, nonce: ++registerNoticeNonceRef.current });
     showToast('success', 'Planter Lot Registered', `${finalId} saved to ${res.source}.`);
     return { ...res, id: finalId };
   };
@@ -619,6 +681,7 @@ export default function App({ session, user, isReadOnly = false }) {
     for (const lot of newLots) {
       const tempId = lot.id;
       if (storageScope !== getLotStorageScope()) break;
+      markLocalWrite(tempId);
       const res = await createFarmLot(lot);
       if (storageScope !== getLotStorageScope()) break;
       const finalId = res.id || tempId;
@@ -634,6 +697,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
       if (res.ok) {
         savedCount++;
+        markLocalWrite(finalId, res.data?.row_version);
         setRawLots((prev) =>
           prev.map((l) =>
             l.id === tempId ? { ...l, id: finalId, createdAt: res.data?.created_at ?? res.data?.createdAt ?? new Date().toISOString(),
@@ -701,6 +765,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     const detailsWrite = currentLot?.dispatch?.harvestActivity?.length
       ? { ...updatedFields, harvestActivity: currentLot.dispatch.harvestActivity } : updatedFields;
+    markLocalWrite(lotId);
     const res = await updateLotDetails(lotId, detailsWrite);
     if (!res.ok) {
       const nextQueue = enqueuePendingOperation({
@@ -718,6 +783,7 @@ export default function App({ session, user, isReadOnly = false }) {
       return res;
     }
 
+    markLocalWrite(lotId, res.data?.row_version);
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
@@ -738,6 +804,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
     setRawLots((prev) => prev.filter((lot) => lot.id !== lotId));
     setSelectedLotId(null);
+    markLocalWrite(lotId);
 
     const res = await deleteFarmLot(lotId);
     if (!res.ok) {
@@ -808,6 +875,8 @@ export default function App({ session, user, isReadOnly = false }) {
   const drivePhotos = useDrivePhotos(evaluatedLots);
   const drivePhotosModalRef = useRef(null);
   const [locateMapLot, setLocateMapLot] = useState(null);
+  const [newlyRegisteredLot, setNewlyRegisteredLot] = useState(null);
+  const registerNoticeNonceRef = useRef(0);
 
   const handleOpenDrivePhotos = useCallback((senderOrLot = null) => {
     const senderKey =
@@ -1063,12 +1132,15 @@ export default function App({ session, user, isReadOnly = false }) {
     }
 
     if (selectedLots.some(hasLotCuts)) {
+      markLocalWrite(selectedLots.map((l) => l.id));
       const result = await mergeFarmLotsWithCuts(selectedLots, primaryLot);
       if (!result.ok) {
         showToast('error', 'Could Not Merge Parcels', result.error);
         return false;
       }
       const { mergedLot, absorbedIds } = result;
+      markLocalWrite(mergedLot.id, mergedLot.rowVersion);
+      markLocalWrite(absorbedIds);
       setRawLots((previous) => previous
         .filter((lot) => !absorbedIds.includes(lot.id))
         .map((lot) => lot.id === mergedLot.id ? mergedLot : lot));
@@ -1156,9 +1228,11 @@ export default function App({ session, user, isReadOnly = false }) {
     let queuedCount = 0;
     let firstError = null;
 
+    markLocalWrite([primaryLot.id, ...absorbedIds]);
     const upd = await updateLotDetails(primaryLot.id, payload);
     if (storageScope !== getLotStorageScope()) return false;
     if (upd.ok) {
+      markLocalWrite(primaryLot.id, upd.data?.row_version);
       setRawLots((prev) =>
         prev.map((lot) => lot.id === primaryLot.id
           ? {
@@ -1278,6 +1352,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )
     );
 
+    markLocalWrite(lotId);
     const res = await updateLotBoundary(
       lotId,
       newCoords,
@@ -1311,6 +1386,7 @@ export default function App({ session, user, isReadOnly = false }) {
       return res;
     }
 
+    markLocalWrite(lotId, res.data?.row_version);
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId
@@ -1389,6 +1465,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )
     );
 
+    markLocalWrite(lotId);
     const res = await updateLotDispatch(lotId, dispatchData);
     if (!res.ok) {
       const nextQueue = enqueuePendingOperation({
@@ -1406,6 +1483,7 @@ export default function App({ session, user, isReadOnly = false }) {
       return res;
     }
 
+    markLocalWrite(lotId, res.data?.row_version);
     setRawLots((prev) =>
       prev.map((lot) =>
         lot.id === lotId ? { ...lot, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false } : lot
@@ -1506,6 +1584,8 @@ export default function App({ session, user, isReadOnly = false }) {
         dataSource={dataSource}
         isOnline={isOnline && (isReadOnly || pendingOps.length === 0)}
         onRefresh={syncLots}
+        liveStatus={liveStatus}
+        onRetryLive={handleRetryLive}
         onExport={handleExport}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
@@ -1713,15 +1793,13 @@ export default function App({ session, user, isReadOnly = false }) {
               canExportMapReport={hasGeometry && !isReadOnly}
               isMergeMode={hasGeometry && !isReadOnly && isMergeMode}
               isSplittingPlot={isSplittingPlot}
-              onRefreshYield={syncLots}
-              boundaryStatus={!hasGeometry && (
-                <div className="max-w-sm rounded-xl bg-white/95 dark:bg-slate-900/95 px-4 py-3 text-center text-sm text-slate-700 dark:text-slate-200 shadow-lg" role="status">
-                  <p>{isLoading ? 'Loading parcel boundaries…' : 'Parcel boundaries are unavailable.'}</p>
-                  {!isLoading && (
-                    <button type="button" onClick={() => void ensureLotGeometry()} className="pointer-events-auto mt-2 min-h-11 rounded-md bg-emerald-700 px-3 py-2 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500">
-                      Retry map load
-                    </button>
-                  )}
+              isCuttingHole={isCuttingHole}
+              boundaryStatus={!hasGeometry && !isLoading && (
+                <div className="max-w-sm rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)]/95 px-4 py-3 text-center text-sm text-[var(--harvest-ink)] shadow-lg" role="alert">
+                  <p>Parcel boundaries are unavailable.</p>
+                  <button type="button" onClick={() => void ensureLotGeometry()} className="pointer-events-auto mt-2 min-h-11 rounded-md bg-emerald-700 px-3 py-2 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500">
+                    Retry map load
+                  </button>
                 </div>
               )}
               mergeSelectedIds={mergeSelectedIds}
@@ -1737,6 +1815,11 @@ export default function App({ session, user, isReadOnly = false }) {
               drivePhotos={drivePhotos}
               onOpenDrivePhotos={handleOpenDrivePhotos}
               locateLotRequest={locateMapLot}
+              newlyRegisteredLot={newlyRegisteredLot}
+              subscribeRemoteFlash={subscribeRemoteFlash}
+              isLoadingLots={isLoading && !hasGeometry}
+              loadError={dataSource === 'Sync failed' && !hasGeometry}
+              onRetryLoad={ensureLotGeometry}
             />
           </MapLoadBoundary>
         </main>
@@ -1785,6 +1868,9 @@ export default function App({ session, user, isReadOnly = false }) {
           <PlanterTableView
             isReadOnly={isReadOnly}
             isLoading={isLoading && evaluatedLots.length === 0}
+            loadError={dataSource === 'Sync failed' && evaluatedLots.length === 0}
+            onRetry={syncLots}
+            totalLotsCount={evaluatedLots.length}
             onResetFilters={() => {
               setSearchQuery('');
               setCityFilter('ALL');
@@ -1801,6 +1887,7 @@ export default function App({ session, user, isReadOnly = false }) {
             onEditLot={openLotDetailsForEdit}
             onQuickScheduleCut={handleQuickScheduleCut}
             onBulkScheduleHarvest={handleBulkScheduleHarvest}
+            subscribeRemoteFlash={subscribeRemoteFlash}
           />
         </main>
       )}
@@ -1808,6 +1895,7 @@ export default function App({ session, user, isReadOnly = false }) {
       {viewMode === 'analytics' && (
         <PlanterAnalytics
           lots={filteredLots}
+          user={user}
           cities={cities}
           associations={associations}
           city={cityFilter === 'ALL' ? '' : cityFilter}
@@ -1822,6 +1910,8 @@ export default function App({ session, user, isReadOnly = false }) {
           onSelectLot={openLotDetails}
           scrollContainerRef={analyticsScrollerRef}
           preserveMobileScroll={isMobileScroll}
+          liveStatus={liveStatus}
+          onRetryLive={handleRetryLive}
         />
       )}
 
@@ -1843,6 +1933,7 @@ export default function App({ session, user, isReadOnly = false }) {
         onUseSavedLot={handleUseSavedLot}
         lotPhotos={selectedLot ? drivePhotos.getPhotosForLot(selectedLot) : null}
         onOpenFieldPhotos={handleOpenDrivePhotos}
+        onEditingChange={handleDrawerEditingChange}
       />
 
       <DrivePhotosModal
@@ -1866,6 +1957,7 @@ export default function App({ session, user, isReadOnly = false }) {
             selectedLot={gisSelectedLot}
             isMergeMode={isMergeMode}
             onSplitModeChange={setIsSplittingPlot}
+            onCutHoleModeChange={setIsCuttingHole}
             onLotsUpdated={syncLots}
             onSelectLot={gisSelectLot}
           />

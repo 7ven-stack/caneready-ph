@@ -3,9 +3,11 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Info, Search } from 'luc
 import {
   formatHarvestDateReadable, getHarvestDay, getHarvestSeasonPacing, getHarvestWeeklyTrends,
   getTableLotProduction, groupChartWeeks, groupLoggedHarvestDays, summarizeKnownHarvestArea,
-  summarizeTableLotProduction, sumParcelAreaHa,
+  summarizeSeasonStatusCounts, summarizeTableLotProduction, sumParcelAreaHa,
 } from '../utils/caneCalculations';
 import AnalyticsSelect from './AnalyticsSelect';
+import LiveStatusPill from './LiveStatusPill';
+import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 import './PlanterAnalytics.css';
 
 const METRICS = [
@@ -36,6 +38,7 @@ const DIRECTORY_FORMAT = {
 const TREND_FORMAT = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 // harvestDay is a YYYY-MM-DD string parsed as UTC midnight, so format in UTC to keep the same calendar day.
 const RANGE_DATE_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const GREETING_DATE_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 const UPDATED_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const CHART_FULL_DATE_FORMAT = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -155,14 +158,25 @@ function RetryButton({ onRetry }) {
 }
 
 function CardState({ state, label, onRetry, children }) {
+  if (state === 'pending') {
+    return (
+      <div className="planter-analytics-state text-xs planter-analytics-muted" role="status">
+        <span className="sr-only">{`Loading ${label}…`}</span>
+      </div>
+    );
+  }
   return (
-    <div className="planter-analytics-state space-y-2 text-xs planter-analytics-muted">
-      <p>{state === 'loading' ? `Loading ${label}…` : state === 'error' ? `Couldn’t load ${label}.` : children}</p>
-      {state === 'loading' && (
-        <div aria-hidden="true" className="space-y-1.5 motion-safe:animate-pulse">
-          <div className="h-2 w-2/3 rounded-full planter-analytics-track" />
-          <div className="h-2 w-1/3 rounded-full planter-analytics-track" />
-        </div>
+    <div className="planter-analytics-state space-y-2 text-xs planter-analytics-muted" role={state === 'error' ? 'alert' : 'status'}>
+      {state === 'loading' ? (
+        <>
+          <span className="sr-only">{`Loading ${label}…`}</span>
+          <div aria-hidden="true" className="space-y-2">
+            <Skeleton className="h-2.5 w-2/3" rounded="full" />
+            <Skeleton className="h-2.5 w-1/3" rounded="full" />
+          </div>
+        </>
+      ) : (
+        <p>{state === 'error' ? `Couldn’t load ${label}.` : children}</p>
       )}
       {state === 'error' && onRetry && <RetryButton onRetry={onRetry} />}
     </div>
@@ -378,16 +392,26 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
         )}
         {!peak && (
           <div className="planter-analytics-chart-empty" role={hasError ? 'alert' : 'status'}>
-            {isLoading && !hasError && (
-              <div aria-hidden="true" className="planter-analytics-chart-skeleton motion-safe:animate-pulse">
-                {[40, 65, 30, 80, 55, 70, 45].map((size, index) => <span key={index} style={{ blockSize: size + '%' }} />)}
-              </div>
+            {isLoading && !hasError ? (
+              <>
+                <span className="sr-only">Loading harvest logs…</span>
+                <div aria-hidden="true" className="planter-analytics-chart-skeleton">
+                  {[38, 64, 30, 82, 54, 72, 46, 60].map((size, index) => (
+                    <Skeleton key={index} rounded="sm" className="planter-analytics-chart-skeleton-bar" style={{ blockSize: size + '%' }} />
+                  ))}
+                </div>
+              </>
+            ) : state === 'pending' && !hasError ? (
+              <span className="sr-only">Loading harvest logs…</span>
+            ) : (
+              <>
+                <strong>{hasError ? 'Chart unavailable' : `No harvest logged in the last ${range} days`}</strong>
+                {!hasError && <span>{range < CHART_RANGES.at(-1)
+                  ? 'Try a longer date range.' : 'No logged values match these filters.'}</span>}
+                {hasError && <span>Check your connection and try again.</span>}
+                {hasError && onRetry && <RetryButton onRetry={onRetry} />}
+              </>
             )}
-            <strong>{hasError ? 'Chart unavailable' : isLoading ? 'Loading harvest logs…' : `No harvest logged in the last ${range} days`}</strong>
-            {!isLoading && !hasError && <span>{range < CHART_RANGES.at(-1)
-              ? 'Try a longer date range.' : 'No logged values match these filters.'}</span>}
-            {hasError && <span>Check your connection and try again.</span>}
-            {hasError && onRetry && <RetryButton onRetry={onRetry} />}
           </div>
         )}
         {isMeasured && peak && (
@@ -461,7 +485,7 @@ function LoggedHarvestChart({ title, series: days, field, unit, range, state, to
   );
 }
 
-function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, children }) {
+function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, emptyMessage, children }) {
   const {
     totalHa, cutHa, remainingHa, percent, startedPercent, partlyCutRemainingHa, noCutRemainingHa, noCutPercent,
   } = area;
@@ -476,7 +500,7 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, children
   ];
   const visibleSegments = hasKnownArea ? segments.filter(segment => segment.share > 0) : [];
   const gap = visibleSegments.length > 1 ? Math.min(0.65, ...visibleSegments.map(segment => segment.share / 2)) : 0;
-  const areaStateLabel = state === 'loading' ? 'Loading…' : state === 'error' ? 'Area unavailable' : 'No field area';
+  const areaStateLabel = state === 'loading' || state === 'pending' ? 'Loading…' : state === 'error' ? 'Area unavailable' : 'No field area';
   const donutSummary = hasKnownArea
     ? 'Harvested area: ' + percentLabel + ' harvested. ' + segments.map(segment => segment.label + ': ' + areaLabel(segment.area)).join('. ') + '. Remaining: ' + areaLabel(remainingHa) + '.'
     : 'Harvested area: ' + areaStateLabel + '.';
@@ -490,19 +514,32 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, children
         <h3 id="analytics-harvest-area" className="planter-analytics-card-title">Harvested area</h3>
         <div className="planter-analytics-area-content my-auto grid grid-cols-1 gap-4">
           <div className="planter-analytics-donut-frame grid min-w-0 place-items-center">
-            <div className="planter-analytics-donut">
-              <svg viewBox="5 5 106 106" role="img" aria-label={donutSummary} className={state === 'loading' ? 'motion-safe:animate-pulse' : undefined}>
-                {!visibleSegments.length && <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="10" />}
-                {visibleSegments.map(segment => (
-                  <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100"
-                    transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="10"
-                    strokeDasharray={(segment.share - gap) + ' ' + (100 - segment.share + gap)} strokeDashoffset={-segment.offset - gap / 2} />
-                ))}
-              </svg>
-              <div className="planter-analytics-donut-center text-center" aria-hidden="true">
-                <span className="planter-analytics-percentage font-semibold leading-tight">{percentLabel}</span>
-                <span className="text-xs leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : areaStateLabel}</span>
-              </div>
+            <div className="planter-analytics-donut" role={state === 'loading' ? 'status' : undefined}>
+              {state === 'loading' ? (
+                <>
+                  <span className="sr-only">Loading harvested area…</span>
+                  <Skeleton rounded="full" className="planter-analytics-donut-skeleton" />
+                  <div className="planter-analytics-donut-center text-center" aria-hidden="true">
+                    <Skeleton className="mx-auto h-6 w-14" />
+                    <Skeleton className="mx-auto mt-1.5 h-2.5 w-16" rounded="full" />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <svg viewBox="5 5 106 106" role="img" aria-label={donutSummary}>
+                    {!visibleSegments.length && <circle cx="58" cy="58" r="48" fill="none" stroke="var(--analytics-track)" strokeWidth="10" />}
+                    {visibleSegments.map(segment => (
+                      <circle key={segment.label} cx="58" cy="58" r="48" pathLength="100"
+                        transform="rotate(-90 58 58)" fill="none" stroke={segment.color} strokeWidth="10"
+                        strokeDasharray={(segment.share - gap) + ' ' + (100 - segment.share + gap)} strokeDashoffset={-segment.offset - gap / 2} />
+                    ))}
+                  </svg>
+                  <div className="planter-analytics-donut-center text-center" aria-hidden="true">
+                    <span className="planter-analytics-percentage font-semibold leading-tight">{percentLabel}</span>
+                    <span className="text-xs leading-tight planter-analytics-muted">{hasKnownArea ? 'Harvested' : areaStateLabel}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
           {hasKnownArea ? (
@@ -517,9 +554,23 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, children
                 </div>
               ))}
             </dl>
+          ) : state === 'loading' ? (
+            <dl className="planter-analytics-area-legend text-xs" aria-hidden="true">
+              {['4.5rem', '5.5rem', '4rem'].map((labelWidth, index) => (
+                <div key={index}>
+                  <dt className="flex items-center gap-1.5">
+                    <Skeleton rounded="full" className="size-1.5 shrink-0" />
+                    <Skeleton className="h-3" style={{ width: labelWidth }} />
+                  </dt>
+                  <dd className="flex justify-end">
+                    <Skeleton className="h-3 w-12" />
+                  </dd>
+                </div>
+              ))}
+            </dl>
           ) : (
             <CardState state={state} label="harvested area" onRetry={onRetry}>
-              No harvested area logged for these filters.
+              {emptyMessage || 'No harvested area logged for these filters.'}
             </CardState>
           )}
         </div>
@@ -590,10 +641,45 @@ function HarvestAreaCards({ area, pacing, percentLabel, state, onRetry, children
   );
 }
 
+function getUserDisplayName(user) {
+  const meta = user?.user_metadata;
+  const raw = meta?.full_name || meta?.display_name || meta?.name || '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function getTimeOfDayGreeting(date = new Date()) {
+  const hour = date.getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function buildGreetingHeadline(date, displayName) {
+  return `${getTimeOfDayGreeting(date)}${displayName ? `, ${displayName}` : ''}. ${GREETING_DATE_FORMAT.format(date)}`;
+}
+
+const AnalyticsGreetingLine = React.memo(function AnalyticsGreetingLine({ user }) {
+  const displayName = getUserDisplayName(user);
+  const [headline, setHeadline] = useState(() => buildGreetingHeadline(new Date(), displayName));
+
+  useEffect(() => {
+    setHeadline(buildGreetingHeadline(new Date(), displayName));
+    const timer = setInterval(() => {
+      const next = buildGreetingHeadline(new Date(), displayName);
+      setHeadline((prev) => (prev === next ? prev : next));
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [displayName]);
+
+  return <p className="planter-analytics-greeting-line">{headline}</p>;
+});
+
 export default React.memo(function PlanterAnalytics({
   lots: scopedLots,
+  user = null,
   city,
   association,
+  hasTableSearchOrStatus = false,
   isLoading,
   loadError,
   chartLoadError,
@@ -602,6 +688,8 @@ export default React.memo(function PlanterAnalytics({
   onSelectLot,
   scrollContainerRef,
   preserveMobileScroll = false,
+  liveStatus = 'offline',
+  onRetryLive,
 }) {
   const [rankMetric, setRankMetric] = useState('totalHa');
   const [sort, setSort] = useState('name');
@@ -649,6 +737,7 @@ export default React.memo(function PlanterAnalytics({
   );
   const groups = useMemo(() => groupLotsByPlanter(displayedLots), [displayedLots]);
   const harvestArea = useMemo(() => summarizeKnownHarvestArea(displayedLots), [displayedLots]);
+  const statusCounts = useMemo(() => summarizeSeasonStatusCounts(displayedLots), [displayedLots]);
   const pacing = useMemo(
     () => getHarvestSeasonPacing(displayedLots, harvestArea.remainingHa, new Date(harvestDay)),
     [displayedLots, harvestArea.remainingHa, harvestDay]
@@ -669,10 +758,14 @@ export default React.memo(function PlanterAnalytics({
   );
   const metric = METRICS.find(({ key }) => key === rankMetric);
   const hasLots = displayedLots.length > 0;
+  const hasActiveFilters = Boolean(city || association || hasTableSearchOrStatus);
+  const emptyLotsText = hasActiveFilters ? 'No planter lots match these filters.' : 'No lots yet';
   const hasLoadError = Boolean(loadError || chartLoadError);
   const retry = onRetry ?? onRefresh;
-  const state = hasLots ? 'ready' : hasLoadError ? 'error' : isLoading ? 'loading' : 'empty';
-  const chartState = hasLoadError ? 'error' : isLoading ? 'loading' : 'ready';
+  const isInitialLoading = isLoading && !hasLots && !hasLoadError;
+  const showSkeleton = useDelayedSkeleton(isInitialLoading);
+  const state = showSkeleton ? 'loading' : hasLots ? 'ready' : hasLoadError ? 'error' : isInitialLoading ? 'pending' : 'empty';
+  const chartState = hasLoadError ? 'error' : showSkeleton ? 'loading' : isInitialLoading ? 'pending' : 'ready';
   const directoryCount = `Showing ${Math.min(limit, directory.length)} of ${directory.length} matching planters`;
   const rangeEnd = Date.parse(harvestDay);
   const rangeLabel = Number.isFinite(rangeEnd)
@@ -695,6 +788,33 @@ export default React.memo(function PlanterAnalytics({
     harvestedPercent: harvestArea.totalHa > 0 ? 'Share of known field area cut' : 'No known field area',
   };
 
+  const seasonSummaryParts = useMemo(() => {
+    if (!hasLots) return [];
+    const formatLotCount = (count) => `${NUMBER_FORMAT.format(count)} ${count === 1 ? 'lot' : 'lots'}`;
+    const parts = [
+      harvestArea.totalHa > 0
+        ? `${harvestedPercentLabel} harvested`
+        : `${formatLotCount(statusCounts.totalLots)} tracked`,
+    ];
+    if (statusCounts.partiallyHarvested > 0) {
+      parts.push(`${formatLotCount(statusCounts.partiallyHarvested)} partially harvested`);
+    }
+    if (statusCounts.harvestDue > 0) {
+      parts.push(`${formatLotCount(statusCounts.harvestDue)} harvest due in ≤7 days`);
+    }
+    if (statusCounts.upcoming > 0 && parts.length < 3) {
+      parts.push(`${formatLotCount(statusCounts.upcoming)} upcoming (8–30d)`);
+    }
+    if (parts.length === 1) {
+      parts.push(
+        statusCounts.fullyHarvested > 0 && statusCounts.fullyHarvested === statusCounts.totalLots
+          ? 'All lots harvested'
+          : 'No lots due in the next 30 days'
+      );
+    }
+    return parts;
+  }, [hasLots, harvestArea.totalHa, harvestedPercentLabel, statusCounts]);
+
   return (
     <main className="analytics-root relative flex min-h-0 flex-1 flex-col">
       <h1 className="sr-only">Planter analytics</h1>
@@ -704,17 +824,46 @@ export default React.memo(function PlanterAnalytics({
           <div role="status" aria-live="polite" className="sr-only">
             {loadError ? (hasLots ? 'Couldn’t refresh planter lots. Showing available figures.' : 'Couldn’t load planter lots.')
               : isLoading ? (hasLots ? 'Refreshing planter lots…' : 'Loading planter lots…')
-              : !hasLots ? 'No planter lots match these filters.' : ''}
+              : !hasLots ? emptyLotsText : ''}
           </div>
           <div className="planter-analytics-data" data-refreshing={isLoading && hasLots ? '' : undefined}
             data-show-directory={showDirectory || undefined} aria-busy={isLoading}>
+            <section className="planter-analytics-greeting" aria-label="Daily season summary">
+              <AnalyticsGreetingLine user={user} />
+              {state === 'loading' ? (
+                <div className="planter-analytics-greeting-summary" role="status" aria-label="Loading season summary">
+                  <span className="sr-only">Loading season summary…</span>
+                  <Skeleton className="h-4 w-72 max-w-full" rounded="full" />
+                </div>
+              ) : state === 'pending' ? (
+                <div className="planter-analytics-greeting-summary" role="status">
+                  <span className="sr-only">Loading season summary…</span>
+                </div>
+              ) : state === 'error' ? (
+                <div className="planter-analytics-greeting-summary flex flex-wrap items-center gap-2" role="alert">
+                  <span className="planter-analytics-muted">Couldn’t load season summary.</span>
+                  {retry && <RetryButton onRetry={retry} />}
+                </div>
+              ) : state === 'empty' ? (
+                <p className="planter-analytics-greeting-summary planter-analytics-muted">
+                  {hasActiveFilters ? emptyLotsText : 'No lots yet — register a lot or draw one on the map to start tracking the season.'}
+                </p>
+              ) : (
+                <p className="planter-analytics-greeting-summary planter-analytics-muted tabular-nums">
+                  {seasonSummaryParts.join(' · ')}
+                </p>
+              )}
+            </section>
             <header className="planter-analytics-overview-header flex min-w-0 flex-wrap items-baseline justify-between gap-4 pb-1">
               <h2 id="analytics-overview-title" className="planter-analytics-display">Harvest overview</h2>
               <div className="planter-analytics-overview-actions flex flex-wrap items-center gap-3">
-                <p className="planter-analytics-range-meta grid text-right text-xs leading-tight tabular-nums">
-                  {rangeLabel && <span className="font-semibold">{rangeLabel}</span>}
-                  {updatedAt && <span className="planter-analytics-muted">Updated {UPDATED_TIME_FORMAT.format(updatedAt)}</span>}
-                </p>
+                <div className="flex items-center gap-2.5">
+                  <LiveStatusPill status={liveStatus} onRetry={onRetryLive || onRetry} />
+                  <p className="planter-analytics-range-meta grid text-right text-xs leading-tight tabular-nums">
+                    {rangeLabel && <span className="font-semibold">{rangeLabel}</span>}
+                    {updatedAt && <span className="planter-analytics-muted">Updated {UPDATED_TIME_FORMAT.format(updatedAt)}</span>}
+                  </p>
+                </div>
                 <HarvestChartRange range={chartRange} onRangeChange={setChartRange} disabled={chartState !== 'ready'} />
                 <button type="button" className={CONTROL + ' planter-analytics-directory-toggle hidden'}
                   aria-controls={directoryId + '-panel'} aria-pressed={showDirectory}
@@ -731,7 +880,7 @@ export default React.memo(function PlanterAnalytics({
                   const isPercent = item.key === 'harvestedPercent';
                   const unit = isPercent ? '%' : item.key === 'lkgTc' ? 'LKG/TC' : item.unit;
                   const value = !hasLots ? '—' : isPercent ? harvestedPercentLabel.replace(/%$/, '') : formatMetric(metricValue, { decimals: item.decimals });
-                  const caption = hasLots ? notes[item.key] : state === 'loading' ? 'Loading figures…' : state === 'error' ? 'Couldn’t load figures.' : 'No figures available for these lots.';
+                  const caption = hasLots ? notes[item.key] : state === 'loading' || state === 'pending' ? 'Loading figures…' : state === 'error' ? 'Couldn’t load figures.' : emptyLotsText;
                   const captionId = directoryId + '-' + item.key + '-caption';
                   return (
                     <div key={item.key} className={PANEL + ' planter-analytics-kpi grid gap-2 p-6'}>
@@ -749,7 +898,7 @@ export default React.memo(function PlanterAnalytics({
                       </dt>
                       <dd className="self-end tabular-nums">
                         <span className="planter-analytics-kpi-value font-medium">
-                          {state === 'loading' ? <span aria-hidden="true" className="planter-analytics-kpi-skeleton planter-analytics-track motion-safe:animate-pulse" /> : (
+                          {state === 'loading' ? <Skeleton className="planter-analytics-kpi-skeleton" /> : (
                             <>
                               <span>{value}</span>
                               {unit && value !== '—' && <span className="planter-analytics-kpi-unit">{isPercent ? '' : ' '}{unit}</span>}
@@ -760,7 +909,7 @@ export default React.memo(function PlanterAnalytics({
                       <dd className="planter-analytics-kpi-meta tabular-nums">
                         {state === 'loading' && (
                           <span className="flex items-center gap-2">
-                            <span aria-hidden="true" className="inline-block h-2 w-24 rounded-full planter-analytics-track motion-safe:animate-pulse" />
+                            <Skeleton className="h-2.5 w-28" rounded="full" />
                             <span className="sr-only">{caption}</span>
                           </span>
                         )}
@@ -785,7 +934,7 @@ export default React.memo(function PlanterAnalytics({
                   );
                 })}
               </dl>
-                <HarvestAreaCards area={harvestArea} pacing={pacing} percentLabel={harvestedPercentLabel} state={state} onRetry={retry}>
+                <HarvestAreaCards area={harvestArea} pacing={pacing} percentLabel={harvestedPercentLabel} state={state} onRetry={retry} emptyMessage={!hasActiveFilters ? 'No lots yet' : undefined}>
                   <LoggedHarvestChart title={chartMetric === 'hectares' ? 'Logged hectares' : 'Logged net cane'}
                     series={loggedDays} field={chartMetric} unit={chartMetric === 'hectares' ? 'ha' : 'MT'}
                     range={chartRange} state={chartState} today={Date.parse(harvestDay)} onRetry={retry}
@@ -812,19 +961,45 @@ export default React.memo(function PlanterAnalytics({
                       </div>
                     </header>
                     <div className={'planter-analytics-ranking-body ' + FOCUS} tabIndex={0} role="region" aria-label="Scrollable rankings">
-                      <RankingBars
-                        id={rankingListId}
-                        items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : visiblePlanterRanks.map(group => ({
-                          key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric],
-                        }))}
-                        metric={showAssociations ? METRICS[2] : metric}
-                      />
-                      {!(showAssociations ? hasLots : ranking.length) && (
-                        <div className="planter-analytics-ranking-empty">
-                          <CardState state={state} label={showAssociations ? 'association rankings' : 'planter rankings'} onRetry={retry}>
-                            {showAssociations ? 'No association rankings available for these filters.' : 'No figures available for this metric.'}
-                          </CardState>
-                        </div>
+                      {state === 'loading' ? (
+                        <ol id={rankingListId} className="planter-analytics-ranking-slots" role="status" aria-label="Loading rankings">
+                          {[
+                            { name: '74%', bar: '100%' },
+                            { name: '62%', bar: '82%' },
+                            { name: '56%', bar: '68%' },
+                            { name: '68%', bar: '55%' },
+                            { name: '50%', bar: '42%' },
+                            { name: '60%', bar: '30%' },
+                          ].map((row, idx) => (
+                            <li key={idx}>
+                              <div className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 text-xs">
+                                <Skeleton className="h-3 w-3" rounded="sm" />
+                                <Skeleton className="h-3.5" style={{ width: row.name }} />
+                                <Skeleton className="h-3.5 w-12" />
+                              </div>
+                              <div aria-hidden="true" className="ml-7 mt-1.5 h-1.5 overflow-hidden rounded-full planter-analytics-track">
+                                <Skeleton className="h-full" rounded="full" style={{ width: row.bar }} />
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <>
+                          <RankingBars
+                            id={rankingListId}
+                            items={showAssociations ? (hasLots ? ASSOCIATION_SAMPLE : []) : visiblePlanterRanks.map(group => ({
+                              key: group.key, name: displayPlanterName(group.planter), value: group[rankMetric],
+                            }))}
+                            metric={showAssociations ? METRICS[2] : metric}
+                          />
+                          {!(showAssociations ? hasLots : ranking.length) && (
+                            <div className="planter-analytics-ranking-empty">
+                              <CardState state={state} label={showAssociations ? 'association rankings' : 'planter rankings'} onRetry={retry}>
+                                {!hasLots ? emptyLotsText : showAssociations ? 'No association rankings available for these filters.' : 'No figures available for this metric.'}
+                              </CardState>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                     {!showAssociations && ranking.length > RANKING_LIMIT && (

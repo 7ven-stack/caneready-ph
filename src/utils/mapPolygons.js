@@ -1,5 +1,17 @@
 import L from 'leaflet';
 
+/**
+ * Display-only tolerance (screen px) for Leaflet's built-in L.LineUtil.simplify, which
+ * L.Polygon applies to projected points ([lat, lng] -> pixel) on every render and
+ * which never touches the stored geometry. Leaflet's default (1) is kept at zoom >= 13
+ * so normal-zoom rendering is unchanged. Buckets span 2 zoom levels.
+ */
+export function lowZoomSmoothFactor(zoom) {
+  if (!Number.isFinite(zoom) || zoom >= 13) return 1;
+  if (zoom >= 11) return 2;
+  return 3;
+}
+
 function hashRingSample(ring) {
   if (!Array.isArray(ring) || ring.length === 0) return '0';
   const len = ring.length;
@@ -62,6 +74,7 @@ export function reconcileLotPolygons({
   onPolygonMouseOver,
   onPolygonMouseOut,
   onPolygonClick,
+  zoom,
 }) {
   const nextIds = new Set();
 
@@ -110,7 +123,11 @@ export function reconcileLotPolygons({
 
     // New polygon: attach stable handlers that look up the latest lot from layerMap.
     const bounds = getRingsBounds(rings);
-    const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), style);
+    // Display-only simplification: stored rings/holes stay full resolution.
+    const polygon = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), {
+      ...style,
+      smoothFactor: lowZoomSmoothFactor(zoom),
+    });
 
     polygon.on('mouseover', (event) => {
       const current = layerMap.get(lotId)?.lot;

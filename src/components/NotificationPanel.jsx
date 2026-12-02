@@ -13,28 +13,29 @@ import {
   X,
 } from 'lucide-react';
 import { NOTIFICATION_SECTIONS } from '../utils/notificationState.js';
+import { getStatusColors } from '../utils/statusColors.js';
 
 const PAGE_SIZE = 20;
+
+const DUE_STATUS_COLORS = getStatusColors('Harvest Due');
+const UPCOMING_STATUS_COLORS = getStatusColors('Upcoming');
 
 const URGENCY_STYLES = {
   overdue: {
     icon: AlertCircle,
-    badgeClass:
-      'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25',
-    timeClass: 'text-rose-700 dark:text-rose-300',
+    badgeClass: DUE_STATUS_COLORS.badge,
+    timeClass: DUE_STATUS_COLORS.text,
     label: 'Overdue',
   },
   due: {
     icon: Clock,
-    badgeClass:
-      'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25',
-    timeClass: 'text-amber-800 dark:text-amber-300',
+    badgeClass: DUE_STATUS_COLORS.badge,
+    timeClass: DUE_STATUS_COLORS.text,
     label: 'Due soon',
   },
   upcoming: {
     icon: Calendar,
-    badgeClass:
-      'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
+    badgeClass: UPCOMING_STATUS_COLORS.badge,
     timeClass: 'text-[var(--harvest-muted)]',
     label: 'Upcoming',
   },
@@ -252,6 +253,12 @@ export default function NotificationPanel({
                       : 'text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
                   }
                 >
+                  {tab.id === 'DUE' && (
+                    <span
+                      aria-hidden="true"
+                      className={'h-2 w-2 shrink-0 rounded-full ' + DUE_STATUS_COLORS.dot}
+                    />
+                  )}
                   <span>{tab.label}</span>
                   <span className="font-mono text-[10px] opacity-75 tabular-nums">
                     {tab.count}
@@ -330,6 +337,7 @@ export default function NotificationPanel({
                     {section.entries.map((item) => {
                       const lot = item.lot;
                       const style = URGENCY_STYLES[item.urgency] || URGENCY_STYLES.upcoming;
+                      const lotColors = getStatusColors(lot.status);
                       const UrgencyIcon = style.icon;
                       const isMenuOpen = openMenuKey === item.key;
 
@@ -358,7 +366,7 @@ export default function NotificationPanel({
                               aria-label={style.label}
                               className={
                                 'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ' +
-                                style.badgeClass
+                                lotColors.badge
                               }
                             >
                               <UrgencyIcon className="w-4 h-4" aria-hidden="true" />

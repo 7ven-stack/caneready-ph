@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ChevronsUpDown,
   Compass,
   Copy,
@@ -47,12 +48,12 @@ import {
   calculatePolygonAreaHa,
   sumParcelAreaHa,
   computeCentroidLatLng,
-  getStatusStyles,
   pointInRing,
   PLANTER_ASSOCIATIONS,
   getHarvestPlanSummary,
   getHarvestDay,
 } from '../utils/caneCalculations';
+import { STATUS_LEGEND_ITEMS, getStatusColors, getUnifiedStatusKey } from '../utils/statusColors.js';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
@@ -60,11 +61,10 @@ import { downloadKml } from '../utils/kmlExporter.js';
 import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
-import YieldHeatmapControls, { YieldDetails } from './YieldHeatmapControls.jsx';
 import TodaysMappingPanel from './TodaysMappingPanel.jsx';
+import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 import { IconButton, ButtonGroup, Tooltip } from './IconButton.jsx';
 import { getTodaysMapping } from '../utils/todaysMapping.js';
-import { YIELD_CLASSES, aggregateYield, classifyYield } from '../utils/harvestYield.js';
 import { initMapPerfObserver, markMapGestureEnd, recordLabelBuild, recordPolygonBuild } from '../utils/mapPerf.js';
 import {
   LABEL_REFRESH_DEBOUNCE_MS,
@@ -72,7 +72,7 @@ import {
   buildKmlLabelModel,
   createLabelReconciler,
 } from '../utils/mapLabels.js';
-import { reconcileLotPolygons } from '../utils/mapPolygons.js';
+import { lowZoomSmoothFactor, reconcileLotPolygons } from '../utils/mapPolygons.js';
 
 if (typeof window !== 'undefined' && L && L.Map && !L.Map.__canereadyHooked) {
   L.Map.__canereadyHooked = true;
@@ -197,6 +197,7 @@ const ENABLE_LOW_RES_BACKDROP = true;
 const BASEMAPS = {
   googleHybrid: {
     name: 'Google Earth',
+    tone: 'dark',
     url: 'https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
     subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
     attribution: 'Imagery &copy; Google Earth',
@@ -205,6 +206,7 @@ const BASEMAPS = {
   },
   esriWorld: {
     name: 'Esri World Imagery',
+    tone: 'dark',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     overlayUrl:
       'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
@@ -214,6 +216,7 @@ const BASEMAPS = {
   },
   googleSat: {
     name: 'Clean Sat',
+    tone: 'dark',
     url: 'https://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
     subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
     attribution: 'Imagery &copy; Google Satellite',
@@ -221,6 +224,19 @@ const BASEMAPS = {
     maxZoom: 22,
   },
 };
+
+const ZOOM_MARKER_THRESHOLD = 13;
+const ZOOM_DETAIL_THRESHOLD = 17;
+
+function resolveMapHaloColor(basemapKey) {
+  const isLightBasemap = BASEMAPS[basemapKey]?.tone === 'light';
+  const token = isLightBasemap ? '--cr-map-halo-on-light' : '--cr-map-halo-on-dark';
+  if (typeof window !== 'undefined' && document.documentElement) {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    if (val) return val;
+  }
+  return isLightBasemap ? 'rgba(15, 23, 42, 0.72)' : 'rgba(248, 250, 252, 0.88)';
+}
 
 const POPUP_BTN_BASE =
   'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-40';
@@ -538,43 +554,100 @@ function ringCentroid(ring) {
 }
 
 function getLotStyle(lot, sel) {
-  const base = getStatusStyles(lot.status);
-  const yieldClass = sel.yieldResults ? classifyYield(sel.yieldResults.get(lot.id)?.tcPerHa) : null;
-  const yieldColor = yieldClass ? YIELD_CLASSES[yieldClass].color : null;
+  const statusMap = getStatusColors(lot.status).map;
   const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet.has(lot.id));
   const isMultiSel = Boolean(sel.multiLotSet && sel.multiLotSet.has(lot.id));
   const isPopupSel = Boolean(sel.mapMode === 'view' && sel.popupId === lot.id);
+  const isTreeHovered = Boolean(sel.treeHoveredSet && sel.treeHoveredSet.has(lot.id));
+  const isPulsed = Boolean(sel.pulsedSet && sel.pulsedSet.has(lot.id));
+  const isHighZoom = Boolean(sel.isHighZoom);
   const selected = isMergeSel || isMultiSel || isPopupSel;
+  const highlighted = selected || isTreeHovered || isPulsed;
   return {
     selected,
+    highlighted,
     style: {
       color: isMergeSel
         ? '#7c3aed'
         : isMultiSel
         ? '#f43f5e'
-        : selected
+        : isPulsed || isTreeHovered || selected
         ? '#ffffff'
-        : yieldColor ?? base.polygonStroke,
-      weight: isMergeSel || isMultiSel ? 3.5 : selected ? 3 : 1.8,
+        : statusMap.stroke,
+      weight: highlighted ? 2.5 : isHighZoom ? 1.25 : 1.5,
       fillColor: isMergeSel
         ? '#8b5cf6'
         : isMultiSel
         ? '#fb7185'
-        : yieldColor ?? base.polygonFill,
+        : statusMap.fill,
       fillOpacity:
         sel.mapMode !== 'view'
           ? 0.25
           : isMultiSel
-          ? 0.62
-          : yieldClass === 'noData'
-          ? (selected ? 0.32 : 0.18)
+          ? 0.56
+          : isPulsed
+          ? 0.64
+          : isTreeHovered
+          ? 0.52
           : selected
-          ? 0.68
-          : 0.44,
+          ? 0.55
+          : 0.35,
       smoothFactor: 1.2,
-      stripedProgress: (yieldClass || (Array.isArray(lot.harvestEntries) && lot.harvestEntries.some((e) => Array.isArray(e.coordinates) && e.coordinates.length >= 3))) ? 0 : (Number(lot.harvestProgress) > 0 && Number(lot.harvestProgress) < 100 ? Number(lot.harvestProgress) : 0),
+      stripedProgress: (Array.isArray(lot.harvestEntries) && lot.harvestEntries.some((e) => Array.isArray(e.coordinates) && e.coordinates.length >= 3)) ? 0 : (Number(lot.harvestProgress) > 0 && Number(lot.harvestProgress) < 100 ? Number(lot.harvestProgress) : 0),
     },
   };
+}
+
+function getHaloStyle(haloColor, highlighted, isHighZoom) {
+  return {
+    color: haloColor,
+    weight: highlighted ? (isHighZoom ? 4.0 : 4.5) : isHighZoom ? 2.5 : 3.5,
+    opacity: highlighted ? 0.72 : 0.6,
+    fill: false,
+    fillOpacity: 0,
+  };
+}
+
+function haloStyleKey(style) {
+  return `${style.color}|${style.weight}|${style.opacity}`;
+}
+
+function getCentroidMarkerStyle(lotStyle, highlighted) {
+  return {
+    radius: highlighted ? 7.5 : 5.5,
+    fillColor: lotStyle.fillColor,
+    color: '#ffffff',
+    weight: highlighted ? 2.5 : 1.75,
+    opacity: 0.96,
+    fillOpacity: highlighted ? 1 : 0.92,
+  };
+}
+
+function centroidMarkerStyleKey(style) {
+  return `${style.radius}|${style.fillColor}|${style.color}|${style.weight}|${style.fillOpacity}`;
+}
+
+/**
+ * Compute and cache a lot's centroid in Leaflet [lat, lng] coordinates without mutating lot data.
+ * GeoJSON uses [lng, lat]; getLotRings returns Leaflet [lat, lng] rings converted at load time.
+ */
+function getCachedLotCentroid(lot, rings, geomKey, cacheMap) {
+  const cacheKey = `${lot.id}|${geomKey}`;
+  const cached = cacheMap.get(cacheKey);
+  if (cached) return cached;
+
+  let latLng = null;
+  if (Array.isArray(rings) && rings.length > 0 && Array.isArray(rings[0]) && rings[0].length >= 3) {
+    const c = computeCentroidLatLng({ coordinates: rings[0] });
+    if (c && Number.isFinite(c.latitude) && Number.isFinite(c.longitude)) {
+      latLng = [c.latitude, c.longitude];
+    }
+  }
+  if (!latLng && Number.isFinite(Number(lot.latitude)) && Number.isFinite(Number(lot.longitude))) {
+    latLng = [Number(lot.latitude), Number(lot.longitude)];
+  }
+  if (latLng) cacheMap.set(cacheKey, latLng);
+  return latLng;
 }
 
 function styleKey(style) {
@@ -1134,12 +1207,21 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
   openFolders,
   onToggleFolder,
   onToggleAllFolders,
+  onFolderFocus,
   onLotClick,
+  onLotHover,
+  onFolderHover,
   onToggleHideLot,
   onToggleHideLotFolder,
   getPhotosForLot,
+  isLoading = false,
+  loadError = false,
+  onRetry,
+  hasSearchFilter = false,
 }) {
   const folderEntries = Object.entries(groups);
+  const isTreeLoading = isLoading && totalLotsCount === 0;
+  const showTreeSkeleton = useDelayedSkeleton(isTreeLoading);
   const RowName = isPhone ? 'button' : 'div';
   const allExpanded = folderEntries.every(
     ([name]) => openFolders[`lot:${name}`] !== false
@@ -1160,7 +1242,14 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
   return (
     <div className="pt-1">
       <div className="px-3 py-1.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-        <span>Registered Planter Lots ({totalLotsCount})</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span>Registered Planter Lots</span>
+          {showTreeSkeleton ? (
+            <Skeleton className="h-3 w-6" rounded="sm" />
+          ) : isTreeLoading ? null : (
+            <span>({totalLotsCount})</span>
+          )}
+        </span>
         {folderEntries.length > 1 && onToggleAllFolders && (
           <button
             type="button"
@@ -1174,6 +1263,60 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
         )}
       </div>
 
+      {showTreeSkeleton ? (
+        <div role="status" aria-label="Loading planter lots" aria-busy="true" className="py-1">
+          <span className="sr-only">Loading planter lots…</span>
+          {[
+            { folderW: '52%', rows: ['64%', '54%', '70%', '48%'] },
+            { folderW: '44%', rows: ['58%', '66%', '50%'] },
+          ].map((group, gIdx) => (
+            <div key={gIdx} className="mt-1">
+              <div className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2">
+                <Skeleton className="size-3.5 shrink-0" rounded="sm" />
+                <Skeleton className="size-4 shrink-0" rounded="sm" />
+                <Skeleton className="h-3.5" style={{ width: group.folderW }} />
+                <Skeleton className="ml-auto h-3 w-6 shrink-0" rounded="full" />
+              </div>
+              <div className="space-y-0.5">
+                {group.rows.map((rowW, rIdx) => (
+                  <div key={rIdx} className="cane-map-tree-row pl-8 pr-3 py-1.5 flex items-center gap-2">
+                    <Skeleton rounded="full" className="size-2.5 shrink-0" />
+                    <Skeleton className="h-3" style={{ width: rowW }} />
+                    <Skeleton className="ml-auto h-3 w-11 shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : isTreeLoading ? (
+        <div role="status" aria-busy="true" className="min-h-[240px]">
+          <span className="sr-only">Loading planter lots…</span>
+        </div>
+      ) : loadError && totalLotsCount === 0 ? (
+        <div role="alert" className="px-3 py-6 text-center space-y-2">
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+            Couldn’t load planter lots
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Check your connection and try again.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-1 inline-flex min-h-8 items-center justify-center rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      ) : folderEntries.length === 0 ? (
+        <p className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+          {totalLotsCount === 0 ? 'No lots yet' : hasSearchFilter ? 'No matching lots.' : 'No lots yet'}
+        </p>
+      ) : null}
+
       {folderEntries.map(([folderName, groupLots]) => {
         const fKey = `lot:${folderName}`;
         const expanded =
@@ -1183,10 +1326,17 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
 
         return (
           <div key={fKey} className="mt-0.5">
-            <div className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800/80 font-bold text-slate-800 dark:text-slate-100 text-left group">
+            <div
+              onMouseEnter={() => onFolderHover?.(groupLots)}
+              onMouseLeave={() => onLotHover?.(null)}
+              className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800/80 font-bold text-slate-800 dark:text-slate-100 text-left group"
+            >
               <button
                 type="button"
-                onClick={() => onToggleFolder(fKey, expanded)}
+                onClick={() => {
+                  onToggleFolder(fKey, expanded);
+                  onFolderFocus?.(groupLots);
+                }}
                 className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
               >
                 {expanded ? (
@@ -1242,12 +1392,14 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                   const isSel = isMergeMode
                     ? mergeSet.has(lot.id)
                     : isMulti || activePopupLotId === lot.id;
-                  const st = getStatusStyles(lot.status);
+                  const mapPalette = getStatusColors(lot.status).map;
                   const treePhotos = getPhotosForLot ? getPhotosForLot(lot) : null;
 
                   return (
                     <div
                       key={lot.id}
+                      onMouseEnter={() => onLotHover?.(lot.id)}
+                      onMouseLeave={() => onLotHover?.(null)}
                       onMouseDown={(e) => {
                         if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault();
                       }}
@@ -1276,7 +1428,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                               ? '#64748b'
                               : isSel
                               ? '#ffffff'
-                              : st.polygonFill
+                              : mapPalette.fill
                           }
                         />
                         <span
@@ -1360,7 +1512,7 @@ export default React.memo(function ParcelMapView({
   onPopupLotChange,
   isMergeMode = false,
   isSplittingPlot = false,
-  onRefreshYield,
+  isCuttingHole = false,
   mergeSelectedIds = [],
   onToggleMergeMode,
   onUpdateLotBoundary,
@@ -1377,6 +1529,11 @@ export default React.memo(function ParcelMapView({
   drivePhotos = null,
   onOpenDrivePhotos,
   locateLotRequest = null,
+  newlyRegisteredLot = null,
+  subscribeRemoteFlash,
+  isLoadingLots = false,
+  loadError = false,
+  onRetryLoad,
 }) {
   const [storageScope] = useState(getLotStorageScope);
   // On phones and small tablets the list panel starts closed so the map is visible
@@ -1513,8 +1670,59 @@ export default React.memo(function ParcelMapView({
   const [coordError, setCoordError] = useState('');
   const [searchedPin, setSearchedPin] = useState(null);
   const [isSearchPopupOpen, setIsSearchPopupOpen] = useState(false);
+  const [copiedSearchPin, setCopiedSearchPin] = useState(false);
   const searchAnchorRef = useRef(null);
   const searchPopupRef = useRef(null);
+  const searchChipRef = useRef(null);
+  const searchCopyTimerRef = useRef(null);
+
+  const clearSearchPin = useCallback(() => {
+    setSearchedPin(null);
+    setIsSearchPopupOpen(false);
+    setCopiedSearchPin(false);
+    setCoordError('');
+    if (searchCopyTimerRef.current) {
+      clearTimeout(searchCopyTimerRef.current);
+      searchCopyTimerRef.current = null;
+    }
+  }, []);
+
+  const handleCopySearchCoords = useCallback(async () => {
+    const text = searchedPin?.coordDisplay || '';
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        document.body.removeChild(area);
+      }
+      setCopiedSearchPin(true);
+      if (searchCopyTimerRef.current) clearTimeout(searchCopyTimerRef.current);
+      searchCopyTimerRef.current = setTimeout(() => {
+        searchCopyTimerRef.current = null;
+        setCopiedSearchPin(false);
+      }, 1600);
+    } catch {
+      // Clipboard blocked in restricted contexts; ignore silently.
+    }
+  }, [searchedPin]);
+
+  useEffect(() => {
+    return () => {
+      if (searchCopyTimerRef.current) {
+        clearTimeout(searchCopyTimerRef.current);
+        searchCopyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [activePopupLotId, setActivePopupLotId] = useState(null);
   const [expandedMobileLotId, setExpandedMobileLotId] = useState(null);
@@ -1545,9 +1753,6 @@ export default React.memo(function ParcelMapView({
   const [basemapKey, setBasemapKey] = useState('googleSat');
 
   const [mapMode, setMapMode] = useState('view');
-  const [isYieldEnabled, setIsYieldEnabled] = useState(false);
-  const [yieldStatus, setYieldStatus] = useState('');
-  const [yieldHover, setYieldHover] = useState(null);
   const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
   const [mappingHighlight, setMappingHighlight] = useState(null);
   const todayMappingButtonRef = useRef(null);
@@ -1576,7 +1781,6 @@ export default React.memo(function ParcelMapView({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isLayersPopoverOpen]);
-  const yieldRequest = useRef(0);
   const canUseReportTool = isActive && canExportMapReport && !isMergeMode && !isSplittingPlot && mapMode === 'view';
   const isPickingReportPlots = isReportSelectionMode && canUseReportTool;
   reportSelectionModeRef.current = isPickingReportPlots;
@@ -1603,11 +1807,15 @@ export default React.memo(function ParcelMapView({
   const mapContainerRef = useRef(null);
   const compassBtnRef = useRef(null);
   const popupCardRef = useRef(null);
+  const [isLegendOpen, setIsLegendOpen] = useState(false);
   const mapInstanceRef = useRef(null);
   const backdropTileLayerRef = useRef(null);
   const tileLayerRef = useRef(null);
   const labelOverlayRef = useRef(null);
+  const haloGroupRef = useRef(null);
   const polygonsGroupRef = useRef(null);
+  const centroidMarkersGroupRef = useRef(null);
+  const lowZoomActiveGroupRef = useRef(null);
   const kmlGroupRef = useRef(null);
   const screenLabelsRef = useRef(null);
   const searchPinGroupRef = useRef(null);
@@ -1616,11 +1824,27 @@ export default React.memo(function ParcelMapView({
 
   // Persistent layer & label registries
   const lotLayersRef = useRef(new Map());
+  const haloLayersRef = useRef(new Map());
+  const centroidMarkersRef = useRef(new Map());
+  const centroidCacheRef = useRef(new Map());
   const kmlLayersRef = useRef(new Map());
   const activeLabelsRef = useRef(new Map());
   const lotLabelCacheRef = useRef(new Map());
   const labelReconcilerRef = useRef(null);
   const hoveredLotIdRef = useRef(null);
+  const treeHoveredLotIdsRef = useRef(null);
+  const pulsedLotIdsRef = useRef(null);
+  const pulseTimerRef = useRef(0);
+  const haloColorRef = useRef(resolveMapHaloColor('googleSat'));
+  const hasFittedRef = useRef(false);
+  const prevSidebarFilterRef = useRef('');
+  const lotsRef = useRef(lots);
+  lotsRef.current = lots;
+  const visibleFilteredLotsRef = useRef([]);
+  const visibleFilteredKmlsRef = useRef([]);
+  const restyleLotsRef = useRef(null);
+  const isHighZoomRef = useRef(false);
+  const syncLowZoomActivePolygonsRef = useRef(null);
   const labelItemsRef = useRef({ lots: [], kml: [] });
   const labelTimerRef = useRef(0);
   const labelZoomTargetRef = useRef(null);
@@ -1793,38 +2017,104 @@ export default React.memo(function ParcelMapView({
     []
   );
 
-  // The search popup stays in the viewport so it can flip and clamp to its edges.
+  const isMapToolActive =
+    mapMode === 'draw' ||
+    mapMode === 'edit' ||
+    isSplittingPlot ||
+    isCuttingHole ||
+    isMergeMode;
+
+  useEffect(() => {
+    if (isMapToolActive && isSearchPopupOpen) {
+      setIsSearchPopupOpen(false);
+    }
+  }, [isMapToolActive, isSearchPopupOpen]);
+
+  useEffect(() => {
+    if (!isActive || !searchedPin) return undefined;
+    const handleEscapePin = (event) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('dialog[open], [aria-modal="true"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      clearSearchPin();
+    };
+    window.addEventListener('keydown', handleEscapePin);
+    return () => window.removeEventListener('keydown', handleEscapePin);
+  }, [isActive, searchedPin, clearSearchPin]);
+
+  // Keep both the compact search label chip and the open pin info card clamped inside the visible
+  // map bounds so they never collide with the sidebar, toolbar, legend, or viewport edges.
   const syncSearchPopupPosition = useCallback(() => {
     const vp = mapViewportRef.current;
     const popup = searchPopupRef.current;
-    if (!vp || !popup) return;
+    const chip = searchChipRef.current;
+    if (!vp || (!popup && !chip)) return;
 
     const vpRect = vp.getBoundingClientRect();
     const pin = searchAnchorRef.current?.getElement()?.getBoundingClientRect();
-    let popupPosition = null;
-    if (pin) {
-      const x = (pin.left + pin.right) / 2 - vpRect.left;
-      const y = (pin.top + pin.bottom) / 2 - vpRect.top;
-      if (x >= 0 && x <= vpRect.width && y >= 0 && y <= vpRect.height) {
-        const halfWidth = popup.offsetWidth / 2;
-        const left = Math.max(halfWidth + 8, Math.min(vpRect.width - halfWidth - 8, x));
-        const below = y < popup.offsetHeight + 20;
-        const tip = Math.max(10, Math.min(popup.offsetWidth - 10, x - left + halfWidth));
-        popupPosition = { left, top: y + (below ? 16 : -16), below, tip };
-      }
-    }
+    const minLeft = (leftInsetRef.current || 0) + 12;
+    const maxRight = vpRect.width - 12;
+    const minTop = 10;
+    const maxBottom = Math.max(minTop + 40, vpRect.height - 56);
 
-    popup.style.visibility = popupPosition ? 'visible' : 'hidden';
-    if (popupPosition) {
-      const { left, top, below, tip } = popupPosition;
-      popup.style.left = `${left}px`;
-      popup.style.top = `${top}px`;
-      popup.style.setProperty('--search-tip-x', `${tip}px`);
-      popup.dataset.below = String(below);
-    }
+    const placeElement = (el, gapAbove, gapBelow) => {
+      if (!el) return;
+      let pos = null;
+      if (pin) {
+        // Pin iconSize is [0, 0] anchored at the exact tip coordinate, so (pin.left, pin.top)
+        // stays locked to the screen pixel of the searched coordinate at every map bearing.
+        const x = pin.left - vpRect.left;
+        const tipY = pin.top - vpRect.top;
+        const pinTopY = tipY - 34;
+        const inView =
+          x >= minLeft - 16 &&
+          x <= vpRect.width + 16 &&
+          tipY >= -16 &&
+          tipY <= vpRect.height + 16;
+
+        if (inView) {
+          const halfWidth = el.offsetWidth / 2;
+          const clampedMin = minLeft + halfWidth;
+          const clampedMax = Math.max(clampedMin, maxRight - halfWidth);
+          const left = Math.max(clampedMin, Math.min(clampedMax, x));
+          const below = pinTopY - gapAbove - el.offsetHeight < minTop;
+          const rawTop = below ? tipY + gapBelow : pinTopY - gapAbove;
+          const top = below
+            ? Math.min(rawTop, Math.max(minTop, maxBottom - el.offsetHeight))
+            : Math.max(minTop + el.offsetHeight, rawTop);
+          const tip = Math.max(12, Math.min(el.offsetWidth - 12, x - left + halfWidth));
+          pos = { left, top, below, tip };
+        }
+      }
+
+      el.style.visibility = pos ? 'visible' : 'hidden';
+      if (pos) {
+        el.style.left = `${pos.left}px`;
+        el.style.top = `${pos.top}px`;
+        el.style.setProperty('--search-tip-x', `${pos.tip}px`);
+        el.dataset.below = String(pos.below);
+      }
+    };
+
+    placeElement(popup, 8, 12);
+    placeElement(chip, 6, 10);
   }, []);
 
-  React.useLayoutEffect(syncSearchPopupPosition, [isSearchPopupOpen, searchedPin, syncSearchPopupPosition]);
+  React.useLayoutEffect(syncSearchPopupPosition, [
+    isSearchPopupOpen,
+    searchedPin,
+    isSidePanelOpen,
+    shownPanelWidth,
+    isMapToolActive,
+    activePopupLotId,
+    activeKmlFeature,
+    syncSearchPopupPosition,
+  ]);
 
   // Rotate the map and reposition the viewport labels in the same frame.
   const applyLiveRotationDom = useCallback(
@@ -1840,6 +2130,7 @@ export default React.memo(function ParcelMapView({
 
       if (mapContainerRef.current) {
         mapContainerRef.current.style.transform = normBearing ? `rotate(${normBearing}deg)` : 'none';
+        mapContainerRef.current.style.setProperty('--map-bearing', `${normBearing}deg`);
       }
       if (compassNeedleRef.current) compassNeedleRef.current.style.transform = `rotate(${normBearing}deg)`;
 
@@ -1973,8 +2264,6 @@ export default React.memo(function ParcelMapView({
   hiddenKmlSetRef.current = hiddenKmlSet;
 
   const selectionRef = useRef(null);
-  const yieldResults = useMemo(() => isYieldEnabled
-    ? new Map(lots.map((lot) => [lot.id, aggregateYield(lot)])) : null, [isYieldEnabled, lots]);
   const todaysMapping = useMemo(() => getTodaysMapping(lots, mappingDay), [lots, mappingDay]);
   const todayHighlight = mappingHighlight?.day === mappingDay ? mappingHighlight : null;
   const highlightedLots = useMemo(() => {
@@ -1990,19 +2279,13 @@ export default React.memo(function ParcelMapView({
     multiLotSet,
     isMergeMode,
     mapMode,
-    yieldResults,
+    editingLotId,
+    cuttingLotId,
+    isSplittingPlot,
+    isHighZoom: isHighZoomRef.current,
+    treeHoveredSet: treeHoveredLotIdsRef.current,
+    pulsedSet: pulsedLotIdsRef.current,
   };
-
-  async function toggleYield() {
-    const request = ++yieldRequest.current;
-    setIsYieldEnabled(!isYieldEnabled);
-    setYieldHover(null);
-    setYieldStatus('');
-    if (isYieldEnabled || !onRefreshYield) return;
-    setYieldStatus('Refreshing harvest logs…');
-    const result = await onRefreshYield();
-    if (request === yieldRequest.current) setYieldStatus(result?.online ? '' : 'Showing available offline data.');
-  }
   const activeKmlIdRef = useRef(null);
   activeKmlIdRef.current = activeKmlFeature ? activeKmlFeature.id : null;
   const multiKmlSetRef = useRef(multiKmlSet);
@@ -2688,6 +2971,237 @@ export default React.memo(function ParcelMapView({
     return groups;
   }, [importedFeatures, panelSearch]);
 
+  const visibleFilteredLots = useMemo(
+    () => Object.values(groupedPlanterFolders).flat(),
+    [groupedPlanterFolders]
+  );
+
+  const visibleFilteredKmls = useMemo(
+    () => Object.values(groupedKmlFolders).flat(),
+    [groupedKmlFolders]
+  );
+
+  visibleFilteredLotsRef.current = visibleFilteredLots;
+  visibleFilteredKmlsRef.current = visibleFilteredKmls;
+
+  // Track ONLY the user's sidebar search/filter string and a one-time boolean
+  // for whether plotted fields exist. Never key auto-fit on lot IDs or counts
+  // so local saves, deletes, reshapes, and realtime updates never move the map.
+  const sidebarFilterQuery = panelSearch.trim().toLowerCase();
+  const hasPlottedFields = visibleFilteredLots.length > 0 || visibleFilteredKmls.length > 0;
+
+  const visiblePolygonCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < visibleFilteredLots.length; i += 1) {
+      if (!hiddenLotSet.has(visibleFilteredLots[i].id)) count += 1;
+    }
+    for (let i = 0; i < visibleFilteredKmls.length; i += 1) {
+      if (!hiddenKmlSet.has(visibleFilteredKmls[i].id)) count += 1;
+    }
+    return count;
+  }, [visibleFilteredLots, visibleFilteredKmls, hiddenLotSet, hiddenKmlSet]);
+
+  const legendStatusCounts = useMemo(() => {
+    const counts = {};
+    for (let i = 0; i < visibleFilteredLots.length; i += 1) {
+      const lot = visibleFilteredLots[i];
+      if (hiddenLotSet.has(lot.id)) continue;
+      const bucket = getUnifiedStatusKey(lot.status);
+      counts[bucket] = (counts[bucket] || 0) + 1;
+    }
+    return counts;
+  }, [visibleFilteredLots, hiddenLotSet]);
+
+  // GeoJSON uses [lng, lat]; Leaflet fitBounds/latLngBounds expects [lat, lng].
+  // getLotRings and feat.coordinates already store Leaflet [lat, lng] pairs converted at load time.
+  const collectVisibleBounds = useCallback((targetLots, targetKmls = [], ignoreHidden = false) => {
+    const bounds = L.latLngBounds([]);
+    targetLots.forEach((lot, idx) => {
+      if (!ignoreHidden && hiddenLotSetRef.current.has(lot.id)) return;
+      const cached = lotLayersRef.current.get(lot.id);
+      if (cached?.bounds && cached.bounds.isValid()) {
+        bounds.extend(cached.bounds);
+        return;
+      }
+      const rings = getLotRings(lot, idx);
+      rings.forEach((ring) => {
+        if (Array.isArray(ring) && ring.length > 0) bounds.extend(ring);
+      });
+    });
+    targetKmls.forEach((feat) => {
+      if (!ignoreHidden && hiddenKmlSetRef.current.has(feat.id)) return;
+      if (Array.isArray(feat.coordinates) && feat.coordinates.length > 0) {
+        bounds.extend(feat.coordinates);
+      }
+    });
+    return bounds.isValid() ? bounds : null;
+  }, []);
+
+  const fitMapToBounds = useCallback((bounds, { animate = true, padding = 40, maxZoom = 17 } = {}) => {
+    const map = mapInstanceRef.current;
+    if (!map || !bounds || !bounds.isValid()) return;
+    const leftPad = (leftInsetRef.current || 0) + padding;
+    map.fitBounds(bounds, {
+      paddingTopLeft: [leftPad, padding],
+      paddingBottomRight: [padding, padding],
+      maxZoom,
+      animate,
+      duration: animate ? 0.45 : 0,
+    });
+  }, []);
+
+  const handleZoomToAllFields = useCallback(() => {
+    setActivePopupLotId(null);
+    setActiveKmlFeature(null);
+    clearMultiSelection();
+    const bounds = collectVisibleBounds(visibleFilteredLots, visibleFilteredKmls, false);
+    if (bounds) {
+      fitMapToBounds(bounds, { animate: true, padding: 40, maxZoom: 17 });
+    }
+  }, [clearMultiSelection, collectVisibleBounds, fitMapToBounds, visibleFilteredLots, visibleFilteredKmls]);
+
+  const pulseLotIds = useCallback((lotIds) => {
+    clearTimeout(pulseTimerRef.current);
+    if (!lotIds || lotIds.length === 0) {
+      pulsedLotIdsRef.current = null;
+      restyleLotsRef.current?.();
+      return;
+    }
+    pulsedLotIdsRef.current = new Set(lotIds);
+    restyleLotsRef.current?.();
+    pulseTimerRef.current = setTimeout(() => {
+      pulsedLotIdsRef.current = null;
+      restyleLotsRef.current?.();
+    }, 850);
+  }, []);
+
+  const handleTreeLotHover = useCallback((lotId) => {
+    treeHoveredLotIdsRef.current = lotId != null ? new Set([lotId]) : null;
+    restyleLotsRef.current?.();
+  }, []);
+
+  const handleTreeFolderHover = useCallback((groupLots) => {
+    if (!Array.isArray(groupLots) || groupLots.length === 0) {
+      treeHoveredLotIdsRef.current = null;
+    } else {
+      treeHoveredLotIdsRef.current = new Set(groupLots.map((l) => l.id));
+    }
+    restyleLotsRef.current?.();
+  }, []);
+
+  const handlePlanterFolderFocus = useCallback(
+    (groupLots) => {
+      if (!Array.isArray(groupLots) || groupLots.length === 0) return;
+      const visibleGroupLots = groupLots.filter((l) => !hiddenLotSetRef.current.has(l.id));
+      const targetLots = visibleGroupLots.length > 0 ? visibleGroupLots : groupLots;
+      const bounds = collectVisibleBounds(targetLots, [], visibleGroupLots.length === 0);
+      if (bounds) {
+        fitMapToBounds(bounds, { animate: true, padding: 48, maxZoom: 17 });
+      }
+      pulseLotIds(targetLots.map((l) => l.id));
+    },
+    [collectVisibleBounds, fitMapToBounds, pulseLotIds]
+  );
+
+  // Auto-fit once on initial session load when plotted fields first become available.
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (hasFittedRef.current) return;
+    if (!map || !isActive || boundaryStatus || mapMode !== 'view') return;
+    if (!hasPlottedFields) return;
+
+    hasFittedRef.current = true;
+    prevSidebarFilterRef.current = sidebarFilterQuery;
+    if (locateLotRequest) return;
+    const bounds = collectVisibleBounds(
+      visibleFilteredLotsRef.current,
+      visibleFilteredKmlsRef.current,
+      false
+    );
+    if (bounds) {
+      fitMapToBounds(bounds, { animate: false, padding: 40, maxZoom: 17 });
+    }
+  }, [
+    isActive,
+    boundaryStatus,
+    mapMode,
+    hasPlottedFields,
+    locateLotRequest,
+    sidebarFilterQuery,
+    collectVisibleBounds,
+    fitMapToBounds,
+  ]);
+
+  // Refit ONLY when the user actively changes the sidebar search/filter query.
+  useEffect(() => {
+    if (!hasFittedRef.current) return;
+    if (prevSidebarFilterRef.current === sidebarFilterQuery) return;
+    prevSidebarFilterRef.current = sidebarFilterQuery;
+
+    const map = mapInstanceRef.current;
+    if (!map || !isActive || boundaryStatus || mapMode !== 'view') return;
+    const bounds = collectVisibleBounds(
+      visibleFilteredLotsRef.current,
+      visibleFilteredKmlsRef.current,
+      false
+    );
+    if (bounds) {
+      fitMapToBounds(bounds, { animate: true, padding: 40, maxZoom: 17 });
+    }
+  }, [
+    sidebarFilterQuery,
+    isActive,
+    boundaryStatus,
+    mapMode,
+    collectVisibleBounds,
+    fitMapToBounds,
+  ]);
+
+  // After Register Lot succeeds: stay at the current center/zoom. Only pan if
+  // the new lot is outside the viewport, or zoom in if it is too small to see.
+  // Never zoom out.
+  const handledRegisterNonceRef = useRef(0);
+  useEffect(() => {
+    const nonce = newlyRegisteredLot?.nonce;
+    const targetId = newlyRegisteredLot?.lotId;
+    if (!nonce || !targetId || handledRegisterNonceRef.current === nonce) return;
+    if (!isActive || boundaryStatus) {
+      handledRegisterNonceRef.current = nonce;
+      return;
+    }
+
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const cached = lotLayersRef.current.get(targetId);
+    const targetLot =
+      cached?.lot || lotsRef.current.find((lot) => String(lot.id) === String(targetId));
+    if (!targetLot) return;
+
+    const polyBounds = cached?.bounds || getRingsBounds(getLotRings(targetLot, 0));
+    handledRegisterNonceRef.current = nonce;
+    if (!polyBounds || !polyBounds.isValid()) return;
+
+    const currentZoom = map.getZoom();
+    const isOutsideView = !map.getBounds().intersects(polyBounds);
+    const nwPt = map.latLngToContainerPoint(polyBounds.getNorthWest());
+    const sePt = map.latLngToContainerPoint(polyBounds.getSouthEast());
+    const isTooSmallToSee =
+      Math.abs(sePt.x - nwPt.x) < 16 && Math.abs(sePt.y - nwPt.y) < 16;
+
+    if (isTooSmallToSee) {
+      const fitZoom = map.getBoundsZoom(polyBounds, false, L.point(80, 80));
+      const targetZoom = Math.min(18, Math.max(currentZoom, Math.min(fitZoom, 17)));
+      if (targetZoom > currentZoom) {
+        map.flyTo(polyBounds.getCenter(), targetZoom, { animate: true, duration: 0.4 });
+      } else if (isOutsideView) {
+        map.panTo(polyBounds.getCenter(), { animate: true, duration: 0.4 });
+      }
+    } else if (isOutsideView) {
+      map.panTo(polyBounds.getCenter(), { animate: true, duration: 0.4 });
+    }
+  }, [newlyRegisteredLot, isActive, boundaryStatus]);
+
   const toggleFolder = useCallback((folderKey, currentlyExpanded) => {
     setOpenFolders((prev) => ({ ...prev, [folderKey]: !currentlyExpanded }));
   }, []);
@@ -2904,8 +3418,9 @@ export default React.memo(function ParcelMapView({
 
       if (isPhone) mobileLotOpenerRef.current = event?.currentTarget.querySelector('button');
       focusPolygonWithPopupOffset(lot);
+      pulseLotIds([lot.id]);
     },
-    [focusPolygonWithPopupOffset, isPhone, toggleLotInMultiSelection]
+    [focusPolygonWithPopupOffset, isPhone, pulseLotIds, toggleLotInMultiSelection]
   );
 
   const focusKmlFeature = useCallback(
@@ -3082,7 +3597,20 @@ export default React.memo(function ParcelMapView({
       patchDraggableForRotation(map.dragging._draggable, bearingRef);
     }
 
-    polygonsGroupRef.current = L.featureGroup().addTo(map);
+    // Below ZOOM_MARKER_THRESHOLD show markers only (polygons + halos removed from map so
+    // canvas does not paint them); at/above threshold show halos beneath polygons and hide markers.
+    const initialZoom = map.getZoom();
+    isHighZoomRef.current = initialZoom >= ZOOM_DETAIL_THRESHOLD;
+    haloGroupRef.current = L.featureGroup();
+    polygonsGroupRef.current = L.featureGroup();
+    centroidMarkersGroupRef.current = L.featureGroup();
+    lowZoomActiveGroupRef.current = L.featureGroup().addTo(map);
+    if (initialZoom < ZOOM_MARKER_THRESHOLD) {
+      centroidMarkersGroupRef.current.addTo(map);
+    } else {
+      haloGroupRef.current.addTo(map);
+      polygonsGroupRef.current.addTo(map);
+    }
     kmlGroupRef.current = L.featureGroup().addTo(map);
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     editLayerGroupRef.current = L.featureGroup().addTo(map);
@@ -3105,7 +3633,7 @@ export default React.memo(function ParcelMapView({
     const startZoomTrackLoop = () => {
       clearTimeout(labelTimerRef.current);
       labelReconcilerRef.current?.cancelBatch();
-      if (!searchPopupRef.current) return;
+      if (!searchPopupRef.current && !searchChipRef.current) return;
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       const tick = () => {
         syncSearchPopupPosition();
@@ -3202,12 +3730,16 @@ export default React.memo(function ParcelMapView({
       if (rotAnimFrameRef.current) cancelAnimationFrame(rotAnimFrameRef.current);
       if (zoomTrackRafRef.current) cancelAnimationFrame(zoomTrackRafRef.current);
       clearTimeout(labelTimerRef.current);
+      clearTimeout(pulseTimerRef.current);
       clearTimeout(resizeTimer);
       syncCanvasSizeRef.current = null;
       resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
       lotLayersRef.current = new Map();
+      haloLayersRef.current = new Map();
+      centroidMarkersRef.current = new Map();
+      centroidCacheRef.current.clear();
       kmlLayersRef.current = new Map();
       labelZoomTargetRef.current = null;
       labelLayer.classList.remove('cane-labels-zooming');
@@ -3594,20 +4126,205 @@ export default React.memo(function ParcelMapView({
   }, [mapMode, clearMultiSelection]);
 
   // ---- Registered planter lots ---------------------------------------------------
+  const syncLowZoomActivePolygons = useCallback(() => {
+    const map = mapInstanceRef.current;
+    const activeGroup = lowZoomActiveGroupRef.current;
+    if (!map || !activeGroup) return;
+
+    activeGroup.clearLayers();
+    if (map.getZoom() >= ZOOM_MARKER_THRESHOLD) return;
+
+    const sel = {
+      ...selectionRef.current,
+      isHighZoom: isHighZoomRef.current,
+      treeHoveredSet: treeHoveredLotIdsRef.current,
+      pulsedSet: pulsedLotIdsRef.current,
+    };
+
+    const activeIds = new Set();
+    if (sel.popupId != null) activeIds.add(sel.popupId);
+    if (sel.editingLotId != null) activeIds.add(sel.editingLotId);
+    if (sel.cuttingLotId != null) activeIds.add(sel.cuttingLotId);
+    if (sel.multiLotSet) sel.multiLotSet.forEach((id) => activeIds.add(id));
+    if (sel.isMergeMode && sel.mergeSet) sel.mergeSet.forEach((id) => activeIds.add(id));
+    if (activeIds.size === 0) return;
+
+    const holesMap = getSavedHolesMap();
+    const hiddenSet = hiddenLotSetRef.current;
+    const haloColor = haloColorRef.current;
+    const smoothFactor = lowZoomSmoothFactor(map.getZoom());
+
+    activeIds.forEach((lotId) => {
+      if (hiddenSet.has(lotId)) return;
+      const entry = lotLayersRef.current.get(lotId);
+      if (!entry) return;
+      const { lot, rings } = entry;
+      const lotHoles = lot.holes ?? holesMap[String(lotId)] ?? [];
+      const latLngs = ringsToLatLngsWithHoles(rings, lotHoles);
+      const { style, highlighted } = getLotStyle(lot, sel);
+      const hStyle = getHaloStyle(haloColor, highlighted, sel.isHighZoom);
+
+      L.polygon(latLngs, {
+        ...hStyle,
+        interactive: false,
+        smoothFactor,
+        renderer: map.options.renderer,
+      }).addTo(activeGroup);
+
+      L.polygon(latLngs, {
+        ...style,
+        interactive: false,
+        smoothFactor,
+        renderer: map.options.renderer,
+      }).addTo(activeGroup);
+    });
+  }, []);
+  syncLowZoomActivePolygonsRef.current = syncLowZoomActivePolygons;
+
   const restyleLots = useCallback(() => {
-    const sel = selectionRef.current;
-    lotLayersRef.current.forEach((entry) => {
-      const { style, selected } = getLotStyle(entry.lot, sel);
+    const sel = {
+      ...selectionRef.current,
+      isHighZoom: isHighZoomRef.current,
+      treeHoveredSet: treeHoveredLotIdsRef.current,
+      pulsedSet: pulsedLotIdsRef.current,
+    };
+    const haloColor = haloColorRef.current;
+    const polyGroup = polygonsGroupRef.current;
+    const haloMap = haloLayersRef.current;
+    const markerGroup = centroidMarkersGroupRef.current;
+    const markerMap = centroidMarkersRef.current;
+
+    lotLayersRef.current.forEach((entry, id) => {
+      const { style, highlighted } = getLotStyle(entry.lot, sel);
       const key = styleKey(style);
       if (key !== entry.key) {
         entry.layer.setStyle(style);
         entry.key = key;
-        if (selected && polygonsGroupRef.current?.hasLayer(entry.layer)) {
+        if (highlighted && polyGroup?.hasLayer(entry.layer)) {
           entry.layer.bringToFront();
         }
       }
+
+      const haloEntry = haloMap.get(id);
+      if (haloEntry) {
+        const hStyle = getHaloStyle(haloColor, highlighted, sel.isHighZoom);
+        const hKey = haloStyleKey(hStyle);
+        if (hKey !== haloEntry.key) {
+          haloEntry.layer.setStyle(hStyle);
+          haloEntry.key = hKey;
+        }
+      }
+
+      const markerEntry = markerMap.get(id);
+      if (markerEntry) {
+        const mStyle = getCentroidMarkerStyle(style, highlighted);
+        const mKey = centroidMarkerStyleKey(mStyle);
+        if (mKey !== markerEntry.key) {
+          markerEntry.marker.setStyle(mStyle);
+          markerEntry.key = mKey;
+          if (highlighted && markerGroup?.hasLayer(markerEntry.marker)) {
+            markerEntry.marker.bringToFront();
+          }
+        }
+      }
     });
+
+    syncLowZoomActivePolygonsRef.current?.();
   }, []);
+  restyleLotsRef.current = restyleLots;
+
+  const flashSvgRef = useRef({ map: null, renderer: null });
+  useEffect(() => {
+    if (!subscribeRemoteFlash) return undefined;
+    const activeFlashes = new Set();
+
+    const clearOne = (entry) => {
+      if (entry.timer) clearTimeout(entry.timer);
+      try {
+        if (entry.layer && entry.map?.hasLayer?.(entry.layer)) {
+          entry.layer.remove();
+        }
+      } catch {
+        // Ignore teardown races if the map was already removed.
+      }
+      activeFlashes.delete(entry);
+    };
+
+    const unsubscribe = subscribeRemoteFlash((lotIds) => {
+      if (
+        typeof window === 'undefined' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
+      const map = mapInstanceRef.current;
+      if (!map) return;
+
+      let svgRenderer =
+        flashSvgRef.current.map === map ? flashSvgRef.current.renderer : null;
+      if (!svgRenderer) {
+        svgRenderer = L.svg({ padding: 0.1 });
+        flashSvgRef.current = { map, renderer: svgRenderer };
+      }
+
+      const showPolygons = map.getZoom() >= ZOOM_MARKER_THRESHOLD;
+
+      for (const rawId of lotIds) {
+        const layerEntry = lotLayersRef.current.get(rawId);
+        const markerEntry = centroidMarkersRef.current.get(rawId);
+        const lot = layerEntry?.lot || markerEntry?.lot;
+        if (!lot) continue;
+
+        const statusFill = getStatusColors(lot.status).map.fill;
+        let flashLayer = null;
+
+        if (showPolygons && layerEntry?.layer) {
+          const latLngs = layerEntry.layer.getLatLngs?.();
+          if (latLngs && latLngs.length > 0) {
+            flashLayer = L.polygon(latLngs, {
+              renderer: svgRenderer,
+              color: statusFill,
+              fillColor: statusFill,
+              weight: 3,
+              opacity: 1,
+              fillOpacity: 0.45,
+              interactive: false,
+              className: 'cr-map-remote-flash',
+            });
+          }
+        } else if (markerEntry?.marker) {
+          const latLng = markerEntry.marker.getLatLng?.();
+          if (latLng) {
+            flashLayer = L.circleMarker(latLng, {
+              renderer: svgRenderer,
+              radius: 13,
+              color: statusFill,
+              fillColor: statusFill,
+              weight: 2.5,
+              opacity: 1,
+              fillOpacity: 0.45,
+              interactive: false,
+              className: 'cr-map-remote-flash',
+            });
+          }
+        }
+
+        if (!flashLayer) continue;
+        flashLayer.addTo(map);
+        const flashEntry = { map, layer: flashLayer, timer: null };
+        flashEntry.timer = setTimeout(() => clearOne(flashEntry), 1250);
+        activeFlashes.add(flashEntry);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      for (const entry of Array.from(activeFlashes)) {
+        clearOne(entry);
+      }
+      flashSvgRef.current = { map: null, renderer: null };
+    };
+  }, [subscribeRemoteFlash]);
 
   const mapModeRef = useRef(mapMode);
   mapModeRef.current = mapMode;
@@ -3628,48 +4345,157 @@ export default React.memo(function ParcelMapView({
     if (!map || !group) return;
 
     const layerMap = lotLayersRef.current;
+    const holesMap = getSavedHolesMap();
+    const hiddenSet = hiddenLotSetRef.current;
+    const currentZoom = map.getZoom();
+    const isHighZoom = currentZoom >= ZOOM_DETAIL_THRESHOLD;
+    isHighZoomRef.current = isHighZoom;
+    const currentSel = {
+      ...selectionRef.current,
+      isHighZoom,
+      treeHoveredSet: treeHoveredLotIdsRef.current,
+      pulsedSet: pulsedLotIdsRef.current,
+    };
+
+    const handlePolygonMouseOver = (lot) => {
+      if (mapModeRef.current !== 'view') return;
+      hoveredLotIdRef.current = lot.id;
+    };
+    const handlePolygonMouseOut = (lotId) => {
+      if (hoveredLotIdRef.current === lotId) hoveredLotIdRef.current = null;
+    };
+    const handlePolygonClick = (lot, e) => {
+      if (mapModeRef.current !== 'view') return;
+      L.DomEvent.stopPropagation(e);
+      if (isMergeModeRef.current) {
+        if (onSelectLotRef.current) onSelectLotRef.current(lot);
+        return;
+      }
+      const orig = e.originalEvent;
+      if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
+        toggleLotInMultiSelectionRef.current(lot);
+        return;
+      }
+      focusPolygonWithPopupOffsetRef.current(lot);
+    };
+
     reconcileLotPolygons({
       lots,
       group,
       layerMap,
       isEditingMapMode,
       editingLotId,
-      holesMap: getSavedHolesMap(),
-      hiddenLotSet: hiddenLotSetRef.current,
-      selection: selectionRef.current,
+      holesMap,
+      hiddenLotSet: hiddenSet,
+      selection: currentSel,
       getLotRings,
       getRingsBounds,
       ringsToLatLngsWithHoles,
       getLotStyle,
       styleKey,
-      onPolygonMouseOver: (lot, event) => {
-        if (mapModeRef.current !== 'view') return;
-        hoveredLotIdRef.current = lot.id;
-        if (!selectionRef.current.yieldResults) return;
-        const point = containerPtToViewportPtRef.current(event.containerPoint);
-        setYieldHover({ id: lot.id, ...point });
-      },
-      onPolygonMouseOut: (lotId) => {
-        if (hoveredLotIdRef.current === lotId) hoveredLotIdRef.current = null;
-        if (mapModeRef.current !== 'view') return;
-        setYieldHover((current) => (current?.id === lotId ? null : current));
-      },
-      onPolygonClick: (lot, e) => {
-        if (mapModeRef.current !== 'view') return;
-        L.DomEvent.stopPropagation(e);
-        setYieldHover(null);
-        if (isMergeModeRef.current) {
-          if (onSelectLotRef.current) onSelectLotRef.current(lot);
-          return;
-        }
-        const orig = e.originalEvent;
-        if (reportSelectionModeRef.current || (orig && (orig.ctrlKey || orig.metaKey || orig.shiftKey))) {
-          toggleLotInMultiSelectionRef.current(lot);
-          return;
-        }
-        focusPolygonWithPopupOffsetRef.current(lot);
-      },
+      zoom: currentZoom,
+      onPolygonMouseOver: handlePolygonMouseOver,
+      onPolygonMouseOut: handlePolygonMouseOut,
+      onPolygonClick: handlePolygonClick,
     });
+
+    // Diff-reconcile non-interactive halo outlines (rendered beneath polygons) and
+    // low-zoom (<13) centroid circle markers on the shared canvas renderer.
+    const haloGroup = haloGroupRef.current;
+    const haloMap = haloLayersRef.current;
+    const markerGroup = centroidMarkersGroupRef.current;
+    const markerMap = centroidMarkersRef.current;
+    const haloColor = haloColorRef.current;
+    const smoothFactor = lowZoomSmoothFactor(currentZoom);
+
+    if (haloGroup && markerGroup) {
+      layerMap.forEach((entry, lotId) => {
+        const { lot, rings, geomKey } = entry;
+        const lotHoles = lot.holes ?? holesMap[String(lotId)] ?? [];
+        const isHidden = hiddenSet.has(lotId);
+        const { style, highlighted } = getLotStyle(lot, currentSel);
+
+        // 1. Halo outline layer (interactive: false, drawn beneath polygon)
+        const hStyle = getHaloStyle(haloColor, highlighted, isHighZoom);
+        const hKey = haloStyleKey(hStyle);
+        const existingHalo = haloMap.get(lotId);
+        if (existingHalo) {
+          if (existingHalo.geomKey !== geomKey) {
+            existingHalo.layer.setLatLngs(ringsToLatLngsWithHoles(rings, lotHoles));
+            existingHalo.geomKey = geomKey;
+          }
+          if (existingHalo.key !== hKey) {
+            existingHalo.layer.setStyle(hStyle);
+            existingHalo.key = hKey;
+          }
+          const inHaloGroup = haloGroup.hasLayer(existingHalo.layer);
+          if (isHidden && inHaloGroup) haloGroup.removeLayer(existingHalo.layer);
+          else if (!isHidden && !inHaloGroup) existingHalo.layer.addTo(haloGroup);
+        } else {
+          const haloPoly = L.polygon(ringsToLatLngsWithHoles(rings, lotHoles), {
+            ...hStyle,
+            interactive: false,
+            smoothFactor,
+            renderer: map.options.renderer,
+          });
+          if (!isHidden) haloPoly.addTo(haloGroup);
+          haloMap.set(lotId, { layer: haloPoly, geomKey, key: hKey });
+        }
+
+        // 2. Low-zoom centroid circle marker (Leaflet [lat, lng], cached without mutating lot)
+        const centroid = getCachedLotCentroid(lot, rings, geomKey, centroidCacheRef.current);
+        if (centroid) {
+          const mStyle = getCentroidMarkerStyle(style, highlighted);
+          const mKey = centroidMarkerStyleKey(mStyle);
+          const existingMarker = markerMap.get(lotId);
+          if (existingMarker) {
+            existingMarker.lot = lot;
+            if (existingMarker.geomKey !== geomKey) {
+              existingMarker.marker.setLatLng(centroid);
+              existingMarker.geomKey = geomKey;
+            }
+            if (existingMarker.key !== mKey) {
+              existingMarker.marker.setStyle(mStyle);
+              existingMarker.key = mKey;
+            }
+            const inMarkerGroup = markerGroup.hasLayer(existingMarker.marker);
+            if (isHidden && inMarkerGroup) markerGroup.removeLayer(existingMarker.marker);
+            else if (!isHidden && !inMarkerGroup) existingMarker.marker.addTo(markerGroup);
+          } else {
+            const marker = L.circleMarker(centroid, {
+              ...mStyle,
+              renderer: map.options.renderer,
+            });
+            marker.on('mouseover', (event) => {
+              const current = layerMap.get(lotId)?.lot;
+              if (current) handlePolygonMouseOver(current, event);
+            });
+            marker.on('mouseout', () => {
+              handlePolygonMouseOut(lotId);
+            });
+            marker.on('click', (event) => {
+              const current = layerMap.get(lotId)?.lot;
+              if (current) handlePolygonClick(current, event);
+            });
+            if (!isHidden) marker.addTo(markerGroup);
+            markerMap.set(lotId, { marker, lot, geomKey, key: mKey });
+          }
+        }
+      });
+
+      haloMap.forEach((entry, id) => {
+        if (!layerMap.has(id)) {
+          if (haloGroup.hasLayer(entry.layer)) haloGroup.removeLayer(entry.layer);
+          haloMap.delete(id);
+        }
+      });
+      markerMap.forEach((entry, id) => {
+        if (!layerMap.has(id)) {
+          if (markerGroup.hasLayer(entry.marker)) markerGroup.removeLayer(entry.marker);
+          markerMap.delete(id);
+        }
+      });
+    }
 
     const labeledLots = [];
     layerMap.forEach((entry) => labeledLots.push(entry.lot));
@@ -3681,13 +4507,86 @@ export default React.memo(function ParcelMapView({
     if (import.meta.env.DEV) {
       recordPolygonBuild(performance.now() - polyStart, group.getLayers().length);
     }
+    syncLowZoomActivePolygonsRef.current?.();
     scheduleLabelRefreshRef.current();
   }, [lots, isEditingMapMode, editingLotId, holesTick]);
+
+  // Switch between low-zoom markers and full polygons/halos only when crossing
+  // ZOOM_MARKER_THRESHOLD, scale stroke/halo via setStyle across ZOOM_DETAIL_THRESHOLD,
+  // and re-simplify outlines only when crossing a smoothFactor zoom bucket.
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return undefined;
+    let lastBelowThreshold = null;
+    let lastHighZoom = map.getZoom() >= ZOOM_DETAIL_THRESHOLD;
+    let lastFactor = lowZoomSmoothFactor(map.getZoom());
+
+    const syncZoomLayers = () => {
+      const zoom = map.getZoom();
+      const belowThreshold = zoom < ZOOM_MARKER_THRESHOLD;
+      if (belowThreshold !== lastBelowThreshold) {
+        lastBelowThreshold = belowThreshold;
+        const markerGroup = centroidMarkersGroupRef.current;
+        const polyGroup = polygonsGroupRef.current;
+        const haloGroup = haloGroupRef.current;
+
+        if (belowThreshold) {
+          if (polyGroup && map.hasLayer(polyGroup)) map.removeLayer(polyGroup);
+          if (haloGroup && map.hasLayer(haloGroup)) map.removeLayer(haloGroup);
+          if (markerGroup && !map.hasLayer(markerGroup)) markerGroup.addTo(map);
+        } else {
+          if (markerGroup && map.hasLayer(markerGroup)) map.removeLayer(markerGroup);
+          if (haloGroup && !map.hasLayer(haloGroup)) haloGroup.addTo(map);
+          if (polyGroup && !map.hasLayer(polyGroup)) polyGroup.addTo(map);
+        }
+        syncLowZoomActivePolygonsRef.current?.();
+      }
+
+      const highZoom = zoom >= ZOOM_DETAIL_THRESHOLD;
+      if (highZoom !== lastHighZoom) {
+        lastHighZoom = highZoom;
+        isHighZoomRef.current = highZoom;
+        restyleLotsRef.current?.();
+      }
+
+      const factor = lowZoomSmoothFactor(zoom);
+      if (factor !== lastFactor) {
+        lastFactor = factor;
+        lotLayersRef.current.forEach((entry) => {
+          entry.layer.options.smoothFactor = factor;
+          if (!belowThreshold) entry.layer.redraw();
+        });
+        haloLayersRef.current.forEach((entry) => {
+          entry.layer.options.smoothFactor = factor;
+          if (!belowThreshold) entry.layer.redraw();
+        });
+      }
+    };
+    syncZoomLayers();
+    map.on('zoomend', syncZoomLayers);
+    return () => map.off('zoomend', syncZoomLayers);
+  }, []);
+
+  // Update theme- and basemap-driven halo colors via setStyle (no layer rebuild).
+  useEffect(() => {
+    const syncHaloTheme = () => {
+      const nextColor = resolveMapHaloColor(basemapKey);
+      if (nextColor !== haloColorRef.current) {
+        haloColorRef.current = nextColor;
+        restyleLots();
+      }
+    };
+    syncHaloTheme();
+    if (typeof MutationObserver === 'undefined' || !document.documentElement) return undefined;
+    const observer = new MutationObserver(syncHaloTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, [basemapKey, restyleLots]);
 
   useEffect(() => {
     restyleLots();
     scheduleLabelRefresh();
-  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, yieldResults, restyleLots, scheduleLabelRefresh]);
+  }, [activePopupLotId, mergeSet, multiLotSet, isMergeMode, mapMode, editingLotId, cuttingLotId, isSplittingPlot, restyleLots, scheduleLabelRefresh]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -3711,6 +4610,8 @@ export default React.memo(function ParcelMapView({
 
   useEffect(() => {
     const group = polygonsGroupRef.current;
+    const haloGroup = haloGroupRef.current;
+    const markerGroup = centroidMarkersGroupRef.current;
     if (!group) return;
     lotLayersRef.current.forEach((entry, id) => {
       const shouldHide = hiddenLotSet.has(id);
@@ -3720,7 +4621,22 @@ export default React.memo(function ParcelMapView({
       } else if (!shouldHide && !isOnMap) {
         entry.layer.addTo(group);
       }
+
+      const haloEntry = haloLayersRef.current.get(id);
+      if (haloGroup && haloEntry) {
+        const isHaloOn = haloGroup.hasLayer(haloEntry.layer);
+        if (shouldHide && isHaloOn) haloGroup.removeLayer(haloEntry.layer);
+        else if (!shouldHide && !isHaloOn) haloEntry.layer.addTo(haloGroup);
+      }
+
+      const markerEntry = centroidMarkersRef.current.get(id);
+      if (markerGroup && markerEntry) {
+        const isMarkerOn = markerGroup.hasLayer(markerEntry.marker);
+        if (shouldHide && isMarkerOn) markerGroup.removeLayer(markerEntry.marker);
+        else if (!shouldHide && !isMarkerOn) markerEntry.marker.addTo(markerGroup);
+      }
     });
+    syncLowZoomActivePolygonsRef.current?.();
     scheduleLabelRefresh();
   }, [hiddenLotSet, scheduleLabelRefresh]);
 
@@ -3845,27 +4761,94 @@ export default React.memo(function ParcelMapView({
 
     pinGroup.clearLayers();
     searchAnchorRef.current = null;
-    if (!searchedPin) return;
+    if (!searchedPin) {
+      setIsSearchPopupOpen(false);
+      return;
+    }
 
-    // The invisible anchor follows Leaflet during animated zooms.
+    const pinLabel = searchedPin.planterName
+      ? `${searchedPin.planterName} (${searchedPin.coordDisplay})`
+      : `Searched coordinates ${searchedPin.coordDisplay}`;
+
+    const pinHtml =
+      '<div class="cane-search-pin-waves" aria-hidden="true">' +
+      '<span class="cane-search-pin-wave cane-search-pin-wave-1"></span>' +
+      '<span class="cane-search-pin-wave cane-search-pin-wave-2"></span>' +
+      '<span class="cane-search-pin-wave cane-search-pin-wave-3"></span>' +
+      '</div>' +
+      '<div class="cane-search-pin-upright">' +
+      '<div class="cane-search-pin-hit">' +
+      '<svg class="cane-search-pin-svg" viewBox="0 0 27 34" width="27" height="34" aria-hidden="true" focusable="false">' +
+      '<path d="M13.5 1.5C6.87 1.5 1.5 6.87 1.5 13.5c0 8.65 10.1 18 11.6 19.3a.6.6 0 0 0 .8 0C15.4 31.5 25.5 22.15 25.5 13.5 25.5 6.87 20.13 1.5 13.5 1.5Z" fill="var(--cr-search-pin-red)" stroke="var(--harvest-on-primary)" stroke-width="2" stroke-linejoin="round" />' +
+      '<circle cx="13.5" cy="12.9" r="4.1" fill="var(--harvest-on-primary)" />' +
+      '</svg>' +
+      '</div>' +
+      '</div>';
+
+    // Leaflet L.marker expects [lat, lng] (GeoJSON uses [lng, lat]).
+    // iconSize/iconAnchor [0, 0] locks the DOM origin onto the exact searched coordinate so
+    // counter-rotation around transform-origin: 0 0 keeps the tip stationary at every bearing.
     const marker = L.marker([searchedPin.lat, searchedPin.lng], {
-      icon: L.divIcon({ className: 'cane-search-anchor', iconSize: [0, 0], iconAnchor: [0, 0] }),
-      interactive: false,
-      keyboard: false,
-      opacity: 0,
+      icon: L.divIcon({
+        className:
+          'cane-search-pin' + (isMapToolActive ? ' cane-search-pin-passive' : ''),
+        html: pinHtml,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      }),
+      interactive: !isMapToolActive,
+      keyboard: !isMapToolActive,
+      zIndexOffset: isMapToolActive ? -200 : -100,
+      alt: pinLabel,
     }).addTo(pinGroup);
+
+    const markerEl = marker.getElement();
+    const handlePinKeyDown = (event) => {
+      if (isMapToolActive) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        setActivePopupLotId(null);
+        setActiveKmlFeature(null);
+        setIsSearchPopupOpen((open) => !open);
+      }
+    };
+
+    if (markerEl) {
+      if (isMapToolActive) {
+        markerEl.removeAttribute('role');
+        markerEl.removeAttribute('aria-label');
+        markerEl.removeAttribute('aria-expanded');
+      } else {
+        markerEl.setAttribute('role', 'button');
+        markerEl.setAttribute('aria-label', `${pinLabel}. Press Enter for details.`);
+        markerEl.addEventListener('keydown', handlePinKeyDown);
+      }
+    }
+
+    if (!isMapToolActive) {
+      marker.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        setActivePopupLotId(null);
+        setActiveKmlFeature(null);
+        setIsSearchPopupOpen((open) => !open);
+      });
+    }
 
     searchAnchorRef.current = marker;
     const closeSearchPopup = () => setIsSearchPopupOpen(false);
     map.on('preclick', closeSearchPopup);
-    setIsSearchPopupOpen(true);
     syncSearchPopupPosition();
+
     return () => {
       map.off('preclick', closeSearchPopup);
+      if (markerEl) {
+        markerEl.removeEventListener('keydown', handlePinKeyDown);
+      }
       pinGroup.removeLayer(marker);
       searchAnchorRef.current = null;
     };
-  }, [searchedPin, syncSearchPopupPosition]);
+  }, [searchedPin, isMapToolActive, syncSearchPopupPosition]);
 
   // ---- Draw / reshape editor (with rotation-aware vertex dragging) ---------------
   useEffect(() => {
@@ -3998,26 +4981,28 @@ export default React.memo(function ParcelMapView({
 
     const parsedCoord = parseCoordinateInput(q);
     if (parsedCoord) {
-      setSearchedPin(parsedCoord);
+      // pointInRing and Leaflet flyTo expect [lat, lng] (GeoJSON uses [lng, lat]).
+      const containingLot =
+        lots.find((l, i) =>
+          getLotRings(l, i).some((ring) =>
+            pointInRing([parsedCoord.lat, parsedCoord.lng], ring)
+          )
+        ) || null;
+
+      setActivePopupLotId(null);
       setActiveKmlFeature(null);
+      setIsSearchPopupOpen(false);
+      setCopiedSearchPin(false);
+      setSearchedPin({
+        ...parsedCoord,
+        coordDisplay: q,
+        planterName: null,
+        isCoordSearch: true,
+        containingLot,
+        pinNonce: Date.now(),
+      });
 
-      const containingLot = lots.find((l, i) =>
-        getLotRings(l, i).some((ring) =>
-          pointInRing([parsedCoord.lat, parsedCoord.lng], ring)
-        )
-      );
-      const nearbyLot =
-        containingLot ||
-        lots.find(
-          (l) =>
-            Math.abs(Number(l.latitude) - parsedCoord.lat) < 0.0015 &&
-            Math.abs(Number(l.longitude) - parsedCoord.lng) < 0.0015
-        );
-
-      if (nearbyLot) {
-        focusPolygonWithPopupOffset(nearbyLot);
-      } else if (map) {
-        setActivePopupLotId(null);
+      if (map) {
         map.flyTo([parsedCoord.lat, parsedCoord.lng], 18, {
           animate: true,
           duration: 0.6,
@@ -4034,7 +5019,19 @@ export default React.memo(function ParcelMapView({
         String(l.coordText || '').toLowerCase().includes(q.toLowerCase())
     );
     if (matchedLot) {
-      setSearchedPin({ lat: matchedLot.latitude, lng: matchedLot.longitude });
+      const lat = Number(matchedLot.latitude);
+      const lng = Number(matchedLot.longitude);
+      setIsSearchPopupOpen(false);
+      setCopiedSearchPin(false);
+      setSearchedPin({
+        lat,
+        lng,
+        coordDisplay: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        planterName: matchedLot.planter || matchedLot.id,
+        isCoordSearch: false,
+        containingLot: matchedLot,
+        pinNonce: Date.now(),
+      });
       focusPolygonWithPopupOffset(matchedLot);
       return;
     }
@@ -4043,7 +5040,19 @@ export default React.memo(function ParcelMapView({
       f.name.toLowerCase().includes(q.toLowerCase())
     );
     if (matchedKml) {
-      setSearchedPin({ lat: matchedKml.latitude, lng: matchedKml.longitude });
+      const lat = Number(matchedKml.latitude);
+      const lng = Number(matchedKml.longitude);
+      setIsSearchPopupOpen(false);
+      setCopiedSearchPin(false);
+      setSearchedPin({
+        lat,
+        lng,
+        coordDisplay: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        planterName: matchedKml.name || null,
+        isCoordSearch: false,
+        containingLot: null,
+        pinNonce: Date.now(),
+      });
       focusKmlFeature(matchedKml);
       return;
     }
@@ -4259,17 +5268,9 @@ export default React.memo(function ParcelMapView({
       centroid.latitude,
       centroid.longitude
     );
-    const savedLot = {
-      ...editingLot,
-      coordinates: draftCoords,
-      areaHa: finalArea,
-      latitude: centroid.latitude,
-      longitude: centroid.longitude,
-    };
     setMapMode('view');
     setEditingLotId(null);
     setDraftCoords([]);
-    setTimeout(() => focusPolygonWithPopupOffset(savedLot), 80);
   };
 
   const handleCreateNewLotFromDrawn = () => {
@@ -4490,15 +5491,22 @@ export default React.memo(function ParcelMapView({
                   openFolders={openFolders}
                   onToggleFolder={toggleFolder}
                   onToggleAllFolders={handleToggleAllPlanterFolders}
+                  onFolderFocus={handlePlanterFolderFocus}
                   onLotClick={(lot, e, list) => {
                     handlePlanterTreeLotClick(lot, e, list);
                     if (!isPhone || mapMode !== 'view' || isMergeMode || isSplittingPlot || isPickingReportPlots) {
                       closePanelAfterPick(e);
                     }
                   }}
+                  onLotHover={handleTreeLotHover}
+                  onFolderHover={handleTreeFolderHover}
                   onToggleHideLot={handleToggleHideLot}
                   onToggleHideLotFolder={handleToggleHideLotFolder}
                   getPhotosForLot={drivePhotos?.getPhotosForLot}
+                  isLoading={isLoadingLots}
+                  loadError={loadError}
+                  onRetry={onRetryLoad}
+                  hasSearchFilter={Boolean(panelSearch.trim())}
                 />
               </div>
             </div>
@@ -4663,6 +5671,72 @@ export default React.memo(function ParcelMapView({
       </svg>
     </button>
   );
+
+  const statusLegend = (
+    <div
+      {...overlayEvents}
+      className="pointer-events-auto w-max max-w-[min(15rem,calc(100vw_-_2rem))] rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-xl"
+    >
+      {isLegendOpen && !boundaryStatus && (
+        <div
+          id="cane-map-status-legend"
+          className="border-b border-[var(--cr-border)] px-3 py-2"
+        >
+          {visibleFilteredLots.length === 0 ? (
+            <p className="text-[11px] text-[var(--harvest-muted)]">
+              No plotted fields match the current filter.
+            </p>
+          ) : (
+            <ul className="space-y-1">
+              {STATUS_LEGEND_ITEMS.map((item) => {
+                const count = legendStatusCounts[item.key] || 0;
+                return (
+                  <li
+                    key={item.key}
+                    className={
+                      'flex items-center justify-between gap-3 text-[11px] ' +
+                      (count === 0 ? 'opacity-50' : '')
+                    }
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: item.map.fill, borderColor: item.map.stroke }}
+                        className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
+                      />
+                      <span className="truncate font-medium">{item.label}</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
+                      {count}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <button
+        type="button"
+        disabled={Boolean(boundaryStatus)}
+        aria-expanded={isLegendOpen && !boundaryStatus}
+        aria-controls="cane-map-status-legend"
+        onClick={() => setIsLegendOpen((open) => !open)}
+        className="flex w-full min-h-[44px] sm:min-h-[36px] items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-xs sm:text-[11px] font-bold tracking-tight text-[var(--harvest-ink)] transition-colors hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+      >
+        <span className="flex items-center gap-1.5 truncate">
+          <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--harvest-teal)]" aria-hidden="true" />
+          <span>{boundaryStatus ? 'Loading legend…' : 'Status Legend'}</span>
+        </span>
+        {isLegendOpen && !boundaryStatus ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--harvest-muted)]" aria-hidden="true" />
+        ) : (
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--harvest-muted)]" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  );
   const MobileBottomStack = isPhone ? 'div' : React.Fragment;
   const mobileStackProps = isPhone ? { ...overlayEvents, className: 'cane-map-mobile-stack md:hidden' } : {};
   const openLotDetails = () => {
@@ -4764,6 +5838,13 @@ export default React.memo(function ParcelMapView({
                 setCoordQuery(e.target.value);
                 if (coordError) setCoordError('');
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setCoordQuery('');
+                  clearSearchPin();
+                }
+              }}
               placeholder={isPhone ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
               className="cane-map-search w-full h-full min-w-0 pl-2.5 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
@@ -4773,8 +5854,7 @@ export default React.memo(function ParcelMapView({
                 aria-label="Clear search"
                 onClick={() => {
                   setCoordQuery('');
-                  setCoordError('');
-                  setSearchedPin(null);
+                  clearSearchPin();
                 }}
                 title="Clear search"
                 className="p-2 sm:p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
@@ -4811,7 +5891,6 @@ export default React.memo(function ParcelMapView({
               <div className="contents" onClick={(e) => { e.currentTarget.closest('details').open = false; }}>
                 {basemapOptions}
               </div>
-              <YieldHeatmapControls enabled={isYieldEnabled} onToggle={toggleYield} status={yieldStatus} inLayers />
             </div>
           </details>
         )}
@@ -5068,12 +6147,6 @@ export default React.memo(function ParcelMapView({
         </div>
         {isPhone && (
           <div ref={toolbarChipsRef} className="cane-map-toolbar-chips flex flex-wrap items-center gap-2">
-            {isYieldEnabled && (
-              <button type="button" onClick={toggleYield} aria-label="Turn off yield heatmap"
-                className="harvest-table-control flex items-center gap-2 rounded-full px-3 text-xs font-semibold">
-                Yield heatmap <X className="size-4" aria-hidden="true" />
-              </button>
-            )}
             <span role="status" className="cane-map-active-tool harvest-table-control rounded-full px-3 py-1 text-xs font-semibold">
               <span>{activeMapTool}</span><span className="cane-map-active-cut">Cut Hole</span>
             </span>
@@ -5272,25 +6345,93 @@ export default React.memo(function ParcelMapView({
           {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
             day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
-          {searchedPin && isSearchPopupOpen && !showMobileLot && (
+          {searchedPin &&
+            !isSearchPopupOpen &&
+            !isMapToolActive &&
+            !activePopupLotId &&
+            !activeKmlFeature &&
+            !showMobileLot && (
+              <button
+                {...overlayEvents}
+                ref={searchChipRef}
+                type="button"
+                style={{ visibility: 'hidden' }}
+                onClick={() => setIsSearchPopupOpen(true)}
+                aria-label={`Open details for ${searchedPin.planterName ? `${searchedPin.planterName}, ` : ''}${searchedPin.coordDisplay}`}
+                className="cane-search-label-pill absolute z-[415] flex max-w-[min(20rem,calc(100%-1.5rem))] -translate-x-1/2 -translate-y-full items-center gap-1 rounded-md px-2 py-1 text-left text-[10.5px] font-semibold leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)] data-[below=true]:translate-y-0 cursor-pointer"
+              >
+                <span className="relative flex min-w-0 items-center gap-1.5">
+                  {searchedPin.planterName && (
+                    <span className="max-w-[10.5rem] truncate font-semibold">
+                      {searchedPin.planterName}
+                    </span>
+                  )}
+                  {searchedPin.planterName && (
+                    <span aria-hidden="true" className="opacity-55">
+                      ·
+                    </span>
+                  )}
+                  <span className="shrink-0 font-mono font-semibold">
+                    {searchedPin.coordDisplay}
+                  </span>
+                </span>
+              </button>
+            )}
+
+          {searchedPin && isSearchPopupOpen && !isMapToolActive && !showMobileLot && (
             <div
               {...overlayEvents}
               ref={searchPopupRef}
+              role="dialog"
+              aria-label="Search pin details"
               style={{ visibility: 'hidden' }}
-              className="group absolute z-[420] w-max max-w-[calc(100%_-_1rem)] -translate-x-1/2 -translate-y-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs shadow-xl data-[below=true]:translate-y-0 dark:border-slate-700 dark:bg-slate-900"
+              className="group absolute z-[420] w-max max-w-[min(21rem,calc(100%-1rem))] -translate-x-1/2 -translate-y-full rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] px-3 py-2.5 text-xs text-[var(--harvest-ink)] shadow-xl data-[below=true]:translate-y-0"
             >
-              <span aria-hidden="true" style={{ left: 'var(--search-tip-x, 50%)' }} className="pointer-events-none absolute -bottom-1.5 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r border-slate-200 bg-white group-data-[below=true]:-top-1.5 group-data-[below=true]:rotate-[225deg] dark:border-slate-700 dark:bg-slate-900" />
-              <div className="relative flex items-start gap-2.5">
-                <div>
-                  <p className="font-bold text-slate-900 dark:text-white">Searched coordinates</p>
-                  <p className="mt-0.5 font-mono font-semibold text-emerald-700 dark:text-emerald-300">
-                    {Math.abs(searchedPin.lat)}° {searchedPin.lat < 0 ? 'S' : 'N'}, {Math.abs(searchedPin.lng)}° {searchedPin.lng < 0 ? 'W' : 'E'}
+              <span
+                aria-hidden="true"
+                style={{ left: 'var(--search-tip-x, 50%)' }}
+                className="pointer-events-none absolute -bottom-1.5 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r border-[var(--cr-border)] bg-[var(--harvest-surface)] group-data-[below=true]:-top-1.5 group-data-[below=true]:rotate-[225deg]"
+              />
+              <div className="relative flex items-center gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-bold text-[var(--harvest-ink)]">
+                    {searchedPin.planterName || 'Searched coordinates'}
                   </p>
+                  <p className="mt-0.5 break-all font-mono font-semibold text-[var(--harvest-teal)]">
+                    {searchedPin.coordDisplay}
+                  </p>
+                  {copiedSearchPin && (
+                    <p role="status" className="mt-0.5 text-[10.5px] font-semibold text-[var(--harvest-teal)]">
+                      Copied
+                    </p>
+                  )}
                 </div>
-                <button type="button" aria-label="Close searched coordinates" onClick={() => setIsSearchPopupOpen(false)}
-                  className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-100 focus-visible:outline-emerald-600 dark:hover:bg-slate-800">
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Tooltip label={copiedSearchPin ? 'Copied' : 'Copy coordinates'}>
+                    <button
+                      type="button"
+                      aria-label={copiedSearchPin ? 'Coordinates copied' : 'Copy coordinates'}
+                      onClick={handleCopySearchCoords}
+                      className="inline-flex min-h-9 min-w-9 sm:min-h-8 sm:min-w-8 items-center justify-center rounded-lg border border-transparent text-[var(--harvest-muted)] hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)] transition-colors cursor-pointer"
+                    >
+                      {copiedSearchPin ? (
+                        <Check className="h-4 w-4 text-[var(--harvest-teal)]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </Tooltip>
+                  <Tooltip label="Clear pin">
+                    <button
+                      type="button"
+                      aria-label="Clear pin"
+                      onClick={clearSearchPin}
+                      className="inline-flex min-h-9 min-w-9 sm:min-h-8 sm:min-w-8 items-center justify-center rounded-lg border border-transparent text-[var(--harvest-muted)] hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)] transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                </div>
               </div>
             </div>
           )}
@@ -5321,23 +6462,27 @@ export default React.memo(function ParcelMapView({
             </button>
           </div>
 
-          {/* Tablet and desktop navigation dock */}
-          {!isPhone && <div
-            onClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-            style={
-              isDesktop
-                ? undefined
-                : {
-                    bottom: `max(${sheetHeight + 16}px, calc(1rem + env(safe-area-inset-bottom, 0px)))`,
-                    transition:
-                      sheetDragH != null ? 'none' : 'bottom 240ms cubic-bezier(0.16, 1, 0.3, 1)',
-                  }
-            }
-            className="cane-map-nav absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[460] flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-xl p-1 gap-0.5 select-none"
-          >
-            <YieldHeatmapControls enabled={isYieldEnabled} onToggle={toggleYield} status={yieldStatus} />
-            {/* Rotate Left (-15°) */}
+          {/* Tablet and desktop bottom-right dock: Status Legend above zoom/compass controls */}
+          {!isPhone && (
+            <div
+              style={
+                isDesktop
+                  ? undefined
+                  : {
+                      bottom: `max(${sheetHeight + 16}px, calc(1rem + env(safe-area-inset-bottom, 0px)))`,
+                      transition:
+                        sheetDragH != null ? 'none' : 'bottom 240ms cubic-bezier(0.16, 1, 0.3, 1)',
+                    }
+              }
+              className="pointer-events-none absolute bottom-[calc(1rem_+_env(safe-area-inset-bottom,0px))] right-[calc(1rem_+_env(safe-area-inset-right,0px))] z-[445] flex flex-col items-end gap-2 select-none"
+            >
+              {statusLegend}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="cane-map-nav pointer-events-auto flex items-center bg-[var(--harvest-surface)] border border-[var(--cr-border)] rounded-xl shadow-xl p-1 gap-0.5"
+              >
+                {/* Rotate Left (-15°) */}
             <button
               type="button"
               onClick={() => rotateByStep(-15)}
@@ -5361,12 +6506,25 @@ export default React.memo(function ParcelMapView({
 
             <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
+            {/* Zoom to all fields */}
+            <button
+              type="button"
+              onClick={handleZoomToAllFields}
+              disabled={Boolean(boundaryStatus) || visiblePolygonCount === 0}
+              aria-label="Zoom to all fields"
+              title="Zoom to all fields"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
             {/* Zoom Out (−) */}
             <button
               type="button"
               onClick={() => mapInstanceRef.current?.zoomOut()}
+              aria-label="Zoom Out"
               title="Zoom Out"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
             >
               −
             </button>
@@ -5375,12 +6533,15 @@ export default React.memo(function ParcelMapView({
             <button
               type="button"
               onClick={() => mapInstanceRef.current?.zoomIn()}
+              aria-label="Zoom In"
               title="Zoom In"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer"
+              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
             >
               +
             </button>
-          </div>}
+              </div>
+            </div>
+          )}
 
           {(importStatus || renderProgress) && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[460] px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-semibold shadow-lg pointer-events-none">
@@ -5898,17 +7059,10 @@ export default React.memo(function ParcelMapView({
           )}
 
           {/* FLOATING LOT POPUP CONTAINER ABOVE PLOTTED AREA */}
-          {yieldResults && yieldHover && !activePopupLot && !isSplittingPlot && (
-            <div className="pointer-events-none absolute z-[440] w-max max-w-[min(13rem,90%)] -translate-y-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              style={{ left: `clamp(8px, ${yieldHover.x + 12}px, calc(100% - min(13rem, 90%) - 8px))`, top: Math.max(64, yieldHover.y - 10) }}>
-              <p className="truncate font-semibold">{lots.find((lot) => lot.id === yieldHover.id)?.planter}</p>
-              <YieldDetails result={yieldResults.get(yieldHover.id)} />
-            </div>
-          )}
-
           <MobileBottomStack {...mobileStackProps}>
           {isPhone && !showMobileLot && (
             <div className="cane-map-mobile-controls flex flex-col items-end gap-2">
+              {statusLegend}
               {drawButton}
               {compassButton}
             </div>
@@ -5970,7 +7124,7 @@ export default React.memo(function ParcelMapView({
                 </div>
               ) : <div
                 className={
-                  'h-1.5 w-full ' + getStatusStyles(activePopupLot.status).bar
+                  'h-1.5 w-full ' + getStatusColors(activePopupLot.status).bar
                 }
               />}
 
@@ -6108,7 +7262,7 @@ export default React.memo(function ParcelMapView({
                         >
                           <div
                             style={{ width: progressPct + '%' }}
-                            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400"
+                            className={'h-full rounded-full ' + getStatusColors(activePopupLot.status).bar}
                           />
                         </div>
                         <div className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -6116,7 +7270,7 @@ export default React.memo(function ParcelMapView({
                         </div>
                       </div>
                     </div>
-                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusStyles(activePopupLot.status).badge}>
+                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusColors(activePopupLot.status).badge}>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-80">
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{plan.label}</span>
@@ -6138,9 +7292,6 @@ export default React.memo(function ParcelMapView({
                 })()}
 
                 <PopupCoordinates latitude={activePopupLot.latitude} longitude={activePopupLot.longitude} />
-                {yieldResults && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
-                  <YieldDetails result={yieldResults.get(activePopupLot.id)} />
-                </div>}
 
                 {!isReadOnly && activePopupLot.rowVersion && !activePopupLot.pendingSync && onUseSavedLot && (
                   <button type="button" onClick={() => onUseSavedLot(activePopupLot)}

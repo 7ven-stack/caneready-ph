@@ -1,4 +1,4 @@
-﻿import { getLotStorageItem, setLotStorageItem, removeLotStorageItem, getLotStorageScope } from './lotStorage.js';
+import { getLotStorageItem, setLotStorageItem, removeLotStorageItem, getLotStorageScope } from './lotStorage.js';
 import { supabase as sharedSupabase, createSessionClient } from '../supabaseClient.js';
 import { INITIAL_LOTS } from '../data/initialLots';
 import {
@@ -351,7 +351,7 @@ function toOptionalNumber(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-function fromSqlRow(row, { includeGeometry = true } = {}) {
+export function fromSqlRow(row, { includeGeometry = true } = {}) {
   const fallbackSeed = INITIAL_LOTS.find((l) => l.id === row.id) || {};
   const plantingDate = row.planting_date ?? row.plantingDate ?? '2025-11-01';
   const storedAge = Number(row.crop_age_months ?? row.cropAgeMonths ?? 0);

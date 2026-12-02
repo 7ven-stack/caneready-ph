@@ -16,11 +16,11 @@
   --analytics-track: var(--harvest-track);
   --analytics-chart-accent: var(--harvest-teal);
   /* Harvest status colors shared by the donut, its legend, and the Area breakdown bar. */
-  --analytics-status-cut: var(--analytics-chart-accent);
-  --analytics-status-partly-cut: var(--harvest-orange);
-  --analytics-status-no-cut: var(--harvest-blue);
-  /* Peak highlight in the logged charts; kept distinct from every status color. */
-  --analytics-chart-peak: var(--harvest-amber);
+  --analytics-status-cut: var(--cr-status-harvested);
+  --analytics-status-partly-cut: var(--cr-status-partial);
+  --analytics-status-no-cut: var(--cr-status-planned);
+  /* Peak highlight in the logged charts: neutral ink tone so it never reads as a harvest status color. */
+  --analytics-chart-peak: color-mix(in oklab, var(--analytics-text) 82%, var(--analytics-surface));
   --analytics-tooltip-shadow: 0 6px 20px color-mix(in oklab, var(--analytics-text) 10%, transparent);
   --analytics-space-1: 0.25rem;
   --analytics-space-2: 0.5rem;
@@ -171,6 +171,35 @@ html.dark .analytics-root {
   font-weight: 600;
   line-height: 1.02;
   letter-spacing: -0.03em;
+}
+
+.planter-analytics-greeting {
+  display: grid;
+  gap: 0.1875rem;
+  min-inline-size: 0;
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: var(--analytics-radius-card);
+  background: var(--analytics-surface);
+  box-shadow: var(--analytics-card-shadow);
+}
+
+.planter-analytics-greeting-line {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--analytics-text);
+}
+
+.planter-analytics-greeting-summary {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  min-block-size: 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
 }
 
 .planter-analytics-harvest-grid {
@@ -374,11 +403,18 @@ html.dark .analytics-root {
 
 .planter-analytics-kpi-skeleton {
   display: block;
-  inline-size: 5rem;
+  inline-size: 6.5rem;
   max-inline-size: 100%;
-  block-size: 1rem;
-  margin-block-start: var(--analytics-space-2);
+  block-size: 1.75rem;
+  margin-block-start: var(--analytics-space-1);
   border-radius: var(--analytics-radius-control);
+}
+
+.planter-analytics-donut-skeleton {
+  inline-size: 100%;
+  block-size: 100%;
+  -webkit-mask-image: radial-gradient(closest-side, transparent 76%, #000 77%);
+  mask-image: radial-gradient(closest-side, transparent 76%, #000 77%);
 }
 
 .planter-analytics-card-title {
@@ -722,6 +758,8 @@ html.dark .analytics-root {
 
 .planter-analytics-chart-bar[data-peak] {
   fill: var(--analytics-chart-peak);
+  stroke: var(--analytics-text);
+  stroke-width: 1;
 }
 
 .planter-analytics-chart-bar[data-active] {
@@ -804,18 +842,16 @@ html.dark .analytics-root {
 
 .planter-analytics-chart-skeleton {
   display: flex;
-  inline-size: min(100%, 16rem);
-  block-size: 4.5rem;
+  inline-size: min(100%, 20rem);
+  block-size: 7rem;
   align-items: flex-end;
   justify-content: center;
   gap: var(--analytics-space-2);
-  margin-block-end: var(--analytics-space-1);
 }
 
-.planter-analytics-chart-skeleton > span {
+.planter-analytics-chart-skeleton-bar {
   flex: 1;
   border-radius: var(--analytics-radius-control) var(--analytics-radius-control) 0 0;
-  background: var(--analytics-track);
 }
 
 .planter-analytics-retry {
@@ -1130,7 +1166,7 @@ html.dark .analytics-root {
 
   .planter-analytics-workspace { padding-block-end: 0; }
 
-  .planter-analytics-data { grid-template-rows: auto minmax(0, 1fr); }
+  .planter-analytics-data { grid-template-rows: auto auto minmax(0, 1fr); }
 
   .planter-analytics-overview-header {
     align-items: center;

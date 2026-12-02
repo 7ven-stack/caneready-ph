@@ -1,8 +1,10 @@
-﻿import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import { AppShellSkeleton } from './components/Skeleton.jsx';
 import AuthGate from './AuthGate.jsx';
 import { Analytics } from '@vercel/analytics/react';
+import './utils/statusColors.js';
 import './index.css';
 
 const App = lazy(() => import('./App.jsx'));
@@ -62,7 +64,7 @@ if (typeof window !== 'undefined') {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <Suspense fallback={<div className="cr-status">Loading harvest profile…</div>}>
+      <Suspense fallback={<AppShellSkeleton />}>
         <AuthGate>
           <App />
         </AuthGate>

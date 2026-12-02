@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { getCanonicalStatusBucket, isPartiallyHarvested, sumParcelAreaHa } from '../utils/caneCalculations';
+import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 
 const STATUS_CATEGORIES = [
   {
@@ -110,7 +111,8 @@ export default function KpiStrip({
   };
 
   const isInitialLoading = isLoading && lots.length === 0;
-  const canSelectStatus = Boolean(onSelectStatus) && !isInitialLoading;
+  const showSkeleton = useDelayedSkeleton(isInitialLoading);
+  const canSelectStatus = Boolean(onSelectStatus) && !isInitialLoading && !showSkeleton;
   const summaries = [
     { key: 'ALL', label: 'All planter lots', count: metrics.totalLots, ha: metrics.totalHa },
     ...metrics.byStatus,
@@ -137,8 +139,12 @@ export default function KpiStrip({
                 <span>{stat.shortLabel || 'All'}</span>
                 <span className="flex items-center justify-center gap-1.5">
                   <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' +
-                    (stat.key === 'ALL' ? 'bg-[var(--harvest-teal)]' : 'harvest-table-status-mark')} />
-                  <span className="harvest-table-muted tabular-nums">{isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}</span>
+                    (stat.key === 'ALL' ? 'bg-[var(--harvest-muted)]' : 'harvest-table-status-mark')} />
+                  {showSkeleton ? (
+                    <Skeleton className="h-3.5 w-7" rounded="sm" />
+                  ) : (
+                    <span className="harvest-table-muted tabular-nums">{isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}</span>
+                  )}
                   {selected && <Check className="harvest-table-accent size-3.5 shrink-0" aria-hidden="true" />}
                 </span>
               </button>
@@ -160,10 +166,14 @@ export default function KpiStrip({
           </button>
         </div>
         <div aria-hidden="true" className="harvest-table-track mx-2 mb-2 mt-1 flex h-1 overflow-hidden rounded-full">
-          {metrics.byStatus.filter(stat => stat.ha > 0).map(stat => (
-            <span key={stat.key} data-harvest-status={stat.key} className="harvest-table-status-mark h-full"
-              style={{ width: stat.pct + '%' }} />
-          ))}
+          {showSkeleton ? (
+            <Skeleton className="h-full w-full" rounded="full" />
+          ) : (
+            metrics.byStatus.filter(stat => stat.ha > 0).map(stat => (
+              <span key={stat.key} data-harvest-status={stat.key} className="harvest-table-status-mark h-full"
+                style={{ width: stat.pct + '%' }} />
+            ))
+          )}
         </div>
         <dialog ref={statusSheetRef} id={statusSheetId} aria-labelledby={statusSheetId + '-title'}
           className="cane-table-filter-sheet m-0 mt-auto w-full max-w-none overflow-hidden rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)]"
@@ -248,7 +258,7 @@ export default function KpiStrip({
                     aria-hidden="true"
                     className={
                       'size-2 shrink-0 rounded-full ' +
-                      (isTotal ? 'bg-[var(--harvest-teal)]' : 'harvest-table-status-mark')
+                      (isTotal ? 'bg-[var(--harvest-muted)]' : 'harvest-table-status-mark')
                     }
                   />
                   {compactLabel ? (
@@ -260,28 +270,41 @@ export default function KpiStrip({
                     <span className="truncate">{stat.label}</span>
                   )}
                 </span>
-                <span
-                  className={
-                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ' +
-                    (isSelected
-                      ? 'bg-[var(--harvest-surface)] harvest-table-ink shadow-2xs'
-                      : 'harvest-table-track harvest-table-muted')
-                  }
-                >
-                  {isInitialLoading ? '—' : isTotal ? '100%' : formatShare(stat.pct)}
-                  <span className="sr-only"> of field area</span>
-                </span>
+                {showSkeleton ? (
+                  <Skeleton className="h-4 w-10 shrink-0" rounded="full" />
+                ) : (
+                  <span
+                    className={
+                      'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ' +
+                      (isSelected
+                        ? 'bg-[var(--harvest-surface)] harvest-table-ink shadow-2xs'
+                        : 'harvest-table-track harvest-table-muted')
+                    }
+                  >
+                    {isInitialLoading ? '—' : isTotal ? '100%' : formatShare(stat.pct)}
+                    <span className="sr-only"> of field area</span>
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 tabular-nums">
-                <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-2xl font-bold leading-none tracking-tight harvest-table-ink">
-                    {isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}
-                  </span>
-                  <span className="text-[11px] font-medium harvest-table-muted">{stat.count === 1 ? 'lot' : 'lots'}</span>
-                </span>
-                <span className="whitespace-nowrap text-xs font-medium harvest-table-muted">
-                  {isInitialLoading ? '—' : AREA_FORMAT.format(stat.ha)} ha
-                </span>
+                {showSkeleton ? (
+                  <>
+                    <Skeleton className="h-6 w-14" />
+                    <Skeleton className="h-3.5 w-16" />
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                      <span className="text-2xl font-bold leading-none tracking-tight harvest-table-ink">
+                        {isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}
+                      </span>
+                      <span className="text-[11px] font-medium harvest-table-muted">{stat.count === 1 ? 'lot' : 'lots'}</span>
+                    </span>
+                    <span className="whitespace-nowrap text-xs font-medium harvest-table-muted">
+                      {isInitialLoading ? '—' : AREA_FORMAT.format(stat.ha)} ha
+                    </span>
+                  </>
+                )}
               </div>
             </button>
           );
@@ -294,38 +317,46 @@ export default function KpiStrip({
             Field area by status
           </span>
           <span className="whitespace-nowrap font-semibold harvest-table-ink tabular-nums">
-            {isInitialLoading ? '—' : AREA_FORMAT.format(metrics.totalHa)} ha
+            {showSkeleton ? (
+              <Skeleton className="inline-block h-3.5 w-14 align-middle" />
+            ) : (
+              `${isInitialLoading ? '—' : AREA_FORMAT.format(metrics.totalHa)} ha`
+            )}
           </span>
         </div>
 
         <div role="group" aria-label="Share of field area by status" className="harvest-table-track flex h-2.5 min-w-0 items-center gap-[2px] overflow-hidden rounded-full p-[1px]">
-          {metrics.byStatus.map((stat) => {
-            if (stat.ha <= 0) return null;
-            const details = stat.label + ': ' + AREA_FORMAT.format(stat.ha) + ' ha (' + formatShare(stat.pct) + ' of field area)';
-            return (
-              <button
-                key={stat.key}
-                type="button"
-                data-harvest-status={stat.key}
-                aria-label={details}
-                aria-pressed={statusFilter === stat.key}
-                disabled={!canSelectStatus}
-                onClick={() => handleCardClick(stat.key)}
-                {...hoverProps(stat.key)}
-                style={{ width: stat.pct + '%' }}
-                title={details}
-                className={
-                  'harvest-table-status-mark relative h-full min-w-[4px] first:rounded-l-full last:rounded-r-full enabled:cursor-pointer transition-opacity ' +
-                  FILTER_FOCUS +
-                  (hoveredKey === stat.key || statusFilter === stat.key
-                    ? ' ring-1 ring-inset ring-[var(--harvest-ink)] opacity-100'
-                    : statusFilter !== 'ALL'
-                    ? ' opacity-55 hover:opacity-90'
-                    : ' hover:opacity-90')
-                }
-              />
-            );
-          })}
+          {showSkeleton ? (
+            <Skeleton className="h-full w-full" rounded="full" />
+          ) : (
+            metrics.byStatus.map((stat) => {
+              if (stat.ha <= 0) return null;
+              const details = stat.label + ': ' + AREA_FORMAT.format(stat.ha) + ' ha (' + formatShare(stat.pct) + ' of field area)';
+              return (
+                <button
+                  key={stat.key}
+                  type="button"
+                  data-harvest-status={stat.key}
+                  aria-label={details}
+                  aria-pressed={statusFilter === stat.key}
+                  disabled={!canSelectStatus}
+                  onClick={() => handleCardClick(stat.key)}
+                  {...hoverProps(stat.key)}
+                  style={{ width: stat.pct + '%' }}
+                  title={details}
+                  className={
+                    'harvest-table-status-mark relative h-full min-w-[4px] first:rounded-l-full last:rounded-r-full enabled:cursor-pointer transition-opacity ' +
+                    FILTER_FOCUS +
+                    (hoveredKey === stat.key || statusFilter === stat.key
+                      ? ' ring-1 ring-inset ring-[var(--harvest-ink)] opacity-100'
+                      : statusFilter !== 'ALL'
+                      ? ' opacity-55 hover:opacity-90'
+                      : ' hover:opacity-90')
+                  }
+                />
+              );
+            })
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-x-1 md:col-span-2 lg:col-span-1">
