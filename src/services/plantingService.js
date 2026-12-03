@@ -424,6 +424,7 @@ export async function createField(projectId, fieldData = {}) {
       : autoExpected;
 
   const row = {
+    ...(fieldData.id ? { id: fieldData.id } : {}),
     project_id: projectId,
     planter_name: String(fieldData.planterName || '').trim() || null,
     hacienda: String(fieldData.hacienda || '').trim() || null,
@@ -447,6 +448,17 @@ export async function createField(projectId, fieldData = {}) {
       .insert(row)
       .select('*')
       .single();
+
+    // A retry may follow a successful insert whose response was lost.
+    if (error?.code === '23505' && row.id) {
+      const { data: savedField } = await supabase
+        .from('planting_fields')
+        .select('*')
+        .eq('project_id', projectId)
+        .eq('id', row.id)
+        .maybeSingle();
+      if (savedField) return { ok: true, field: fromPlantingFieldRow(savedField), error: null };
+    }
 
     if (error) {
       return {

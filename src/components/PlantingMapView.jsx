@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { booleanValid, kinks, polygon } from '@turf/turf';
 import {
-  AlertCircle,
   ArrowRight,
   Check,
   ChevronDown,
@@ -144,6 +144,23 @@ function styleKey(style) {
   return `${style.color}|${style.fillColor}|${style.weight}|${style.opacity}|${style.fillOpacity}`;
 }
 
+function PlantingFieldsError({ error, onRetry }) {
+  return (
+    <div role="alert" className="px-4 py-4 text-center space-y-2">
+      <p className="text-sm font-semibold">Couldn’t load planting fields</p>
+      <p className="text-xs text-[var(--harvest-muted)]">{error}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[var(--harvest-primary-solid)] px-3 text-xs font-semibold text-[var(--harvest-on-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+      >
+        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+        Retry
+      </button>
+    </div>
+  );
+}
+
 export default React.memo(function PlantingMapView({
   project,
   fields = [],
@@ -152,7 +169,9 @@ export default React.memo(function PlantingMapView({
   isLoading = false,
   loadError = '',
   onRetry,
+  onDraftChange,
   onStartRegisterField,
+  mapViewGetterRef,
 }) {
   const [viewportW, setViewportW] = useState(() =>
     typeof window === 'undefined' ? 1280 : window.innerWidth
@@ -177,6 +196,7 @@ export default React.memo(function PlantingMapView({
   // Admin Draw state
   const [isDrawing, setIsDrawing] = useState(false);
   const [draftCoords, setDraftCoords] = useState([]);
+  const [draftError, setDraftError] = useState('');
 
   const mapViewportRef = useRef(null);
   const mapContainerRef = useRef(null);
@@ -208,6 +228,27 @@ export default React.memo(function PlantingMapView({
 
   const showSidebarSkeleton = useDelayedSkeleton(isLoading && fields.length === 0);
   const draftAreaHa = useMemo(() => computePlantingFieldAreaHa(draftCoords), [draftCoords]);
+  const hasDraft = draftCoords.length > 0;
+
+  useEffect(() => {
+    onDraftChange?.(hasDraft);
+    return () => onDraftChange?.(false);
+  }, [hasDraft, onDraftChange]);
+
+  useEffect(() => {
+    setDraftError('');
+  }, [draftCoords]);
+
+  useEffect(() => {
+    if (!mapViewGetterRef) return undefined;
+    mapViewGetterRef.current = () => {
+      const map = mapInstanceRef.current;
+      if (!map) return null;
+      const { lat, lng } = map.getCenter().wrap();
+      return { center: [lat, lng], zoom: map.getZoom() };
+    };
+    return () => { mapViewGetterRef.current = null; };
+  }, [mapViewGetterRef]);
 
   useEffect(() => {
     const onResize = () => setViewportW(window.innerWidth);
@@ -381,8 +422,9 @@ export default React.memo(function PlantingMapView({
       center: initialCenter,
       zoom: initialZoom,
       zoomControl: false,
-      preferCanvas: true,
-      renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
+      // Planting views remount when switching tabs or projects. Use SVG and
+      // disable animated zoom so Leaflet has no pending redraw on teardown.
+      zoomAnimation: false,
       attributionControl: false,
     });
 
@@ -426,9 +468,12 @@ export default React.memo(function PlantingMapView({
     const handleMapClick = (event) => {
       if (!isDrawingRef.current) return;
       // Leaflet click provides [lat, lng]; store directly in Leaflet [lat, lng] ring format.
-      const lat = Number(event.latlng.lat.toFixed(6));
-      const lng = Number(event.latlng.lng.toFixed(6));
-      setDraftCoords((prev) => [...prev, [lat, lng]]);
+      const point = event.latlng.wrap();
+      const lat = Number(point.lat.toFixed(6));
+      const lng = Number(point.lng.toFixed(6));
+      setDraftCoords((prev) => prev.some(([y, x]) => y === lat && x === lng)
+        ? prev
+        : [...prev, [lat, lng]]);
     };
 
     map.on('zoomend', handleZoomChange);
@@ -644,6 +689,13 @@ export default React.memo(function PlantingMapView({
     const pts = draftCoordsRef.current;
     if (!Array.isArray(pts) || pts.length < 3) return;
     const areaHa = computePlantingFieldAreaHa(pts);
+    // Turf polygons are closed rings in [lng, lat] order.
+    const ring = pts.map(([lat, lng]) => [lng, lat]);
+    const boundary = polygon([[...ring, ring[0]]]);
+    if (!(areaHa > 0) || !booleanValid(boundary) || kinks(boundary).features.length > 0) {
+      setDraftError('Draw a field with a measurable area and edges that don’t cross. Use Undo to correct the boundary.');
+      return;
+    }
     setIsDrawing(false);
     setDraftCoords([]);
     onStartRegisterField?.({
@@ -939,9 +991,10 @@ export default React.memo(function PlantingMapView({
             <button
               type="button"
               onClick={() => (isDrawing ? handleCancelDraw() : setIsDrawing(true))}
+              disabled={!isDrawing && (isLoading || Boolean(loadError))}
               aria-pressed={isDrawing}
               className={
-                'inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 font-semibold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
+                'inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
                 (isDrawing
                   ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200'
                   : 'border-transparent bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)]')
@@ -1050,21 +1103,7 @@ export default React.memo(function PlantingMapView({
                 ))}
               </div>
             ) : loadError && fields.length === 0 ? (
-              <div role="alert" className="px-4 py-6 text-center space-y-2">
-                <AlertCircle className="mx-auto h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                <p className="text-xs font-semibold">Couldn’t load planting fields</p>
-                <p className="text-[11px] text-[var(--harvest-muted)]">{loadError}</p>
-                {onRetry && (
-                  <button
-                    type="button"
-                    onClick={onRetry}
-                    className="inline-flex min-h-8 items-center gap-1 rounded-md bg-[var(--harvest-primary-solid)] px-3 py-1 text-xs font-semibold text-[var(--harvest-on-primary)] cursor-pointer"
-                  >
-                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                    <span>Retry</span>
-                  </button>
-                )}
-              </div>
+              <PlantingFieldsError error={loadError} onRetry={onRetry} />
             ) : groupedByHacienda.length === 0 ? (
               <p className="px-4 py-6 text-center text-xs text-[var(--harvest-muted)]">
                 {fields.length === 0
@@ -1170,6 +1209,12 @@ export default React.memo(function PlantingMapView({
         <div ref={mapViewportRef} className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
           <div ref={mapContainerRef} className="h-full w-full z-0" />
 
+          {!isSidePanelOpen && loadError && (
+            <div className="absolute top-3 left-1/2 z-[410] w-max max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] shadow-lg">
+              <PlantingFieldsError error={loadError} onRetry={onRetry} />
+            </div>
+          )}
+
           {/* Active Draw bar */}
           {isDrawing && !isReadOnly && (
             <div
@@ -1192,7 +1237,7 @@ export default React.memo(function PlantingMapView({
               </button>
               <button
                 type="button"
-                disabled={draftCoords.length < 3}
+                disabled={draftCoords.length < 3 || isLoading || Boolean(loadError)}
                 onClick={handleFinishDraw}
                 className="inline-flex min-h-8 items-center gap-1 rounded-md bg-[var(--harvest-primary-solid)] px-3 font-semibold text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)] disabled:opacity-40 cursor-pointer"
               >
@@ -1206,6 +1251,7 @@ export default React.memo(function PlantingMapView({
               >
                 Cancel
               </button>
+              {draftError && <p role="alert" className="w-full text-rose-700 dark:text-rose-300">{draftError}</p>}
             </div>
           )}
 
@@ -1217,7 +1263,7 @@ export default React.memo(function PlantingMapView({
                   <Sprout className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <p className="text-sm font-bold text-[var(--harvest-ink)]">
-                  No planting fields yet. Draw a field to start
+                  {isReadOnly ? 'No planting fields yet.' : 'No planting fields yet. Draw a field to start.'}
                 </p>
                 {!isReadOnly && (
                   <button
