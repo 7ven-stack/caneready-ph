@@ -44,6 +44,7 @@ import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
 import DrivePhotosModal from './components/DrivePhotosModal.jsx';
 import NewMapProjectDialog from './components/NewMapProjectDialog.jsx';
+import PlantingFieldRegisterDialog from './components/PlantingFieldRegisterDialog.jsx';
 import PlantingPlaceholderPanel from './components/PlantingPlaceholderPanel.jsx';
 import { useConfirm } from './components/ConfirmDialog.jsx';
 import useDrivePhotos from './hooks/useDrivePhotos.js';
@@ -56,6 +57,7 @@ import {
   renameProject as renamePlantingProject,
   archiveProject as archivePlantingProject,
   listFields as listPlantingFields,
+  createField as createPlantingField,
   loadSavedActiveProjectId,
   saveActiveProjectId,
   loadCachedPlantingProjects,
@@ -66,8 +68,10 @@ import {
 import { evaluatePlantingField } from './utils/plantingCalculations.js';
 import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
+const loadPlantingMap = () => import('./components/PlantingMapView.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
+const PlantingMapView = lazy(loadPlantingMap);
 const GisAdvancedTools = lazy(loadGisTools);
 const EMPTY_MAP_LOTS = [];
 
@@ -716,10 +720,30 @@ export default function App({ session, user, isReadOnly = false }) {
   );
 
   const isPlantingProjectActive = Boolean(activeProjectId && activePlantingProject);
+  const [pendingPlantingPolygon, setPendingPlantingPolygon] = useState(null);
   const activePlantingProjectsOnly = useMemo(
     () => plantingProjects.filter((project) => !project.archivedAt),
     [plantingProjects]
   );
+
+  // Read-only suggestions for Register Planting Field dialog (never mutates harvest lots)
+  const harvestPlanterSuggestions = useMemo(() => {
+    const names = new Set();
+    for (const lot of evaluatedLots) {
+      const n = String(lot?.planter || '').trim();
+      if (n) names.add(n);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [evaluatedLots]);
+
+  const projectVarietySuggestions = useMemo(() => {
+    const vars = new Set();
+    for (const field of evaluatedPlantingFields) {
+      const v = String(field?.variety || '').trim();
+      if (v) vars.add(v);
+    }
+    return Array.from(vars).sort((a, b) => a.localeCompare(b));
+  }, [evaluatedPlantingFields]);
 
   const handleSelectProject = useCallback(
     async (nextProjectId) => {
@@ -751,6 +775,15 @@ export default function App({ session, user, isReadOnly = false }) {
           cancelLabel: 'Stay here',
         });
         if (!proceed) return;
+      } else if (activeProjectId && pendingPlantingPolygon) {
+        const proceed = await confirmProjectAction({
+          title: 'Discard unsaved planting field?',
+          description:
+            'You have a drawn planting field open for registration. Switching projects will discard the unsaved polygon.',
+          confirmLabel: 'Switch project',
+          cancelLabel: 'Stay here',
+        });
+        if (!proceed) return;
       }
 
       setSelectedLotId(null);
@@ -760,6 +793,7 @@ export default function App({ session, user, isReadOnly = false }) {
       setIsMergeMode(false);
       setMergeSelectedIds([]);
       setMergePrimaryId('');
+      setPendingPlantingPolygon(null);
       setActiveProjectId(normalizedNext);
     },
     [
@@ -771,6 +805,7 @@ export default function App({ session, user, isReadOnly = false }) {
       isMergeMode,
       isReadOnly,
       pendingOps.length,
+      pendingPlantingPolygon,
       confirmProjectAction,
       setActiveProjectId,
     ]
@@ -911,7 +946,37 @@ export default function App({ session, user, isReadOnly = false }) {
     ]
   );
 
-  void plantingRealtime;
+  const markPlantingLocalWrite = plantingRealtime.markLocalWrite;
+  const handleCreatePlantingField = useCallback(
+    async (fieldInput) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      if (!activeProjectId) {
+        return { ok: false, error: 'No active planting project selected.' };
+      }
+      const res = await createPlantingField(activeProjectId, fieldInput);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) => [
+          res.field,
+          ...prev.filter((f) => String(f.id) !== String(res.field.id)),
+        ]);
+        setPendingPlantingPolygon(null);
+        const areaText = Number.isFinite(Number(res.field.areaHa))
+          ? ` (${Number(res.field.areaHa).toFixed(2)} ha)`
+          : '';
+        showToast(
+          'success',
+          'Planting Field Registered',
+          `${res.field.planterName || 'New planting field'}${areaText} saved.`
+        );
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, markPlantingLocalWrite]
+  );
 
   const handleQuickScheduleCut = useCallback(
     (lot) => {
@@ -1980,7 +2045,24 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {/* FULL-SCREEN MAP MODE vs. DASHBOARD TABLE MODE */}
-      {isPlantingProjectActive && (
+      {isPlantingProjectActive && viewMode === 'map' && (
+        <main className="cane-map-screen flex-1 min-h-0 w-full flex flex-col overflow-hidden">
+          <MapLoadBoundary>
+            <PlantingMapView
+              project={activePlantingProject}
+              fields={evaluatedPlantingFields}
+              darkMode={darkMode}
+              isReadOnly={isReadOnly}
+              isLoading={isLoadingPlantingFields}
+              loadError={plantingFieldsError}
+              onRetry={reloadPlantingFields}
+              onStartRegisterField={setPendingPlantingPolygon}
+            />
+          </MapLoadBoundary>
+        </main>
+      )}
+
+      {isPlantingProjectActive && viewMode !== 'map' && (
         <PlantingPlaceholderPanel
           project={activePlantingProject}
           fieldCount={evaluatedPlantingFields.length}
@@ -2331,6 +2413,20 @@ export default function App({ session, user, isReadOnly = false }) {
           isReadOnly={isReadOnly}
           onClose={() => setProjectDialogState(null)}
           onSubmit={handleSubmitProjectDialog}
+        />
+      )}
+
+      {!isReadOnly && isPlantingProjectActive && (
+        <PlantingFieldRegisterDialog
+          isOpen={Boolean(pendingPlantingPolygon)}
+          isReadOnly={isReadOnly}
+          projectName={activePlantingProject?.name || ''}
+          drawnCoordinates={pendingPlantingPolygon?.coordinates || null}
+          drawnAreaHa={pendingPlantingPolygon?.areaHa ?? null}
+          planterSuggestions={harvestPlanterSuggestions}
+          varietySuggestions={projectVarietySuggestions}
+          onCancel={() => setPendingPlantingPolygon(null)}
+          onSave={handleCreatePlantingField}
         />
       )}
 

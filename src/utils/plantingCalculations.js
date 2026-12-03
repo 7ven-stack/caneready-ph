@@ -16,6 +16,8 @@ export const PLANTING_AGE_BANDS = [
     maxMonths: 2,
     fill: '#5eead4',
     stroke: '#ccfbf1',
+    light: { fill: '#5eead4', stroke: '#0f766e' },
+    dark: { fill: '#99f6e4', stroke: '#ccfbf1' },
     dotClass: 'bg-teal-300 dark:bg-teal-300',
     badgeClass:
       'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border-teal-200 dark:border-teal-800',
@@ -28,6 +30,8 @@ export const PLANTING_AGE_BANDS = [
     maxMonths: 5,
     fill: '#14b8a6',
     stroke: '#ccfbf1',
+    light: { fill: '#14b8a6', stroke: '#115e59' },
+    dark: { fill: '#2dd4bf', stroke: '#ccfbf1' },
     dotClass: 'bg-teal-500 dark:bg-teal-400',
     badgeClass:
       'bg-teal-100/80 dark:bg-teal-900/60 text-teal-900 dark:text-teal-100 border-teal-300 dark:border-teal-700',
@@ -40,6 +44,8 @@ export const PLANTING_AGE_BANDS = [
     maxMonths: 8,
     fill: '#0f766e',
     stroke: '#99f6e4',
+    light: { fill: '#0f766e', stroke: '#042f2e' },
+    dark: { fill: '#0d9488', stroke: '#99f6e4' },
     dotClass: 'bg-teal-700 dark:bg-teal-500',
     badgeClass:
       'bg-teal-100 dark:bg-teal-900/80 text-teal-950 dark:text-teal-100 border-teal-400 dark:border-teal-600',
@@ -52,6 +58,8 @@ export const PLANTING_AGE_BANDS = [
     maxMonths: Infinity,
     fill: '#134e4a',
     stroke: '#5eead4',
+    light: { fill: '#134e4a', stroke: '#ccfbf1' },
+    dark: { fill: '#115e59', stroke: '#5eead4' },
     dotClass: 'bg-teal-900 dark:bg-teal-600',
     badgeClass:
       'bg-teal-200/80 dark:bg-teal-950 text-teal-950 dark:text-teal-50 border-teal-500 dark:border-teal-500',
