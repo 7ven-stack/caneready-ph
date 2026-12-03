@@ -16,6 +16,8 @@
     --cr-border: #cbd5e1;
     --cr-border-strong: #94a3b8;
     --cr-divider: #d5dde7;
+    --cr-map-halo-on-dark: rgba(248, 250, 252, 0.88);
+    --cr-map-halo-on-light: rgba(15, 23, 42, 0.72);
     --harvest-canvas: #eef2f7;
     --harvest-surface: #ffffff;
     --harvest-ink: #0f172a;
@@ -27,6 +29,7 @@
     --harvest-divider: var(--cr-border);
     --harvest-primary-solid: #047857;
     --harvest-primary-hover: #065f46;
+    --cr-search-pin-red: #dc2626;
     --harvest-on-primary: #f8fafc;
     --harvest-on-primary-muted: #d1fae5;
     --harvest-teal: var(--harvest-primary-solid);
@@ -36,6 +39,7 @@
     --harvest-slate: #64748b;
     --harvest-purple: #7e22ce;
     --harvest-tint-strength: 12%;
+    /* Status CSS variables (--cr-status-*) are populated from src/utils/statusColors.js. */
     --harvest-green-tint: color-mix(in oklab, var(--harvest-teal) var(--harvest-tint-strength), var(--harvest-surface));
     --harvest-orange-tint: color-mix(in oklab, var(--harvest-orange) var(--harvest-tint-strength), var(--harvest-surface));
     --harvest-amber-tint: color-mix(in oklab, var(--harvest-amber) var(--harvest-tint-strength), var(--harvest-surface));
@@ -55,6 +59,8 @@
     --cr-border: rgba(255, 255, 255, 0.18);
     --cr-border-strong: rgba(255, 255, 255, 0.28);
     --cr-divider: rgba(255, 255, 255, 0.13);
+    --cr-map-halo-on-dark: rgba(241, 245, 249, 0.86);
+    --cr-map-halo-on-light: rgba(15, 23, 42, 0.82);
     --harvest-canvas: #080e1a;
     --harvest-surface: #111b2e;
     --harvest-ink: #f8fafc;
@@ -162,28 +168,43 @@ html.dark .harvest-table-theme { color-scheme: dark; }
 }
 .harvest-table-theme input[type="checkbox"] { accent-color: var(--harvest-teal); }
 .harvest-table-theme .harvest-table-focus-inset:focus-visible { outline-offset: -2px; }
+.harvest-table-theme [data-harvest-status="Harvest Ongoing"],
 .harvest-table-theme [data-harvest-status="Partially Harvested"] {
-  --table-status-accent: var(--harvest-orange);
-  --table-status-tint: var(--harvest-orange-tint);
+  --table-status-accent: var(--cr-status-partial);
+  --table-status-tint: var(--cr-status-partial-tint);
+  --table-status-text: var(--cr-status-partial-text);
 }
 .harvest-table-theme [data-harvest-status="Harvest Due"] {
-  --table-status-accent: var(--harvest-teal);
-  --table-status-tint: var(--harvest-green-tint);
+  --table-status-accent: var(--cr-status-due);
+  --table-status-tint: var(--cr-status-due-tint);
+  --table-status-text: var(--cr-status-due-text);
 }
 .harvest-table-theme [data-harvest-status="Upcoming"] {
-  --table-status-accent: var(--harvest-amber);
-  --table-status-tint: var(--harvest-amber-tint);
+  --table-status-accent: var(--cr-status-upcoming);
+  --table-status-tint: var(--cr-status-upcoming-tint);
+  --table-status-text: var(--cr-status-upcoming-text);
 }
 .harvest-table-theme [data-harvest-status="Planned Later"] {
-  --table-status-accent: var(--harvest-blue);
-  --table-status-tint: var(--harvest-blue-tint);
+  --table-status-accent: var(--cr-status-planned);
+  --table-status-tint: var(--cr-status-planned-tint);
+  --table-status-text: var(--cr-status-planned-text);
+}
+.harvest-table-theme [data-harvest-status="Fully Harvested"] {
+  --table-status-accent: var(--cr-status-harvested);
+  --table-status-tint: var(--cr-status-harvested-tint);
+  --table-status-text: var(--cr-status-harvested-text);
+}
+.harvest-table-theme [data-harvest-status="No Date Set"] {
+  --table-status-accent: var(--cr-status-nodate);
+  --table-status-tint: var(--cr-status-nodate-tint);
+  --table-status-text: var(--cr-status-nodate-text);
 }
 
 .harvest-table-status-mark { background-color: var(--table-status-accent); }
 .harvest-table-theme .harvest-table-status-mark:focus-visible { outline-color: var(--harvest-surface); }
 
 .harvest-table-status-pill {
-  color: var(--table-status-accent);
+  color: var(--table-status-text, var(--table-status-accent));
   background-color: var(--table-status-tint);
   border: 1px solid color-mix(in oklab, var(--table-status-accent) 48%, var(--cr-border));
 }
@@ -200,10 +221,10 @@ html.dark .harvest-table-theme { color-scheme: dark; }
   border: 1px solid var(--cr-border);
 }
 .harvest-table-progress-fill {
-  background: var(--table-status-accent, var(--harvest-teal));
+  background: var(--table-status-accent, var(--cr-status-partial));
 }
 .harvest-table-progress-fill[data-complete="true"] {
-  background: var(--harvest-progress-complete);
+  background: var(--cr-status-harvested);
 }
 .harvest-table-week {
   color: var(--harvest-amber);
@@ -668,6 +689,306 @@ html.dark .border-rose-200 {
   }
 }
 
+/* Live updates indicator & remote change flash (opacity/transform/background-color only) */
+@keyframes crLiveDotPing {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  75%, 100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes crLiveDotPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes crLotRemoteFlash {
+  0% {
+    background-color: color-mix(in oklab, var(--table-status-accent, var(--cr-status-upcoming)) 30%, transparent);
+  }
+  30% {
+    background-color: color-mix(in oklab, var(--table-status-accent, var(--cr-status-upcoming)) 22%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes crMapRemoteFlash {
+  0% {
+    opacity: 0.85;
+  }
+  35% {
+    opacity: 0.3;
+  }
+  65% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cr-live-dot-ring {
+    animation: crLiveDotPing 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+
+  .cr-live-dot-connecting {
+    animation: crLiveDotPulse 1.3s ease-in-out infinite;
+  }
+
+  .cr-lot-remote-flash {
+    animation: crLotRemoteFlash 1.2s ease-out 1;
+  }
+
+  .cr-map-remote-flash {
+    animation: crMapRemoteFlash 1.2s ease-out 1 forwards;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-live-dot-ring {
+    display: none;
+  }
+
+  .cr-live-dot-connecting,
+  .cr-lot-remote-flash,
+  .cr-map-remote-flash {
+    animation: none;
+  }
+}
+
+/* Reusable theme-tokenized Skeleton shimmer (transform + opacity only, ~1.5s) */
+.cr-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--harvest-track);
+}
+
+.cr-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--harvest-surface) 72%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes crSkeletonShimmer {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0.65;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cr-skeleton::after {
+    animation: crSkeletonShimmer 1.5s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-skeleton::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* Delay Suspense shell/map skeletons by 150ms so fast cached loads never flash (opacity only) */
+@keyframes crSkeletonReveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cr-skeleton-delayed {
+  opacity: 0;
+  animation: crSkeletonReveal 140ms ease-out 150ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-skeleton-delayed {
+    animation: crSkeletonReveal 1ms linear 150ms forwards;
+  }
+}
+
+/* Map search-result teardrop pin (opacity & transform only, fixed size at all zoom levels) */
+.cane-search-pin {
+  background: transparent !important;
+  border: 0 !important;
+  outline: none;
+  overflow: visible !important;
+}
+
+.cane-search-pin:focus-visible .cane-search-pin-hit {
+  outline: 2.5px solid var(--harvest-on-primary);
+  box-shadow: 0 0 0 4px var(--harvest-focus);
+  border-radius: 9999px;
+}
+
+.cane-search-pin-passive {
+  pointer-events: none !important;
+  opacity: 0.55;
+}
+
+/* Concentric ground waves centered on the exact (0, 0) tip; unaffected by counter-rotation */
+.cane-search-pin-waves {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cane-search-pin-wave {
+  position: absolute;
+  left: -30px;
+  top: -30px;
+  width: 60px;
+  height: 60px;
+  border-radius: 9999px;
+  border: 2px solid var(--harvest-on-primary);
+  box-shadow:
+    inset 0 0 0 2px var(--cr-search-pin-red),
+    0 0 4px rgba(2, 6, 23, 0.38);
+  opacity: 0;
+  transform: scale(0.08);
+  pointer-events: none;
+}
+
+/* Counter-rotated around the exact (0, 0) tip so the pin stays upright without drifting */
+.cane-search-pin-upright {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transform: rotate(calc(var(--map-bearing, 0deg) * -1));
+  z-index: 2;
+}
+
+.cane-search-pin-hit {
+  position: absolute;
+  left: -20px;
+  bottom: 0;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cane-search-pin-svg {
+  position: relative;
+  width: 27px;
+  height: 34px;
+  display: block;
+  overflow: visible;
+  filter:
+    drop-shadow(0 3px 6px rgba(2, 6, 23, 0.56))
+    drop-shadow(0 1px 2px rgba(2, 6, 23, 0.44));
+}
+
+/* High-contrast dark label pill matching polygon labels across all basemaps and themes */
+.cane-search-label-pill {
+  background-color: rgba(15, 23, 42, 0.92);
+  color: var(--harvest-on-primary);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.45);
+}
+
+.cane-search-label-pill:hover {
+  background-color: rgba(15, 23, 42, 0.98);
+}
+
+@keyframes caneSearchPinDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes caneSearchPinWave {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cane-search-pin-svg {
+    animation: caneSearchPinDrop 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .cane-search-pin-wave {
+    animation: caneSearchPinWave 3.6s ease-out infinite;
+  }
+
+  .cane-search-pin-wave-2 {
+    animation-delay: 1.2s;
+  }
+
+  .cane-search-pin-wave-3 {
+    animation-delay: 2.4s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cane-search-pin-svg {
+    animation: none;
+  }
+
+  .cane-search-pin-wave-1 {
+    animation: none;
+    opacity: 0.65;
+    transform: scale(0.4);
+  }
+
+  .cane-search-pin-wave-2,
+  .cane-search-pin-wave-3 {
+    animation: none;
+    display: none;
+  }
+}
+
 .animate-map-popup {
   animation: mapPopupSpring 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -920,30 +1241,6 @@ summary,
 
   .cane-map-layers-options button {
     text-align: left;
-  }
-
-  .cane-map-yield-switch {
-    border-color: var(--harvest-muted);
-    background: var(--harvest-track);
-  }
-
-  .cane-map-yield-switch::before {
-    content: "";
-    position: absolute;
-    inset: 3px auto 3px 3px;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: var(--harvest-muted);
-  }
-
-  [aria-checked="true"] > .cane-map-yield-switch {
-    border-color: var(--harvest-primary-solid);
-    background: var(--harvest-primary-solid);
-  }
-
-  [aria-checked="true"] > .cane-map-yield-switch::before {
-    inset-inline: auto 3px;
-    background: var(--harvest-on-primary);
   }
 
   .cane-app-map .cane-map-toolbar-actions {

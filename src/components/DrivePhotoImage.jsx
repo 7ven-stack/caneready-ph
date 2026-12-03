@@ -54,7 +54,7 @@ const DrivePhotoImage = memo(function DrivePhotoImage({
                 handleRetry(e);
               }
             }}
-            className="inline-flex min-h-7 items-center rounded-sm border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+            className="inline-flex min-h-[30px] items-center rounded-lg border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--harvest-ink)] shadow-xs transition-colors hover:bg-[var(--harvest-track)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)]"
           >
             Retry
           </span>

@@ -20,7 +20,6 @@ import {
   Lock,
 } from 'lucide-react';
 import {
-  getStatusStyles,
   computeCropAgeMonths,
   buildPolygonFromLatLng,
   PLANTER_ASSOCIATIONS,
@@ -33,6 +32,7 @@ import {
   getHarvestDay,
   getHarvestTracker,
 } from '../utils/caneCalculations';
+import { getStatusColors } from '../utils/statusColors.js';
 import { hasLotCuts, MILLING_DESTINATIONS } from '../services/lotService';
 import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
@@ -94,13 +94,15 @@ function HarvestTrackerBanner({ tracker, today, reportDate, hasDailyEntries, onO
     reason = 'Tracking will restart when new harvest activity or a new scheduled start is detected.';
   }
   const isActiveDay = active && !inactiveDay;
+  const activeColors = getStatusColors('Harvest Ongoing');
+  const inactiveColors = getStatusColors('Fully Harvested');
 
   return (
     <section aria-label="Smart Tracker" className={`flex flex-wrap items-start justify-between gap-3 rounded-xl border px-3 py-3 ${isActiveDay
-      ? 'border-emerald-200 bg-gradient-to-r from-emerald-50 to-white dark:border-emerald-900 dark:from-emerald-950/70 dark:to-slate-900'
-      : 'border-slate-200 bg-gradient-to-r from-slate-50 to-white dark:border-slate-700 dark:from-slate-800/70 dark:to-slate-900'}`}>
+      ? activeColors.cardTint
+      : inactiveColors.cardTint}`}>
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
-        <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isActiveDay ? 'bg-emerald-500 motion-safe:animate-pulse' : 'bg-slate-400'}`} />
+        <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isActiveDay ? `${activeColors.dot} motion-safe:animate-pulse` : inactiveColors.dot}`} />
         <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Smart Tracker</p>
           <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">{heading}</p>
@@ -283,6 +285,7 @@ export default function LotInspectorDrawer({
   onRetry,
   lotPhotos = null,
   onOpenFieldPhotos,
+  onEditingChange,
 }) {
   const [renderedLot, setRenderedLot] = useState(lot);
   const [isVisible, setIsVisible] = useState(false);
@@ -376,6 +379,16 @@ export default function LotInspectorDrawer({
   }, [lotId, initialEditMode, initialTab, isReadOnly]);
 
   useEffect(() => {
+    if (!onEditingChange) return undefined;
+    const activeEditingId =
+      lotId && !isReadOnly && (isEditingInfo || isCutFormOpen || isScheduleOpen)
+        ? lotId
+        : null;
+    onEditingChange(activeEditingId);
+    return () => onEditingChange(null);
+  }, [lotId, isReadOnly, isEditingInfo, isCutFormOpen, isScheduleOpen, onEditingChange]);
+
+  useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && lot) {
         if (confirmDelete) setConfirmDelete(false);
@@ -425,7 +438,7 @@ export default function LotInspectorDrawer({
 
   if (!renderedLot) return null;
 
-  const styles = getStatusStyles(renderedLot.status);
+  const styles = getStatusColors(renderedLot.status);
   const contactOk = hasPhone(renderedLot.contactNumber);
   const lat = Number(renderedLot.latitude);
   const lng = Number(renderedLot.longitude);

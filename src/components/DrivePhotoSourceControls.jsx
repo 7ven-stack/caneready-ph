@@ -12,12 +12,13 @@ export default function DrivePhotoSourceControls({
   closeBtnRef,
 }) {
   const busy = isLoading || isRefreshing;
+
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <div
         role="group"
         aria-label="Photo source"
-        className="inline-flex items-center gap-0.5 rounded-sm border border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-900 p-0.5"
+        className="inline-flex items-center gap-0.5 rounded-full border border-[var(--harvest-divider)] bg-[var(--harvest-track)] p-1"
       >
         {Object.entries(DRIVE_PHOTO_SOURCES).map(([source, label]) => {
           const isActive = activeSource === source;
@@ -28,10 +29,10 @@ export default function DrivePhotoSourceControls({
               aria-pressed={isActive}
               onClick={() => onSourceChange(source)}
               className={
-                'min-h-8 rounded-sm px-3 py-1 text-xs transition-colors focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--harvest-focus)] ' +
+                'min-h-[34px] sm:min-h-[32px] rounded-full px-3.5 py-1 text-xs transition-all duration-150 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-1 ' +
                 (isActive
-                  ? 'bg-emerald-700 text-white font-semibold shadow-sm'
-                  : 'font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100')
+                  ? 'bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)] font-semibold shadow-sm'
+                  : 'font-medium text-[var(--harvest-muted)] hover:bg-[var(--harvest-row-hover)]/70 hover:text-[var(--harvest-ink)]')
               }
             >
               {label}
@@ -45,10 +46,11 @@ export default function DrivePhotoSourceControls({
           type="button"
           onClick={() => void refresh()}
           disabled={busy}
+          aria-label={isRefreshing ? 'Refreshing photos from Google Drive' : 'Refresh photos from Google Drive'}
           title={isRefreshing ? 'Rebuilding photo index from Google Drive (can take up to a minute)' : 'Force rebuild from Google Drive'}
-          className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          className="inline-flex min-h-[38px] sm:min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3.5 text-xs font-semibold text-[var(--harvest-ink)] shadow-xs transition-colors hover:border-emerald-600/40 hover:bg-[var(--harvest-row-hover)]/60 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-1"
         >
-          <RefreshCw className={'h-3.5 w-3.5 ' + (busy ? 'animate-spin' : '')} aria-hidden="true" />
+          <RefreshCw className={'h-3.5 w-3.5 ' + (busy ? 'animate-spin text-emerald-600 dark:text-emerald-400' : 'text-[var(--harvest-muted)]')} aria-hidden="true" />
           <span className="hidden sm:inline">{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
         </button>
       )}
@@ -56,8 +58,8 @@ export default function DrivePhotoSourceControls({
         ref={closeBtnRef}
         type="button"
         onClick={onClose}
-        aria-label="Close Drive photos"
-        className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-500 dark:text-zinc-400 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+        aria-label="Close Drive Field Photos"
+        className="inline-flex min-h-[38px] min-w-[38px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-full border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] shadow-xs transition-colors hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-1"
       >
         <X className="h-4 w-4" aria-hidden="true" />
       </button>

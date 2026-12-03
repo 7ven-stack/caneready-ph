@@ -1,5 +1,6 @@
 import L from 'leaflet';
 import { getCanonicalStatusBucket, getLotHarvestEntries, getStatusStyles, hasLoggedHarvestOverrun, summarizeKnownHarvestArea } from './caneCalculations.js';
+import { getStatusColors } from './statusColors.js';
 
 const WIDTH = 1600;
 const HEIGHT = 1132;
@@ -22,21 +23,15 @@ export function cleanReportSubtitle(value) {
     .join(' · ');
 }
 
-const SATELLITE_BUCKET_COLORS = {
-  'Harvest Ongoing': { polygonFill: '#f97316', polygonStroke: '#ffedd5' },
-  'Harvest Due': { polygonFill: '#eab308', polygonStroke: '#fef08a' },
-  'Partially Harvested': { polygonFill: '#14b8a6', polygonStroke: '#ccfbf1' },
-  Upcoming: { polygonFill: '#3b82f6', polygonStroke: '#dbeafe' },
-  'Planned Later': { polygonFill: '#a855f7', polygonStroke: '#f3e8ff' },
-  Harvested: { polygonFill: '#10b981', polygonStroke: '#d1fae5' },
-  'No Date Set': { polygonFill: '#fb7185', polygonStroke: '#ffe4e6' },
-};
-
 function getSatelliteStatusStyle(statusOrBucket) {
   const bucket = getCanonicalStatusBucket(statusOrBucket);
   const base = getStatusStyles(bucket);
-  const override = SATELLITE_BUCKET_COLORS[bucket] ?? SATELLITE_BUCKET_COLORS['No Date Set'];
-  return { ...base, ...override };
+  const unified = getStatusColors(bucket);
+  return {
+    ...base,
+    polygonFill: unified.map.fill,
+    polygonStroke: unified.map.stroke,
+  };
 }
 
 export const MAP_REPORT_RESOLUTIONS = [1, 1.5, 2, 2.5].map((scale) => ({

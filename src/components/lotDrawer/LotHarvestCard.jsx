@@ -1,5 +1,6 @@
 import React from 'react';
 import { Calendar, CheckCircle2, Clock, Plus, Scissors } from 'lucide-react';
+import { getStatusColors } from '../../utils/statusColors.js';
 
 function hasNumber(value) {
   return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -78,20 +79,22 @@ export default function LotHarvestCard({
       ? 'Recorded'
       : '';
 
+  const statusColors = getStatusColors(lot.status);
+
   return (
     <section
       aria-label="Harvest overview"
-      className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+      className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900"
     >
       {/* Top line: status + date + admin schedule button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {isCompleted ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <CheckCircle2 className={`h-4 w-4 shrink-0 ${statusColors.icon}`} aria-hidden="true" />
           ) : isAmberStatus ? (
-            <Clock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <Clock className={`h-4 w-4 shrink-0 ${statusColors.icon}`} aria-hidden="true" />
           ) : (
-            <Calendar className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+            <Calendar className={`h-4 w-4 shrink-0 ${statusColors.icon}`} aria-hidden="true" />
           )}
           <h3 className="min-w-0 truncate text-sm font-bold text-slate-900 dark:text-white" title={headlineText}>
             {headlineText}
@@ -137,12 +140,7 @@ export default function LotHarvestCard({
           >
             <div
               style={{ width: `${Math.min(100, Math.max(0, progressPct))}%` }}
-              className={
-                'h-full rounded-full transition-all ' +
-                (isCompleted
-                  ? 'bg-emerald-600 dark:bg-emerald-400'
-                  : 'bg-amber-500 dark:bg-amber-400')
-              }
+              className={'h-full rounded-full transition-all ' + statusColors.bar}
             />
           </div>
         </div>

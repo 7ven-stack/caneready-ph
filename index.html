@@ -7,7 +7,7 @@
     <!-- Apply saved theme BEFORE any paint to eliminate the light→dark flash -->
     <script>
       try {
-        if (localStorage.getItem('caneready_theme') === 'dark') {
+        var t = localStorage.getItem('caneready_theme'); if (t === 'dark' || (t !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
           document.documentElement.classList.add('dark');
         }
       } catch(e) {}
@@ -22,7 +22,7 @@
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#1e293b" media="(prefers-color-scheme: dark)" />
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-emerald-600 selection:text-white">
+  <body class="bg-[var(--harvest-canvas)] text-[var(--harvest-ink)] antialiased selection:bg-emerald-600 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

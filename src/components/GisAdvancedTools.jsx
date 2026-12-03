@@ -66,6 +66,7 @@ export default function GisAdvancedTools({
   onSelectLot,
   isMergeMode = false,
   onSplitModeChange,
+  onCutHoleModeChange,
 }) {
   const [isCuttingHole, setIsCuttingHole] = useState(false);
   const [holeTargetLot, setHoleTargetLot] = useState(null);
@@ -96,6 +97,11 @@ export default function GisAdvancedTools({
     onSplitModeChange?.(Boolean(split));
     return () => onSplitModeChange?.(false);
   }, [split, onSplitModeChange]);
+
+  useEffect(() => {
+    onCutHoleModeChange?.(Boolean(isCuttingHole));
+    return () => onCutHoleModeChange?.(false);
+  }, [isCuttingHole, onCutHoleModeChange]);
 
   const lotsRef = useRef(lots);
   lotsRef.current = lots;

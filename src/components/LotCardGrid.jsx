@@ -8,7 +8,7 @@ import {
   Compass,
   Pencil,
 } from 'lucide-react';
-import { getStatusStyles } from '../utils/caneCalculations';
+import { getStatusColors } from '../utils/statusColors.js';
 
 export default React.memo(function LotCardGrid({
   lots = [],
@@ -32,7 +32,7 @@ export default React.memo(function LotCardGrid({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {lots.map((lot) => {
-        const styles = getStatusStyles(lot.status);
+        const styles = getStatusColors(lot.status);
 
         return (
           <div

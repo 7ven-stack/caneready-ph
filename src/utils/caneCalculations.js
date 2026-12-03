@@ -801,6 +801,30 @@ export function summarizeKnownHarvestArea(lots) {
   };
 }
 
+export function summarizeSeasonStatusCounts(lots = []) {
+  let partiallyHarvested = 0;
+  let harvestDue = 0;
+  let upcoming = 0;
+  let fullyHarvested = 0;
+  for (const lot of lots) {
+    if (isPartiallyHarvested(lot)) {
+      partiallyHarvested += 1;
+      continue;
+    }
+    const bucket = getCanonicalStatusBucket(lot);
+    if (bucket === 'Harvest Due') harvestDue += 1;
+    else if (bucket === 'Upcoming') upcoming += 1;
+    else if (bucket === 'Fully Harvested') fullyHarvested += 1;
+  }
+  return {
+    totalLots: lots.length,
+    partiallyHarvested,
+    harvestDue,
+    upcoming,
+    fullyHarvested,
+  };
+}
+
 export function computeCropAgeMonths(plantingDate, fallbackMonths = 11) {
   if (!plantingDate) return Number(fallbackMonths) || 11;
   const parts = String(plantingDate).split('-').map(Number);
