@@ -3,16 +3,15 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { booleanValid, kinks, polygon } from '@turf/turf';
 import {
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Eraser,
   Folder,
   FolderOpen,
   Layers,
-  Maximize2,
   Pencil,
   RefreshCw,
   Search,
@@ -27,6 +26,8 @@ import {
 import { lowZoomSmoothFactor, reconcileLotPolygons } from '../utils/mapPolygons.js';
 import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 import { Tooltip } from './IconButton.jsx';
+import MapActionBar, { CountChip } from './MapActionBar.jsx';
+import PlantingMapToolbar from './PlantingMapToolbar.jsx';
 
 const BASEMAPS = {
   googleHybrid: {
@@ -177,6 +178,7 @@ export default React.memo(function PlantingMapView({
     typeof window === 'undefined' ? 1280 : window.innerWidth
   );
   const isDesktop = viewportW >= 1024;
+  const isPhone = viewportW < 768;
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(
     () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
   );
@@ -707,7 +709,27 @@ export default React.memo(function PlantingMapView({
   const handleCancelDraw = useCallback(() => {
     setIsDrawing(false);
     setDraftCoords([]);
+    setDraftError('');
   }, []);
+
+  const handleUndoDraftVertex = useCallback(() => {
+    setDraftCoords((prev) => prev.slice(0, -1));
+    setDraftError('');
+  }, []);
+
+  const handleClearDraft = useCallback(() => {
+    setDraftCoords([]);
+    setDraftError('');
+  }, []);
+
+  const handleToggleDraw = useCallback(() => {
+    if (isDrawing) {
+      handleCancelDraw();
+    } else {
+      setDraftError('');
+      setIsDrawing(true);
+    }
+  }, [isDrawing, handleCancelDraw]);
 
   // Render live Draw preview (polygon + vertices)
   useEffect(() => {
@@ -940,105 +962,100 @@ export default React.memo(function PlantingMapView({
     [fields]
   );
 
+  const handleClearSearch = useCallback(() => {
+    setCoordQuery('');
+    clearSearchPin();
+  }, [clearSearchPin]);
+
+  const overlayEvents = useMemo(
+    () => ({
+      onClick: (e) => e.stopPropagation(),
+      onMouseDown: (e) => e.stopPropagation(),
+      onDoubleClick: (e) => e.stopPropagation(),
+    }),
+    []
+  );
+
   return (
-    <main className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-[var(--harvest-canvas)] text-[var(--harvest-ink)]">
-      {/* Planting Map Toolbar (Search + Draw + Zoom to all + Basemaps) */}
-      <div className="min-h-[52px] px-3 py-1.5 border-b border-[var(--cr-border)] bg-[var(--harvest-surface)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 select-none">
-        <form onSubmit={handleSearchSubmit} className="relative w-full sm:w-[320px] lg:w-[360px] shrink-0">
-          <div className="relative flex items-center h-9 rounded-[10px] border border-[var(--cr-border)] bg-[var(--harvest-canvas)] focus-within:border-[var(--harvest-focus)] focus-within:ring-2 focus-within:ring-emerald-500/20">
-            <Search className="w-4 h-4 text-[var(--harvest-muted)] ml-2.5 shrink-0" aria-hidden="true" />
-            <input
-              type="text"
-              value={coordQuery}
-              onChange={(e) => {
-                setCoordQuery(e.target.value);
-                if (coordError) setCoordError('');
-              }}
-              placeholder="Search Lat, Lng or planter/variety…"
-              aria-label="Search coordinates or planting field"
-              className="w-full h-full min-w-0 px-2 text-xs bg-transparent text-[var(--harvest-ink)] placeholder:text-[var(--harvest-muted)] font-mono placeholder:font-sans focus:outline-none"
+    <div
+      className="cane-map-view flex-1 min-h-0 w-full h-full flex flex-col overflow-hidden bg-[var(--harvest-canvas)] text-[var(--harvest-ink)]"
+      data-has-map-tool={isPhone && isDrawing ? 'true' : undefined}
+    >
+      <PlantingMapToolbar
+        isPhone={isPhone}
+        isReadOnly={isReadOnly}
+        coordQuery={coordQuery}
+        onCoordQueryChange={setCoordQuery}
+        coordError={coordError}
+        onClearCoordError={() => setCoordError('')}
+        onSearchSubmit={handleSearchSubmit}
+        onClearSearch={handleClearSearch}
+        basemapKey={basemapKey}
+        onChangeBasemap={setBasemapKey}
+        onFitAll={handleZoomToAllFields}
+        isDrawing={isDrawing}
+        canDraw={!isLoading && !loadError}
+        onToggleDraw={handleToggleDraw}
+        canUndoVertex={isDrawing && draftCoords.length > 0}
+        onUndoVertex={handleUndoDraftVertex}
+        overlayEvents={overlayEvents}
+      />
+
+      {isDrawing && !isReadOnly && (
+        <MapActionBar
+          mode="draw"
+          title="Drawing Planting Field"
+          status={
+            <CountChip
+              count={draftCoords.length}
+              label="pts"
+              detail={`${draftAreaHa.toFixed(2)} ha`}
+              ready={draftCoords.length >= 3}
             />
-            {coordQuery && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  setCoordQuery('');
-                  clearSearchPin();
-                }}
-                className="p-1.5 text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="submit"
-              aria-label="Search"
-              className="inline-flex items-center justify-center w-7 h-7 mr-1 rounded-md bg-[var(--harvest-primary-solid)] hover:bg-[var(--harvest-primary-hover)] text-[var(--harvest-on-primary)] shrink-0 cursor-pointer"
-            >
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-          {coordError && (
-            <p role="alert" className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
-              {coordError}
-            </p>
-          )}
-        </form>
-
-        <div className="flex flex-wrap items-center gap-2 ml-auto">
-          {!isReadOnly && (
-            <button
-              type="button"
-              onClick={() => (isDrawing ? handleCancelDraw() : setIsDrawing(true))}
-              disabled={!isDrawing && (isLoading || Boolean(loadError))}
-              aria-pressed={isDrawing}
-              className={
-                'inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
-                (isDrawing
-                  ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200'
-                  : 'border-transparent bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)]')
-              }
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isDrawing ? 'Cancel draw' : 'Draw field'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleZoomToAllFields}
-            title="Zoom to all planting fields"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-surface)] px-2.5 font-semibold text-[var(--harvest-ink)] hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
-          >
-            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Zoom all</span>
-          </button>
-
-          <div
-            role="group"
-            aria-label="Basemap"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-canvas)] p-0.5"
-          >
-            {Object.entries(BASEMAPS).map(([key, cfg]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={basemapKey === key}
-                onClick={() => setBasemapKey(key)}
-                className={
-                  'h-7 px-2 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ' +
-                  (basemapKey === key
-                    ? 'bg-[var(--harvest-surface)] text-[var(--harvest-teal)] shadow-2xs'
-                    : 'text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
-                }
-              >
-                {cfg.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+          }
+          hint={
+            draftCoords.length === 0
+              ? 'Click or tap the map to add corners'
+              : draftCoords.length < 3
+                ? `Add ${3 - draftCoords.length} more point${3 - draftCoords.length === 1 ? '' : 's'}`
+                : 'Ready to register planting field'
+          }
+          onUndo={handleUndoDraftVertex}
+          secondaryActions={[
+            {
+              key: 'undo',
+              icon: Undo2,
+              label: 'Undo last point',
+              shortcut: 'Ctrl+Z',
+              onClick: handleUndoDraftVertex,
+              disabled: draftCoords.length === 0,
+              disabledReason: 'No points to undo',
+            },
+            {
+              key: 'clear',
+              icon: Eraser,
+              label: 'Clear points',
+              destructive: true,
+              onClick: handleClearDraft,
+              disabled: draftCoords.length === 0,
+              disabledReason: 'No points to clear',
+            },
+          ]}
+          primaryAction={{
+            label: 'Register Field',
+            onClick: handleFinishDraw,
+            disabled: draftCoords.length < 3 || isLoading || Boolean(loadError),
+            disabledReason:
+              isLoading || Boolean(loadError)
+                ? 'Wait for planting fields to finish loading'
+                : 'Add at least 3 points',
+          }}
+          onCancel={handleCancelDraw}
+          error={draftError}
+          onDismissError={() => setDraftError('')}
+          overlayProps={overlayEvents}
+        />
+      )}
 
       {/* Main split workspace: sidebar + map viewport */}
       <div className="relative flex-1 min-h-0 w-full flex overflow-hidden">
@@ -1196,7 +1213,10 @@ export default React.memo(function PlantingMapView({
           style={{
             left: isDesktop && isSidePanelOpen ? '310px' : '0px',
           }}
-          className="absolute top-3 z-30 inline-flex h-9 w-7 items-center justify-center rounded-r-lg border border-l-0 border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] shadow-md hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
+          className={
+            'absolute z-30 inline-flex h-9 w-7 items-center justify-center rounded-r-lg border border-l-0 border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] shadow-md hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer ' +
+            (isPhone ? 'top-36' : 'top-3')
+          }
         >
           {isSidePanelOpen ? (
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -1212,46 +1232,6 @@ export default React.memo(function PlantingMapView({
           {!isSidePanelOpen && loadError && (
             <div className="absolute top-3 left-1/2 z-[410] w-max max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] shadow-lg">
               <PlantingFieldsError error={loadError} onRetry={onRetry} />
-            </div>
-          )}
-
-          {/* Active Draw bar */}
-          {isDrawing && !isReadOnly && (
-            <div
-              role="status"
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-[430] flex flex-wrap items-center gap-2 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)]/95 px-3 py-2 text-xs shadow-xl backdrop-blur-xs max-w-[calc(100%-1.5rem)]"
-            >
-              <span className="font-semibold text-[var(--harvest-ink)]">
-                {draftCoords.length < 3
-                  ? `Click map to place corners (${draftCoords.length}/3+)`
-                  : `${draftCoords.length} corners · ${draftAreaHa.toFixed(2)} ha`}
-              </span>
-              <button
-                type="button"
-                disabled={draftCoords.length === 0}
-                onClick={() => setDraftCoords((prev) => prev.slice(0, -1))}
-                className="inline-flex min-h-8 items-center gap-1 rounded-md border border-[var(--cr-border)] bg-[var(--harvest-canvas)] px-2 font-semibold text-[var(--harvest-ink)] disabled:opacity-40 cursor-pointer"
-              >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Undo</span>
-              </button>
-              <button
-                type="button"
-                disabled={draftCoords.length < 3 || isLoading || Boolean(loadError)}
-                onClick={handleFinishDraw}
-                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-[var(--harvest-primary-solid)] px-3 font-semibold text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)] disabled:opacity-40 cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Finish polygon</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCancelDraw}
-                className="inline-flex min-h-8 items-center rounded-md px-2 font-semibold text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] cursor-pointer"
-              >
-                Cancel
-              </button>
-              {draftError && <p role="alert" className="w-full text-rose-700 dark:text-rose-300">{draftError}</p>}
             </div>
           )}
 
@@ -1396,6 +1376,6 @@ export default React.memo(function PlantingMapView({
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 });
