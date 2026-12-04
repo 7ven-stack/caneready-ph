@@ -750,6 +750,75 @@ function sumLoggedHarvestAreaHa(entries) {
   return entries.reduce((sum, entry) => sum + (Number(entry.areaHa) || 0), 0);
 }
 
+export function summarizeLoggedHarvest(harvestEntries) {
+  const entries = normalizeHarvestEntries(harvestEntries);
+  let loggedTons = 0;
+  let tonsWithLkgTc = 0;
+  let weightedLkgTc = 0;
+  let lkgTcIsClean = true;
+
+  for (const { tonsNetCane, lkgTc } of entries) {
+    loggedTons += tonsNetCane ?? 0;
+    if (!(tonsNetCane > 0)) continue;
+    if (lkgTc === null) {
+      lkgTcIsClean = false;
+      continue;
+    }
+    tonsWithLkgTc += tonsNetCane;
+    weightedLkgTc += tonsNetCane * lkgTc;
+  }
+
+  return {
+    loggedTons,
+    loggedHa: sumLoggedHarvestAreaHa(entries),
+    loggedLkgTc: tonsWithLkgTc > 0 ? weightedLkgTc / tonsWithLkgTc : null,
+    lkgTcIsClean,
+  };
+}
+
+export function deriveEntryFromRunningTotal({ reported, logged, remainingHa }) {
+  function readReportedNumber(value) {
+    const number = typeof value === 'string' && value.trim() ? Number(value) : value;
+    return Number.isFinite(number) ? number : null;
+  }
+
+  const { loggedTons, loggedHa, loggedLkgTc, lkgTcIsClean } = logged;
+  const totalTons = readReportedNumber(reported.totalTons);
+  const totalHa = readReportedNumber(reported.totalHa);
+  const overallLkgTc = readReportedNumber(reported.overallLkgTc);
+  const tolerance = 0.0005;
+  const newTons = totalTons === null ? null : Number((totalTons - loggedTons).toFixed(3)) || 0;
+  const newHa = totalHa === null ? null : Number((totalHa - loggedHa).toFixed(2)) || null;
+  const errors = [];
+
+  if (newTons === null) {
+    errors.push({ code: 'MISSING_TOTAL_TONS', message: 'Enter a valid running total for tons.' });
+  } else if (newTons <= 0) {
+    errors.push({ code: 'TONS_NOT_ABOVE_LOGGED', message: 'Total tons must exceed the tons already logged.' });
+  }
+
+  if (newHa !== null && newHa < 0) {
+    errors.push({ code: 'HA_BELOW_LOGGED', message: 'Total hectares are below the hectares already logged.' });
+  }
+  if (newHa !== null && remainingHa > 0 && newHa - remainingHa > tolerance) {
+    errors.push({ code: 'HA_EXCEEDS_REMAINING', message: 'Additional hectares exceed the remaining hectares.' });
+  }
+
+  const canDeriveLkgTc = overallLkgTc !== null && lkgTcIsClean
+    && (loggedLkgTc !== null || loggedTons === 0) && newTons > 0.001;
+  let newLkgTc = null;
+  if (canDeriveLkgTc) {
+    newLkgTc = loggedTons === 0
+      ? overallLkgTc
+      : (totalTons * overallLkgTc - loggedTons * loggedLkgTc) / newTons;
+    if (newLkgTc < 0) {
+      errors.push({ code: 'NEGATIVE_LKGTC', message: 'The running totals imply a negative LKG/TC for this entry.' });
+    }
+  }
+
+  return { newTons, newHa, newLkgTc, canDeriveLkgTc, errors };
+}
+
 function getCreditedHarvestAreaHa(areaHa, entries) {
   const loggedHa = sumLoggedHarvestAreaHa(entries);
   return Number(Math.min(areaHa || loggedHa, loggedHa).toFixed(2));
