@@ -6344,7 +6344,8 @@ export default React.memo(function ParcelMapView({
           <div ref={screenLabelsRef} className="pointer-events-none absolute inset-0 z-10" />
           {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
             day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
-            onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping} />}
+            onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping}
+            isLoading={isLoadingLots} loadError={loadError} onRetry={onRetryLoad} />}
           {searchedPin &&
             !isSearchPopupOpen &&
             !isMapToolActive &&
