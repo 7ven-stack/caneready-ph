@@ -18,6 +18,7 @@ export default function PlantingFieldRegisterDialog({
   isOpen = false,
   isReadOnly = false,
   projectName = '',
+  initialField = null,
   drawnCoordinates = null,
   drawnAreaHa = null,
   planterSuggestions = [],
@@ -25,6 +26,7 @@ export default function PlantingFieldRegisterDialog({
   onCancel,
   onSave,
 }) {
+  const isEditMode = Boolean(initialField?.id);
   const todayIso = useMemo(() => formatLocalIsoDate(new Date()), []);
   const tomorrowIso = useMemo(() => {
     const next = new Date();
@@ -57,22 +59,38 @@ export default function PlantingFieldRegisterDialog({
     if (Number.isFinite(Number(drawnAreaHa)) && Number(drawnAreaHa) > 0) {
       return Number(Number(drawnAreaHa).toFixed(2));
     }
+    if (initialField && Number.isFinite(Number(initialField.areaHa)) && Number(initialField.areaHa) > 0) {
+      return Number(Number(initialField.areaHa).toFixed(2));
+    }
     return computePlantingFieldAreaHa(drawnCoordinates);
-  }, [drawnAreaHa, drawnCoordinates]);
+  }, [drawnAreaHa, drawnCoordinates, initialField]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
     openerRef.current = document.activeElement;
     const nowIso = formatLocalIsoDate(new Date());
-    setPlanterName('');
-    setHacienda('');
-    setBarangay('');
-    setCity('');
-    setPlantingDate(nowIso);
-    setVariety('');
-    setExpectedDate(computeExpectedHarvestDate(nowIso) || '');
-    setExpectedEdited(false);
-    setNotes('');
+    if (initialField) {
+      const pDate = initialField.plantingDate || nowIso;
+      setPlanterName(initialField.planterName || '');
+      setHacienda(initialField.hacienda || '');
+      setBarangay(initialField.barangay || '');
+      setCity(initialField.city || '');
+      setPlantingDate(pDate);
+      setVariety(initialField.variety || '');
+      setExpectedDate(initialField.expectedHarvestDate || computeExpectedHarvestDate(pDate) || '');
+      setExpectedEdited(Boolean(initialField.expectedHarvestEdited));
+      setNotes(initialField.notes || '');
+    } else {
+      setPlanterName('');
+      setHacienda('');
+      setBarangay('');
+      setCity('');
+      setPlantingDate(nowIso);
+      setVariety('');
+      setExpectedDate(computeExpectedHarvestDate(nowIso) || '');
+      setExpectedEdited(false);
+      setNotes('');
+    }
     setDateError('');
     setSubmitError('');
     setIsSaving(false);
@@ -86,7 +104,7 @@ export default function PlantingFieldRegisterDialog({
         openerRef.current.focus({ preventScroll: true });
       }
     };
-  }, [isOpen]);
+  }, [isOpen, initialField]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -159,7 +177,7 @@ export default function PlantingFieldRegisterDialog({
     setIsSaving(true);
 
     try {
-      const result = await onSave?.({
+      const payload = {
         planterName: planterName.trim(),
         hacienda: hacienda.trim(),
         barangay: barangay.trim(),
@@ -169,9 +187,14 @@ export default function PlantingFieldRegisterDialog({
         expectedHarvestDate: expectedDate || computeExpectedHarvestDate(cleanDate),
         expectedHarvestEdited: expectedEdited,
         notes: notes.trim(),
-        coordinates: drawnCoordinates,
-        areaHa: computedAreaHa,
-      });
+        ...(!isEditMode
+          ? {
+              coordinates: drawnCoordinates,
+              areaHa: computedAreaHa,
+            }
+          : {}),
+      };
+      const result = await onSave?.(payload);
 
       if (!result?.ok) {
         setSubmitError(result?.error || 'Could not save planting field. Please try again.');
@@ -215,7 +238,7 @@ export default function PlantingFieldRegisterDialog({
             </span>
             <div className="min-w-0">
               <h2 id={titleId} className="truncate text-sm sm:text-base font-bold leading-tight">
-                Register Planting Field
+                {isEditMode ? 'Edit Planting Field' : 'Register Planting Field'}
               </h2>
               <p className="truncate text-[11px] text-[var(--harvest-muted)]">
                 {projectName ? `${projectName} · ` : ''}
@@ -226,7 +249,7 @@ export default function PlantingFieldRegisterDialog({
           <button
             type="button"
             disabled={isSaving}
-            aria-label="Cancel and discard drawing"
+            aria-label={isEditMode ? 'Close edit dialog' : 'Cancel and discard drawing'}
             onClick={() => onCancel?.()}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--harvest-muted)] hover:bg-[var(--harvest-track)] hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] disabled:opacity-50 cursor-pointer"
           >
@@ -449,7 +472,13 @@ export default function PlantingFieldRegisterDialog({
               {isSaving && (
                 <LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               )}
-              <span>{isSaving ? 'Saving field…' : 'Save Planting Field'}</span>
+              <span>
+                {isSaving
+                  ? 'Saving field…'
+                  : isEditMode
+                    ? 'Save Changes'
+                    : 'Save Planting Field'}
+              </span>
             </button>
           </div>
         </form>

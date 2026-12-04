@@ -38,6 +38,7 @@ import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
 import MillTicketScanner from './MillTicketScanner.jsx';
+import { isMillDelivery } from '../utils/parseMillTicket.js';
 import LotDrawerHeader from './lotDrawer/LotDrawerHeader.jsx';
 import LotHarvestCard from './lotDrawer/LotHarvestCard.jsx';
 import LotInfoSections from './lotDrawer/LotInfoSections.jsx';
@@ -296,6 +297,8 @@ export default function LotInspectorDrawer({
   const [selectedReportDate, setSelectedReportDate] = useState('');
 
   const [isCutFormOpen, setIsCutFormOpen] = useState(false);
+  const [importingLotId, setImportingLotId] = useState(null);
+  const deliveryImport = useRef(null);
   const [cutFormError, setCutFormError] = useState('');
   const [cutForm, setCutForm] = useState({
     date: '',
@@ -446,6 +449,7 @@ export default function LotInspectorDrawer({
   const planSummary = getHarvestPlanSummary(renderedLot);
 
   const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
+  const isImportingDeliveries = importingLotId === renderedLot.id;
   const isHistoryTab = activeTab === 'dispatch';
   const newestEntries = [...entries].reverse().sort((a, b) => b.date.localeCompare(a.date));
   const today = getHarvestDay();
@@ -540,21 +544,51 @@ export default function LotInspectorDrawer({
   };
 
   const applyScannedTicket = ({ netTons, lkgTc }) => {
+    setIsScheduleOpen(false);
     setCutForm((current) => {
+      const draft = isCutFormOpen || current !== cutForm ? current : {
+        date: reportDate > today ? today : reportDate,
+        areaHa: '', tonsNetCane: '', millRates: [''], notes: '',
+      };
       const applyTons = netTons !== null && current.tonsNetCane === cutForm.tonsNetCane;
       const applyRate = lkgTc !== null && current.millRates === cutForm.millRates;
       return {
-        ...current,
+        ...draft,
         ...(applyTons ? { tonsNetCane: String(netTons), scannedTons: true } : {}),
         ...(applyRate ? { millRates: [String(lkgTc)], scannedRate: true } : {}),
       };
     });
     setCutFormError('');
+    setIsCutFormOpen(true);
+  };
+
+  const importMillDeliveries = async (rows) => {
+    if (isReadOnly || lotId !== renderedLot.id || deliveryImport.current) {
+      return { ok: false, error: 'Delivery import is unavailable. Try again in this parcel.' };
+    }
+    const recordedAt = new Date().toISOString();
+    const newEntries = rows.map((row) => ({
+      id: row.id,
+      date: row.date,
+      recordedAt,
+      areaHa: null,
+      tonsNetCane: row.netTons,
+      lkgTc: row.lkgTc,
+      notes: `Mill ticket ${row.ticket} · Car ${row.car}`,
+    }));
+    deliveryImport.current = lotId;
+    setImportingLotId(lotId);
+    try {
+      return await onSaveDispatch(lotId, null, null, newEntries);
+    } finally {
+      deliveryImport.current = null;
+      setImportingLotId(null);
+    }
   };
 
   const handleAddHarvestCut = (event) => {
     event.preventDefault();
-    if (isReadOnly) return;
+    if (isReadOnly || deliveryImport.current === renderedLot.id) return;
 
     if (canLogArea && cutForm.areaHa !== '' && !hasCutArea) {
       setCutFormError('Enter a positive cut area within the remaining hectares.');
@@ -601,13 +635,13 @@ export default function LotInspectorDrawer({
   };
 
   const handleRemoveHarvestCut = (entryId) => {
-    if (isReadOnly) return;
+    if (isReadOnly || deliveryImport.current === renderedLot.id) return;
     const nextEntries = entries.filter((e) => e.id !== entryId);
     persistHarvestEntries(nextEntries, 'Removed harvest log entry.');
   };
 
   const handleTrackerOverride = (override) => {
-    if (isReadOnly || progressPct >= 100) return;
+    if (isReadOnly || isImportingDeliveries || progressPct >= 100) return;
     persistHarvestEntries(entries, override === 'completed' ? 'Harvest marked complete.' : 'Harvest tracking reverted to scheduled.', {
       harvestOngoing: { override, startedDate: today, recordedAt: new Date().toISOString(),
         scheduleDate: renderedLot.plannedHarvestDate || null },
@@ -616,7 +650,7 @@ export default function LotInspectorDrawer({
 
   const handleSaveInfoSubmit = (e) => {
     e.preventDefault();
-    if (isReadOnly) return;
+    if (isReadOnly || deliveryImport.current === renderedLot.id) return;
     const newLat = geometryLocked ? lat : parseFloat(editForm.latitude) || lat;
     const newLng = geometryLocked ? lng : parseFloat(editForm.longitude) || lng;
     const newArea = geometryLocked ? totalAreaHa : Math.max(0.1, parseFloat(editForm.areaHa) || totalAreaHa);
@@ -696,7 +730,7 @@ export default function LotInspectorDrawer({
 
   const handleHarvestDateSubmit = (e) => {
     e.preventDefault();
-    if (isReadOnly) return;
+    if (isReadOnly || deliveryImport.current === renderedLot.id) return;
     const harvest = harvestPayloadFromPicker(plan);
     if (!harvest.scheduledDate) return;
     onSaveDispatch(renderedLot.id, {
@@ -714,7 +748,7 @@ export default function LotInspectorDrawer({
   };
 
   const handleClearHarvestDate = () => {
-    if (isReadOnly) return;
+    if (isReadOnly || deliveryImport.current === renderedLot.id) return;
     onSaveDispatch(renderedLot.id, {
       scheduledDate: null,
       precision: 'exact',
@@ -886,8 +920,9 @@ export default function LotInspectorDrawer({
                         {renderedLot.plannedHarvestDate && (
                           <button
                             type="button"
+                            disabled={isImportingDeliveries}
                             onClick={handleClearHarvestDate}
-                            className={BTN_BASE + ' mr-auto px-2.5 text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-slate-800'}
+                            className={BTN_BASE + ' mr-auto px-2.5 text-rose-700 enabled:hover:bg-rose-50 disabled:opacity-60 dark:text-rose-400 dark:enabled:hover:bg-slate-800'}
                           >
                             Clear date
                           </button>
@@ -895,7 +930,7 @@ export default function LotInspectorDrawer({
                         <button type="button" onClick={() => setIsScheduleOpen(false)} className={BTN_SECONDARY}>
                           Cancel
                         </button>
-                        <button type="submit" className={BTN_PRIMARY}>Save date</button>
+                        <button type="submit" disabled={isImportingDeliveries} className={BTN_PRIMARY + ' disabled:opacity-60'}>Save date</button>
                       </div>
                     </form>
                   ) : null
@@ -933,13 +968,19 @@ export default function LotInspectorDrawer({
                       className={BTN_PRIMARY + ' min-h-11 px-3 text-xs'}
                     >
                       <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      Log harvest entry
+                      Enter manually
                     </button>
                   </div>
                 )}
               </div>
 
-              {isHistoryTab && <HarvestTrackerBanner tracker={tracker} today={today} onOverride={isReadOnly ? undefined : handleTrackerOverride} />}
+              {isHistoryTab && <HarvestTrackerBanner tracker={tracker} today={today} onOverride={isReadOnly || isImportingDeliveries ? undefined : handleTrackerOverride} />}
+
+              {!isReadOnly && lotId === renderedLot.id && (
+                <MillTicketScanner key={lotId} lotId={lotId} today={today} entries={entries}
+                  onRead={applyScannedTicket} onImport={importMillDeliveries}
+                  disabled={Boolean(importingLotId && !isImportingDeliveries)} />
+              )}
 
               {!isHistoryTab && (
                 <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
@@ -999,8 +1040,6 @@ export default function LotInspectorDrawer({
                       If the report has no hectares for this lot, leave the area blank. Cane figures still count toward production without changing harvest progress.
                     </p>
                   </div>
-                  <MillTicketScanner onRead={applyScannedTicket} />
-
                   <div className="grid gap-2.5 min-[400px]:grid-cols-2">
                     <Field id="cut-date" label="Harvest date">
                       <input
@@ -1155,7 +1194,8 @@ export default function LotInspectorDrawer({
                     </button>
                     <button
                       type="submit"
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1"
+                      disabled={isImportingDeliveries}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 enabled:hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1 disabled:opacity-60"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
@@ -1176,7 +1216,7 @@ export default function LotInspectorDrawer({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums">
-                          <span>Harvested <time dateTime={entry.date}>{formatDate(entry.date)}</time></span>
+                          <span>{isMillDelivery(entry) ? 'Delivered' : 'Harvested'} <time dateTime={entry.date}>{formatDate(entry.date)}</time></span>
                           <span>—</span>
                           <span className="text-emerald-700 dark:text-emerald-400 font-bold">
                             {entry.areaHa === null ? 'Production only' : `${entry.areaHa.toFixed(2)} ha`}
@@ -1201,10 +1241,11 @@ export default function LotInspectorDrawer({
                       {!isReadOnly && (
                         <button
                           type="button"
+                          disabled={isImportingDeliveries}
                           onClick={() => handleRemoveHarvestCut(entry.id)}
                           title="Delete harvest log entry"
                           aria-label={`Delete harvest log entry from ${formatDate(entry.date)}`}
-                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:text-slate-400 dark:hover:bg-rose-950 dark:hover:text-rose-300"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors enabled:hover:bg-rose-50 enabled:hover:text-rose-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 disabled:opacity-60 dark:text-slate-400 dark:enabled:hover:bg-rose-950 dark:enabled:hover:text-rose-300"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1501,7 +1542,7 @@ export default function LotInspectorDrawer({
                 <button type="button" onClick={handleCancelEdit} className={BTN_SECONDARY}>
                   Cancel
                 </button>
-                <button type="submit" form="lot-edit-form" className={BTN_PRIMARY}>
+                <button type="submit" form="lot-edit-form" disabled={isImportingDeliveries} className={BTN_PRIMARY + ' disabled:opacity-60'}>
                   <Save className="w-4 h-4" />
                   <span>Save changes</span>
                 </button>

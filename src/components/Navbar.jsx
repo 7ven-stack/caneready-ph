@@ -56,11 +56,14 @@ export default function Navbar({
   liveStatus = 'offline',
   onRetryLive,
   projectSwitcher = null,
+  onExportPlanting = null,
+  plantingDue30Count = 0,
 }) {
   const effectiveReadOnly = isReadOnly || (user ? checkIsReadOnly(user) : false);
   const activePlantingProject = projectSwitcher?.activeProject || null;
   const isPlantingMode = Boolean(projectSwitcher?.activeProjectId && activePlantingProject);
-  const canExport = !effectiveReadOnly && !isPlantingMode && Boolean(onExport);
+  const activeExportHandler = isPlantingMode ? onExportPlanting : onExport;
+  const canExport = !effectiveReadOnly && Boolean(activeExportHandler);
   const showExport = canExport && viewMode !== 'analytics';
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isBellPulsing, setIsBellPulsing] = useState(false);
@@ -422,10 +425,17 @@ const handleInstallClick = async () => {
               isReadOnly={effectiveReadOnly}
               emptyStateOverride={
                 isPlantingMode
-                  ? {
-                      title: 'No harvest reminders here',
-                      message: 'Planting projects are kept separate from harvest due reminders.',
-                    }
+                  ? plantingDue30Count > 0
+                    ? {
+                        title: `${plantingDue30Count} planting ${plantingDue30Count === 1 ? 'field' : 'fields'} due within 30 days`,
+                        message:
+                          'Expected harvests for this planting project are tracked separately from harvest lots. Review them in Table or Analytics.',
+                      }
+                    : {
+                        title: 'No planting reminders',
+                        message:
+                          'No planting fields in this project are due for expected harvest within 30 days.',
+                      }
                   : null
               }
               onRetry={onRefresh}
@@ -458,10 +468,14 @@ const handleInstallClick = async () => {
             {canExport && (
               <IconButton
                 icon={Download}
-                label="Export planter harvest schedule & coordinates"
+                label={
+                  isPlantingMode
+                    ? 'Export planting fields (CSV)'
+                    : 'Export planter harvest schedule & coordinates'
+                }
                 disabled={!showExport}
                 disabledReason="Switch to Table or Map view to export"
-                onClick={() => onExport()}
+                onClick={() => activeExportHandler?.()}
               />
             )}
 
@@ -506,7 +520,7 @@ const handleInstallClick = async () => {
                 disabled={!showExport}
                 onClick={() => {
                   closeMobileOverflow();
-                  onExport();
+                  activeExportHandler?.();
                 }}
                 className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
               >

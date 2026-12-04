@@ -1,101 +1,167 @@
-import React from 'react';
-import { Map } from 'lucide-react';
-import { sumParcelAreaHa } from '../utils/caneCalculations.js';
-import { PLANTING_AGE_BANDS } from '../utils/plantingCalculations.js';
-
-const buttonClass =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-surface)] px-3 text-sm font-semibold hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]';
+import React, { useCallback, useMemo, useState } from 'react';
+import PlantingKpiStrip from './PlantingKpiStrip.jsx';
+import PlantingFilterToolbar from './PlantingFilterToolbar.jsx';
+import PlantingTableView from './PlantingTableView.jsx';
+import PlantingAnalyticsView from './PlantingAnalyticsView.jsx';
 
 export default function PlantingProjectPanel({
-  project, fields, viewMode, isLoading, loadError, onRetry, onOpenMap,
+  project,
+  fields = [],
+  viewMode = 'table',
+  isReadOnly = false,
+  user = null,
+  isLoading = false,
+  loadError = '',
+  onRetry,
+  onOpenMap,
+  onLocateField,
+  onEditField,
+  onDeleteField,
+  drivePhotos = null,
+  onOpenDrivePhotos,
 }) {
-  const isAnalytics = viewMode === 'analytics';
-  return (
-    <main className="min-h-0 flex-1 overflow-y-auto bg-[var(--harvest-canvas)] text-[var(--harvest-ink)]">
-      <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="break-words text-xl font-bold">{project.name}</h1>
-            {project.description && (
-              <p className="mt-1 break-words text-sm text-[var(--harvest-muted)]">{project.description}</p>
-            )}
-          </div>
-          <button type="button" className={buttonClass} onClick={onOpenMap}>
-            <Map className="size-4" aria-hidden="true" />
-            Open planting map
-          </button>
-        </header>
+  const [searchQuery, setSearchQuery] = useState('');
+  const [haciendaFilter, setHaciendaFilter] = useState('ALL');
+  const [varietyFilter, setVarietyFilter] = useState('ALL');
+  const [ageBandFilter, setAgeBandFilter] = useState('ALL');
+  const [dueFilter, setDueFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('expectedHarvest');
+  const [density, setDensity] = useState('compact');
+  const [pageSize, setPageSize] = useState(15);
 
-        <section className="harvest-table-card p-4 sm:p-5" aria-labelledby="planting-view-title" aria-busy={isLoading}>
-          <h2 id="planting-view-title" className="text-base font-semibold">
-            {isAnalytics ? 'Planting analytics' : 'Planting fields'}
-          </h2>
-          {loadError && (
-            <div className="mt-3 flex flex-wrap items-center gap-3" role="alert">
-              <p className="text-sm">Couldn’t refresh planting fields. {loadError}</p>
-              <button type="button" className={buttonClass} onClick={onRetry}>Retry</button>
-            </div>
-          )}
-          {isLoading && <p className="mt-3 text-sm" role="status">Loading planting fields…</p>}
-          {fields.length === 0 && !isLoading && !loadError && (
-            <p className="mt-3 text-sm text-[var(--harvest-muted)]">No planting fields yet.</p>
-          )}
-          {fields.length > 0 && (
-            isAnalytics ? <PlantingAnalytics fields={fields} /> : <PlantingFieldTable fields={fields} />
-          )}
-        </section>
-      </div>
-    </main>
+  const getPhotosForField = useCallback(
+    (field) => {
+      if (!drivePhotos?.getPhotosForLot || !field) return null;
+      return drivePhotos.getPhotosForLot({
+        id: field.id,
+        planter: field.planterName || '',
+      });
+    },
+    [drivePhotos]
   );
-}
 
-function PlantingFieldTable({ fields }) {
-  return (
-    <ul className="mt-3 divide-y divide-[var(--cr-border)]">
-      {fields.map((field) => {
-        const location = [field.hacienda, field.barangay, field.city].filter(Boolean).join(', ');
-        return (
-          <li key={field.id} className="grid gap-2 py-3 sm:grid-cols-2 sm:items-start">
-            <div className="min-w-0 break-words text-sm">
-              <p className="font-semibold">{field.planterName || 'Unnamed field'}</p>
-              {[location, field.variety].filter(Boolean).join(' · ')}
-              {field.notes && <p className="mt-1 text-[var(--harvest-muted)]">{field.notes}</p>}
-            </div>
-            <dl className="grid grid-cols-3 gap-2 text-xs tabular-nums">
-              <div><dt className="text-[var(--harvest-muted)]">Area</dt><dd>{field.areaHa > 0 ? field.areaHa.toFixed(2) + ' ha' : '—'}</dd></div>
-              <div><dt className="text-[var(--harvest-muted)]">Planted</dt><dd>{field.plantingDate || '—'}</dd></div>
-              <div><dt className="text-[var(--harvest-muted)]">Expected harvest</dt><dd>{field.expectedHarvestDate || '—'}</dd></div>
-            </dl>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
+  const handleResetFilters = useCallback(() => {
+    setSearchQuery('');
+    setHaciendaFilter('ALL');
+    setVarietyFilter('ALL');
+    setAgeBandFilter('ALL');
+    setDueFilter('ALL');
+    setSortBy('expectedHarvest');
+  }, []);
 
-function PlantingAnalytics({ fields }) {
-  const counts = {};
-  for (const field of fields) {
-    if (field.ageMonths == null) continue;
-    counts[field.ageBandKey] = (counts[field.ageBandKey] || 0) + 1;
+  const filteredFields = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = fields.filter((field) => {
+      if (haciendaFilter !== 'ALL') {
+        const hac = String(field.hacienda || '').trim() || 'No hacienda';
+        if (hac !== haciendaFilter) return false;
+      }
+      if (varietyFilter !== 'ALL') {
+        if (String(field.variety || '').trim() !== varietyFilter) return false;
+      }
+      if (ageBandFilter !== 'ALL') {
+        if (field.ageBandKey !== ageBandFilter) return false;
+      }
+      if (dueFilter !== 'ALL') {
+        const days = field.daysToExpectedHarvest;
+        if (days == null) return false;
+        if (dueFilter === 'DUE_30' && !(days <= 30)) return false;
+        if (dueFilter === 'DUE_60' && !(days > 30 && days <= 60)) return false;
+        if (dueFilter === 'DUE_90' && !(days > 60 && days <= 90)) return false;
+      }
+      if (q) {
+        const hay = `${field.planterName || ''} ${field.hacienda || ''} ${field.variety || ''} ${field.barangay || ''} ${field.city || ''} ${field.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'planter') {
+        return String(a.planterName || '').localeCompare(String(b.planterName || ''));
+      }
+      if (sortBy === 'areaDesc') {
+        return (Number(b.areaHa) || 0) - (Number(a.areaHa) || 0);
+      }
+      if (sortBy === 'ageDesc') {
+        return (b.ageMonths ?? -1) - (a.ageMonths ?? -1);
+      }
+      if (sortBy === 'plantingDateDesc') {
+        return String(b.plantingDate || '').localeCompare(String(a.plantingDate || ''));
+      }
+      // Default: soonest expected harvest first
+      return String(a.expectedHarvestDate || '9999-12-31').localeCompare(
+        String(b.expectedHarvestDate || '9999-12-31')
+      );
+    });
+  }, [fields, searchQuery, haciendaFilter, varietyFilter, ageBandFilter, dueFilter, sortBy]);
+
+  if (viewMode === 'analytics') {
+    return (
+      <PlantingAnalyticsView
+        project={project}
+        fields={fields}
+        isLoading={isLoading}
+        loadError={loadError}
+        onRetry={onRetry}
+        onOpenMap={onOpenMap}
+      />
+    );
   }
-  const undated = fields.filter((field) => field.ageMonths == null).length;
+
   return (
-    <>
-      <dl className="my-4 flex flex-wrap gap-x-10 gap-y-2 text-sm tabular-nums">
-        <div><dt className="text-[var(--harvest-muted)]">Fields</dt><dd className="text-xl font-semibold">{fields.length}</dd></div>
-        <div><dt className="text-[var(--harvest-muted)]">Total planted area</dt><dd className="text-xl font-semibold">{sumParcelAreaHa(fields).toFixed(2)} ha</dd></div>
-      </dl>
-      <h3 className="border-t border-[var(--cr-border)] pt-4 text-sm font-semibold">Fields by planting age</h3>
-      <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-        {PLANTING_AGE_BANDS.map(({ key, label, dotClass }) => (
-          <div key={key} className="flex items-center justify-between gap-2">
-            <dt className="flex items-center gap-2"><span className={`size-2.5 rounded-full ${dotClass}`} aria-hidden="true" />{label}</dt>
-            <dd className="font-semibold tabular-nums">{counts[key] || 0}</dd>
-          </div>
-        ))}
-        {undated > 0 && <div className="flex justify-between gap-2"><dt>Unknown planting date</dt><dd>{undated}</dd></div>}
-      </dl>
-    </>
+    <main className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2">
+      <div className="shrink-0 cane-mobile-kpi-wrap">
+        <PlantingKpiStrip
+          fields={fields}
+          dueFilter={dueFilter}
+          onSelectDueFilter={setDueFilter}
+          isLoading={isLoading}
+        />
+      </div>
+
+      <div className="cane-mobile-sticky-toolbar shrink-0 max-md:sticky max-md:top-0 max-md:z-20">
+        <PlantingFilterToolbar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          haciendaFilter={haciendaFilter}
+          onHaciendaChange={setHaciendaFilter}
+          varietyFilter={varietyFilter}
+          onVarietyChange={setVarietyFilter}
+          ageBandFilter={ageBandFilter}
+          onAgeBandChange={setAgeBandFilter}
+          dueFilter={dueFilter}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          density={density}
+          onDensityChange={setDensity}
+          allFields={fields}
+          filteredCount={filteredFields.length}
+          onResetFilters={handleResetFilters}
+          onOpenMap={onOpenMap}
+        />
+      </div>
+
+      <PlantingTableView
+        fields={filteredFields}
+        totalFieldsCount={fields.length}
+        isReadOnly={isReadOnly}
+        user={user}
+        isLoading={isLoading}
+        loadError={loadError}
+        onRetry={onRetry}
+        onResetFilters={handleResetFilters}
+        onOpenMap={onOpenMap}
+        onLocateField={onLocateField}
+        onEditField={onEditField}
+        onDeleteField={onDeleteField}
+        getPhotosForField={getPhotosForField}
+        onOpenDrivePhotos={onOpenDrivePhotos}
+        density={density}
+        pageSize={pageSize}
+        onPageSizeChange={setPageSize}
+        externalSortBy={sortBy}
+      />
+    </main>
   );
 }

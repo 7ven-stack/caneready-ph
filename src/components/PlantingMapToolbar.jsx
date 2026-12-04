@@ -15,7 +15,9 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Spline,
   Trash2,
+  Unlink,
   Upload,
   X,
 } from 'lucide-react';
@@ -48,6 +50,41 @@ export default function PlantingMapToolbar({
   onToggleDraw,
   canUndoVertex = false,
   onUndoVertex,
+  // Phase 4 Mapping & Report tools
+  canUseTodayMapping = true,
+  isTodayMappingActive = false,
+  onToggleTodayMapping,
+  canUseReport = true,
+  isPickingReport = false,
+  reportLabel = 'Plotted area report',
+  onReportAction,
+  photosTotal = 0,
+  onOpenDrivePhotos,
+  // Phase 3 GIS tools
+  activeToolLabel = '',
+  isToolBusy = false,
+  isMergeMode = false,
+  onToggleMergeMode,
+  canSplit = false,
+  isSplitting = false,
+  onStartSplit,
+  canUnmerge = false,
+  onUnmerge,
+  canReshape = false,
+  isReshaping = false,
+  onStartReshape,
+  canCutHole = false,
+  isCuttingHole = false,
+  onStartCutHole,
+  canResetCut = false,
+  onResetCut,
+  canDelete = false,
+  deleteLabel = 'Delete field',
+  onDeleteField,
+  canImportKml = true,
+  onImportKmlFile,
+  canExportKml = false,
+  onExportKml,
   overlayEvents,
 }) {
   const effectiveReadOnly = Boolean(isReadOnly) || (user ? checkIsReadOnly(user) : false);
@@ -59,6 +96,7 @@ export default function PlantingMapToolbar({
   const layersButtonRef = useRef(null);
   const mapToolsRef = useRef(null);
   const moreMapToolsRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     if (!isLayersPopoverOpen) return undefined;
@@ -89,14 +127,26 @@ export default function PlantingMapToolbar({
     }
   }, [isPhone]);
 
+  const handleFileChange = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) onImportKmlFile?.(file);
+  };
+
+  const drawDisabled = !isDrawing && (!canDraw || isToolBusy || isSplitting || isCuttingHole || isReshaping);
+
   const drawButton = !effectiveReadOnly && (
     <IconButton
       icon={Pencil}
       variant="primary"
       isToggle
       active={isDrawing}
-      disabled={!isDrawing && !canDraw}
-      disabledReason="Wait for planting fields to finish loading"
+      disabled={drawDisabled}
+      disabledReason={
+        !canDraw
+          ? 'Wait for planting fields to finish loading'
+          : 'Finish or cancel the active map tool first'
+      }
       label={isDrawing ? 'Cancel drawing' : 'Draw new planting field'}
       onClick={onToggleDraw}
       className="cane-map-draw"
@@ -251,30 +301,35 @@ export default function PlantingMapToolbar({
         </details>
       )}
 
-      {/* Right: [today's mapping, report, photos] [layers, fit] [merge, split, cut hole, reset, delete] [import, export KML] [draw] */}
+      {/* Right: [today's mapping, report, photos] [layers, fit] [merge, split, unmerge, reshape, cut hole, reset, delete] [import, export KML] [draw] */}
       <div className="cane-map-toolbar-actions flex flex-wrap md:flex-nowrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto max-w-full shrink-0 sm:ml-auto">
         {/* Group 1: Mapping and reports */}
         <ButtonGroup ariaLabel="Mapping and reports">
           <IconButton
             icon={CalendarDays}
             label="Today’s mapping"
-            disabled
-            disabledReason={COMING_SOON_LABEL}
+            disabled={!canUseTodayMapping}
+            disabledReason="Finish or cancel the active map tool first"
+            active={isTodayMappingActive}
+            onClick={onToggleTodayMapping}
           />
           {!effectiveReadOnly && (
             <IconButton
               icon={Camera}
-              label="Plotted area report"
-              disabled
-              disabledReason={COMING_SOON_LABEL}
+              label={reportLabel}
+              disabled={!canUseReport}
+              disabledReason="Finish or cancel the active map tool first"
+              active={isPickingReport}
+              onClick={onReportAction}
             />
           )}
-          <IconButton
-            icon={Images}
-            label="Field photos"
-            disabled
-            disabledReason={COMING_SOON_LABEL}
-          />
+          {onOpenDrivePhotos && (
+            <IconButton
+              icon={Images}
+              label={photosTotal > 0 ? `Field Photos (${photosTotal})` : 'Field Photos'}
+              onClick={onOpenDrivePhotos}
+            />
+          )}
         </ButtonGroup>
 
         {/* Group 2: Basemaps and view */}
@@ -399,20 +454,25 @@ export default function PlantingMapToolbar({
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled
-                  aria-label="Merge fields"
-                  title={COMING_SOON_LABEL}
-                  className="harvest-table-control flex min-h-12 items-center font-semibold"
+                  disabled={isToolBusy || isSplitting || isCuttingHole || isReshaping}
+                  onClick={onToggleMergeMode}
+                  aria-pressed={isMergeMode}
+                  aria-label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields'}
+                  className={
+                    'harvest-table-control flex min-h-12 items-center font-semibold ' +
+                    (isMergeMode ? 'harvest-table-selected' : '')
+                  }
                 >
                   <Merge className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Merge fields</span>
+                  <span>{isMergeMode ? 'Exit merge mode' : 'Merge fields'}</span>
                 </button>
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled
+                  disabled={isToolBusy || !canSplit}
+                  onClick={onStartSplit}
                   aria-label="Split Plot"
-                  title={COMING_SOON_LABEL}
+                  title={canSplit ? 'Draw a line to divide this field' : 'Select a single unmerged field to split'}
                   className="harvest-table-control flex min-h-12 items-center font-semibold"
                 >
                   <Scissors className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -421,10 +481,43 @@ export default function PlantingMapToolbar({
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled
-                  aria-label="Cut Hole"
-                  title={COMING_SOON_LABEL}
+                  disabled={isToolBusy || !canUnmerge}
+                  onClick={onUnmerge}
+                  aria-label="Unmerge"
+                  title={canUnmerge ? 'Split merged field back into separate polygons' : 'Select a merged field to unmerge'}
                   className="harvest-table-control flex min-h-12 items-center font-semibold"
+                >
+                  <Unlink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Unmerge</span>
+                </button>
+                <button
+                  type="button"
+                  data-map-overflow-action
+                  disabled={isToolBusy || !canReshape}
+                  onClick={onStartReshape}
+                  aria-pressed={isReshaping}
+                  aria-label="Reshape field"
+                  title={canReshape ? 'Drag boundary corners to reshape' : 'Select an unmerged field to reshape'}
+                  className={
+                    'harvest-table-control flex min-h-12 items-center font-semibold ' +
+                    (isReshaping ? 'harvest-table-selected' : '')
+                  }
+                >
+                  <Spline className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Reshape Area</span>
+                </button>
+                <button
+                  type="button"
+                  data-map-overflow-action
+                  disabled={isToolBusy || !canCutHole}
+                  onClick={onStartCutHole}
+                  aria-pressed={isCuttingHole}
+                  aria-label="Cut Hole"
+                  title={canCutHole ? 'Draw a hole to subtract from this field' : 'Select a field first to cut a hole'}
+                  className={
+                    'harvest-table-control flex min-h-12 items-center font-semibold ' +
+                    (isCuttingHole ? 'harvest-table-selected' : '')
+                  }
                 >
                   <CircleMinus className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Cut Hole</span>
@@ -432,9 +525,10 @@ export default function PlantingMapToolbar({
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled
+                  disabled={isToolBusy || !canResetCut}
+                  onClick={onResetCut}
                   aria-label="Reset Cut"
-                  title={COMING_SOON_LABEL}
+                  title={canResetCut ? 'Restore original field boundary before cuts' : 'No holes or cuts on this field to reset'}
                   className="harvest-table-control flex min-h-12 items-center font-semibold"
                 >
                   <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -443,10 +537,11 @@ export default function PlantingMapToolbar({
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled
-                  aria-label="Delete field"
-                  title={COMING_SOON_LABEL}
-                  className="harvest-table-control flex min-h-12 items-center font-semibold"
+                  disabled={isToolBusy || !canDelete}
+                  onClick={onDeleteField}
+                  aria-label={deleteLabel}
+                  title={canDelete ? deleteLabel : 'Select a planting field first to delete'}
+                  className="harvest-table-control flex min-h-12 items-center font-semibold text-rose-600 dark:text-rose-400"
                 >
                   <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Delete</span>
@@ -456,81 +551,120 @@ export default function PlantingMapToolbar({
               <ButtonGroup ariaLabel="Parcel editing tools">
                 <IconButton
                   icon={Merge}
-                  label="Merge fields"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
+                  label={isMergeMode ? 'Exit Merge Mode' : 'Merge Fields (Combine polygons)'}
+                  isToggle
+                  active={isMergeMode}
+                  disabled={isToolBusy || isSplitting || isCuttingHole || isReshaping}
+                  disabledReason="Finish the active map tool first"
+                  onClick={onToggleMergeMode}
                 />
                 <IconButton
                   icon={Scissors}
                   label="Split Plot"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
+                  active={isSplitting}
+                  disabled={isToolBusy || !canSplit}
+                  disabledReason="Select a single unmerged planting field to split"
+                  onClick={onStartSplit}
+                />
+                <IconButton
+                  icon={Unlink}
+                  label="Unmerge"
+                  disabled={isToolBusy || !canUnmerge}
+                  disabledReason="Select a merged planting field to unmerge"
+                  onClick={onUnmerge}
+                />
+                <IconButton
+                  icon={Spline}
+                  label="Reshape Area"
+                  isToggle
+                  active={isReshaping}
+                  disabled={isToolBusy || !canReshape}
+                  disabledReason="Select a single unmerged planting field to reshape"
+                  onClick={onStartReshape}
                 />
                 <IconButton
                   icon={CircleMinus}
                   label="Cut Hole"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
+                  isToggle
+                  active={isCuttingHole}
+                  disabled={isToolBusy || !canCutHole}
+                  disabledReason="Select a planting field first to cut a hole"
+                  onClick={onStartCutHole}
                 />
                 <IconButton
                   icon={RotateCcw}
                   label="Reset Cut"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
+                  disabled={isToolBusy || !canResetCut}
+                  disabledReason="No holes or cuts on this field to reset"
+                  onClick={onResetCut}
                 />
                 <IconButton
                   icon={Trash2}
-                  label="Delete field"
+                  label={deleteLabel}
                   variant="danger"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
+                  disabled={isToolBusy || !canDelete}
+                  disabledReason="Select a planting field first to delete"
+                  onClick={onDeleteField}
                 />
               </ButtonGroup>
             ))}
 
           {/* Group 4: Import and export */}
-          {!effectiveReadOnly &&
-            (isPhone ? (
-              <div className="inline-flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  data-map-overflow-action
-                  disabled
-                  aria-label="Import KML / GeoJSON"
-                  title={COMING_SOON_LABEL}
-                  className="harvest-table-control flex min-h-12 items-center font-semibold"
-                >
-                  <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Import KML or GeoJSON</span>
-                </button>
-                <button
-                  type="button"
-                  data-map-overflow-action
-                  disabled
-                  aria-label="Export KML"
-                  title={COMING_SOON_LABEL}
-                  className="harvest-table-control flex min-h-12 items-center font-semibold"
-                >
-                  <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Export KML</span>
-                </button>
-              </div>
-            ) : (
-              <ButtonGroup ariaLabel="Import and export">
-                <IconButton
-                  icon={Upload}
-                  label="Import KML / GeoJSON file"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
-                />
-                <IconButton
-                  icon={FileDown}
-                  label="Export KML"
-                  disabled
-                  disabledReason={COMING_SOON_LABEL}
-                />
-              </ButtonGroup>
-            ))}
+          {!effectiveReadOnly && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                data-map-import
+                accept=".kml,.geojson,.json,.xml"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              {isPhone ? (
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-map-overflow-action
+                    disabled={isToolBusy || !canImportKml}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="Import KML / GeoJSON"
+                    className="harvest-table-control flex min-h-12 items-center font-semibold"
+                  >
+                    <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Import KML or GeoJSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-map-overflow-action
+                    disabled={isToolBusy || !canExportKml}
+                    onClick={onExportKml}
+                    aria-label="Export KML"
+                    className="harvest-table-control flex min-h-12 items-center font-semibold"
+                  >
+                    <FileDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Export KML</span>
+                  </button>
+                </div>
+              ) : (
+                <ButtonGroup ariaLabel="Import and export">
+                  <IconButton
+                    icon={Upload}
+                    label="Import KML / GeoJSON file"
+                    disabled={isToolBusy || !canImportKml}
+                    disabledReason="Import in progress"
+                    onClick={() => fileInputRef.current?.click()}
+                  />
+                  <IconButton
+                    icon={FileDown}
+                    label="Export planting fields as KML"
+                    disabled={isToolBusy || !canExportKml}
+                    disabledReason="No planting fields or KML plots to export"
+                    onClick={onExportKml}
+                  />
+                </ButtonGroup>
+              )}
+            </>
+          )}
 
           {/* Group 5: Draw */}
           {!effectiveReadOnly && !isPhone && drawButton}
@@ -538,17 +672,16 @@ export default function PlantingMapToolbar({
       </div>
 
       {/* Phone active-tool indicator chip */}
-      {isPhone && isDrawing && (
+      {isPhone && activeToolLabel && (
         <div className="cane-map-toolbar-chips flex flex-wrap items-center gap-2">
           <span
             role="status"
             className="cane-map-active-tool harvest-table-control rounded-full px-3 py-1 text-xs font-semibold"
           >
-            <span>Draw planting field</span>
+            <span>{activeToolLabel}</span>
           </span>
         </div>
       )}
     </div>
   );
 }
-

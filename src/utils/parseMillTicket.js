@@ -2,8 +2,18 @@ const LIMITS = { netTons: 500, lkgTc: 10 };
 const NET_LABEL = /\b(?:net\s+(?:cane\s+)?(?:weight|wgt|wt|ton(?:ne)?s?|mt)|(?:cane\s+)?net)\b/i;
 const YIELD_LABEL = /\b(?:[l1i]k[gs]\s*(?:\/|per|:)?\s*t[c0o]|sugar\s+yield|yield(?:\s*\(?[l1i]kg\s*\/\s*t[c0o]\)?)?|[l1i]kg)\b/i;
 const READING = /^\s*[:=|\s-]*\s*(?:\(?\s*(?:MT|ton(?:ne)?s?|[l1i]kg\s*\/\s*tc)\s*\)?\s*[:=|]*\s*)?([0-9Oil]+(?:[.,][0-9Oil]+)*)(?![\p{L}\p{N}])/iu;
-const REPORT_ROW = /^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})[^\p{L}\p{N}]+(\d{3,6})[^\p{L}\p{N}]+(\d{5,9})[^\p{L}\p{N}]+\d{1,3}(?!\d)/u;
+const REPORT_DATE = /^\|?\s*([0-9OIL]{1,2})\s*[/.-]\s*([0-9OIL]{1,2})\s*[/.-]\s*([0-9OIL]{4})(?![\p{L}\p{N}])/iu;
+const REPORT_IDS = /^[^\p{L}\p{N}]+([0-9OIL]{3,6})[^\p{L}\p{N}]+([0-9OIL]{5,9})[^\p{L}\p{N}]+[0-9OIL]{1,3}(?![\p{L}\p{N}])/iu;
 const REPORT_VALUE = /^[^\p{L}\p{N}+\-]*([0-9OILS]+(?:[.,][0-9OILS]+)?)(?![\p{L}\p{N}])/iu;
+const DELIVERY_ID_PREFIX = 'mill-ticket-';
+
+function correctDigits(token) {
+  return token.replace(/o/gi, '0').replace(/[il]/gi, '1');
+}
+
+export function isMillDelivery(entry) {
+  return entry.id.startsWith(DELIVERY_ID_PREFIX);
+}
 
 function cleanLines(text) {
   return String(text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -13,7 +23,7 @@ function readMeasurement(line, limit) {
   if (/^\s*[:=|\s]*-\s*[0-9oil]/i.test(line)) return null;
   const match = READING.exec(line);
   if (!match) return null;
-  let token = match[1].replace(/o/gi, '0').replace(/[il]/gi, '1');
+  let token = correctDigits(match[1]);
   if (token.includes(',') && token.includes('.')) {
     const commaIsDecimal = token.lastIndexOf(',') > token.lastIndexOf('.');
     token = commaIsDecimal ? token.replaceAll('.', '').replace(',', '.') : token.replaceAll(',', '');
@@ -50,7 +60,7 @@ function readReportColumns(tail) {
   for (const decimals of [3, 2, 2]) {
     const match = REPORT_VALUE.exec(tail);
     if (!match) return null;
-    const token = match[1].replace(/o/gi, '0').replace(/[il]/gi, '1').replace(/s/gi, '5').replace(',', '.');
+    const token = correctDigits(match[1]).replace(/s/gi, '5').replace(',', '.');
     // This report prints weight to three decimals and the next two columns to two.
     const value = token.includes('.') ? Number(token)
       : token.length > decimals ? Number(token) / 10 ** decimals : 0;
@@ -61,32 +71,55 @@ function readReportColumns(tail) {
   return values;
 }
 
-// Null identifies a single ticket. An empty array identifies a report with no reliable rows.
+// Null identifies a single ticket. Keep the number of visible row starts for the scan review.
 export function parseWeeklyMillReport(text, limits = LIMITS) {
-  const lines = cleanLines(text);
-  const rows = new Map();
-  let hasDeliveryTable = /\bweekly\s+report\b/i.test(text)
+  const rows = [];
+  let rowCount = 0;
+  const hasReportHeader = /\bweekly\s+report\b/i.test(text)
     || (/\btwoc\b/i.test(text) && /\bnet\s+tons\b/i.test(text));
 
-  for (const line of lines) {
-    const match = REPORT_ROW.exec(line);
-    if (!match) continue;
-    hasDeliveryTable = true;
-    const [, month, day, year, car, ticket] = match;
+  for (const line of cleanLines(text)) {
+    const dateMatch = REPORT_DATE.exec(line);
+    if (!dateMatch) continue;
+    const idsMatch = REPORT_IDS.exec(line.slice(dateMatch[0].length));
+    if (!hasReportHeader && !idsMatch) continue;
+    rowCount += 1;
+    if (!idsMatch) continue;
+    const [month, day, year] = dateMatch.slice(1).map(correctDigits);
+    const [car, ticket] = idsMatch.slice(1).map(correctDigits);
     const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
     const parsedDate = new Date(date);
     if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) continue;
-    const values = readReportColumns(line.slice(match[0].length));
+    const values = readReportColumns(line.slice(dateMatch[0].length + idsMatch[0].length));
     if (!values) continue;
     const [netTons, sugar, lkgTc] = values;
     if (netTons > (limits.netTons ?? LIMITS.netTons) || lkgTc > (limits.lkgTc ?? LIMITS.lkgTc)) continue;
     // Cross-check the printed rate against its neighboring columns to catch OCR shifts and misplaced decimals.
     if (Math.abs(sugar / netTons - lkgTc) > 0.005 + 0.005 / netTons) continue;
-    const id = date + ':' + ticket;
-    if (!rows.has(id)) rows.set(id, { id, date, car, ticket, netTons, lkgTc });
+    const id = DELIVERY_ID_PREFIX + date + '-' + ticket;
+    rows.push({ id, date, car, ticket, netTons, lkgTc });
   }
 
-  return hasDeliveryTable ? [...rows.values()] : null;
+  return hasReportHeader || rowCount ? { rows, rowCount } : null;
+}
+
+export function combineMillReports(...reports) {
+  const rows = new Map();
+  let rowCount = 0;
+  for (const report of reports) {
+    if (!report) continue;
+    rowCount = Math.max(rowCount, report.rowCount);
+    for (const row of report.rows) {
+      const previous = rows.get(row.id);
+      const conflict = previous && (previous.conflict || previous.car !== row.car
+        || previous.netTons !== row.netTons || previous.lkgTc !== row.lkgTc);
+      rows.set(row.id, conflict ? { ...previous, conflict: true } : row);
+    }
+  }
+  return {
+    rows: [...rows.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    hasUnreadRows: rowCount > rows.size,
+  };
 }
 
 // Remove long table lines that OCR can mistake for digits or punctuation.

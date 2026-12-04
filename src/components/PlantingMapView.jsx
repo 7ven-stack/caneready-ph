@@ -4,30 +4,49 @@ import 'leaflet/dist/leaflet.css';
 import { booleanValid, kinks, polygon } from '@turf/turf';
 import {
   Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Eraser,
-  Folder,
-  FolderOpen,
-  Layers,
   Pencil,
   RefreshCw,
-  Search,
   Sprout,
   Undo2,
   X,
 } from 'lucide-react';
 import {
-  PLANTING_AGE_BANDS,
   computePlantingFieldAreaHa,
+  getFieldLegendBand,
+  getPlantingLegendConfig,
 } from '../utils/plantingCalculations.js';
+import {
+  computeCutGeometry,
+  snapPointToLotBoundary,
+} from '../utils/cutHoleEngine.js';
+import { hasFieldCuts } from '../services/plantingService.js';
+import {
+  exportPlantingFieldsToKml,
+  parsePlantingImportFile,
+} from '../utils/plantingKml.js';
 import { lowZoomSmoothFactor, reconcileLotPolygons } from '../utils/mapPolygons.js';
-import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
-import { Tooltip } from './IconButton.jsx';
+import { getTodaysMapping } from '../utils/todaysMapping.js';
+import { useDelayedSkeleton } from './Skeleton.jsx';
+import { IconButton, Tooltip } from './IconButton.jsx';
 import MapActionBar, { CountChip } from './MapActionBar.jsx';
+import SplitPlotTool from './SplitPlotTool.jsx';
+import TodaysMappingPanel from './TodaysMappingPanel.jsx';
+import ParcelMapReportDialog from './ParcelMapReportDialog.jsx';
 import PlantingMapToolbar from './PlantingMapToolbar.jsx';
+import PlantingKmlTreeSection from './PlantingKmlTreeSection.jsx';
+import PlantingFieldInfoCard from './PlantingFieldInfoCard.jsx';
+import {
+  PlantingDesktopSidebar,
+  PlantingMobileSheet,
+  PlantingTreePanelBody,
+} from './PlantingMapSidebar.jsx';
+import PlantingMapDock, {
+  PlantingCompassButton,
+  PlantingHeadingHud,
+  PlantingStatusLegend,
+} from './PlantingMapDock.jsx';
 
 const BASEMAPS = {
   googleHybrid: {
@@ -63,7 +82,23 @@ const BASEMAPS = {
 const DEFAULT_CENTER = [10.8185, 123.0145];
 const DEFAULT_ZOOM = 12;
 const ZOOM_MARKER_THRESHOLD = 13;
+const ZOOM_LABEL_THRESHOLD = 16;
 const ZOOM_DETAIL_THRESHOLD = 17;
+
+function escapeLabelHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getManilaIsoDay() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
 
 function resolveMapHaloColor(basemapKey) {
   const isLightBasemap = BASEMAPS[basemapKey]?.tone === 'light';
@@ -97,9 +132,42 @@ function getRingsBounds(rings) {
   return bounds.isValid() ? bounds : null;
 }
 
+function ringHasPoint(ring, lat, lng) {
+  if (!Array.isArray(ring) || ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [yi, xi] = ring[i];
+    const [yj, xj] = ring[j];
+    const intersect = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 function ringsToLatLngs(rings) {
   if (!Array.isArray(rings) || rings.length === 0) return [];
   return rings.length === 1 ? rings[0] : rings.map((ring) => [ring]);
+}
+
+function ringsToLatLngsWithHoles(rings, holes) {
+  const validHoles = Array.isArray(holes)
+    ? holes.filter((h) => Array.isArray(h) && h.length >= 3)
+    : [];
+  if (validHoles.length === 0) return ringsToLatLngs(rings);
+  if (rings.length === 1) {
+    return [
+      rings[0],
+      ...validHoles.filter((hole) =>
+        hole.some(([lat, lng]) => ringHasPoint(rings[0], Number(lat), Number(lng)))
+      ),
+    ];
+  }
+  return rings.map((ring) => [
+    ring,
+    ...validHoles.filter((hole) =>
+      hole.some(([lat, lng]) => ringHasPoint(ring, Number(lat), Number(lng)))
+    ),
+  ]);
 }
 
 function parseCoordinateInput(rawInput) {
@@ -145,6 +213,33 @@ function styleKey(style) {
   return `${style.color}|${style.fillColor}|${style.weight}|${style.opacity}|${style.fillOpacity}`;
 }
 
+// 2D rotation-only drag patch so Leaflet panning tracks screen direction when rotated.
+function patchDraggableForRotation(draggable, bearingRef) {
+  if (!draggable || draggable._rotationPatched) return;
+  draggable._rotationPatched = true;
+  const origUpdate = draggable._updatePosition.bind(draggable);
+  draggable._updatePosition = function () {
+    const deg = bearingRef.current || 0;
+    if (deg !== 0 && this._startPos && this._newPos && !this._newPos._rotAdjusted) {
+      const rawOffset = this._newPos.subtract(this._startPos);
+      const rad = (-deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rx = rawOffset.x * cos - rawOffset.y * sin;
+      const ry = rawOffset.x * sin + rawOffset.y * cos;
+      const nextPt = this._startPos.add(new L.Point(rx, ry));
+      nextPt._rotAdjusted = true;
+      this._newPos = nextPt;
+    }
+    return origUpdate();
+  };
+}
+
+function snapBearingToNorth(deg) {
+  const norm = ((deg % 360) + 360) % 360;
+  return norm <= 3 || norm >= 357 ? 0 : norm;
+}
+
 function PlantingFieldsError({ error, onRetry }) {
   return (
     <div role="alert" className="px-4 py-4 text-center space-y-2">
@@ -172,6 +267,20 @@ export default React.memo(function PlantingMapView({
   onRetry,
   onDraftChange,
   onStartRegisterField,
+  onUpdateField,
+  onDeleteField,
+  onMergeFields,
+  onUnmergeField,
+  onSplitField,
+  onApplyFieldCut,
+  onResetFieldCut,
+  onImportFields,
+  onEditField,
+  drivePhotos = null,
+  onOpenDrivePhotos = null,
+  locateFieldRequest = null,
+  confirmAction,
+  showToast,
   mapViewGetterRef,
 }) {
   const [viewportW, setViewportW] = useState(() =>
@@ -182,11 +291,26 @@ export default React.memo(function PlantingMapView({
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(
     () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
   );
+  const [panelWidth, setPanelWidth] = useState(330);
+  const [isResizing, setIsResizing] = useState(false);
+  const [workH, setWorkH] = useState(640);
+  const [sheetSnap, setSheetSnap] = useState('peek');
+  const [sheetDragH, setSheetDragH] = useState(null);
   const [basemapKey, setBasemapKey] = useState('googleSat');
   const [isLegendOpen, setIsLegendOpen] = useState(false);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [openGroups, setOpenGroups] = useState({});
   const [selectedFieldId, setSelectedFieldId] = useState(null);
+  const [hiddenFieldIds, setHiddenFieldIds] = useState([]);
+  const [isRotatingMap, setIsRotatingMap] = useState(false);
+  const [canvasBox, setCanvasBox] = useState(null);
+
+  const legendMode =
+    project?.settings?.legendMode === 'expectedHarvest' ? 'expectedHarvest' : 'age';
+
+  const shownPanelWidth = isDesktop
+    ? Math.max(240, Math.min(panelWidth, Math.max(240, viewportW - 360)))
+    : 0;
 
   // Search + red teardrop pin state
   const [coordQuery, setCoordQuery] = useState('');
@@ -195,25 +319,61 @@ export default React.memo(function PlantingMapView({
   const [isSearchPopupOpen, setIsSearchPopupOpen] = useState(false);
   const [copiedSearchPin, setCopiedSearchPin] = useState(false);
 
-  // Admin Draw state
-  const [isDrawing, setIsDrawing] = useState(false);
+  // Admin GIS modes ('view' | 'draw' | 'reshape' | 'cut') + Merge / Split / KML
+  const [mapMode, setMapMode] = useState('view');
   const [draftCoords, setDraftCoords] = useState([]);
   const [draftError, setDraftError] = useState('');
+  const [reshapeTargetId, setReshapeTargetId] = useState(null);
+  const [reshapeHistory, setReshapeHistory] = useState([]);
+  const [cutTargetId, setCutTargetId] = useState(null);
+  const [isMergeMode, setIsMergeMode] = useState(false);
+  const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
+  const [splitState, setSplitState] = useState(null);
+  const [toolBusy, setToolBusy] = useState(false);
+  const [importedKmlFeatures, setImportedKmlFeatures] = useState([]);
+  const [activeKmlId, setActiveKmlId] = useState(null);
+  const [hiddenKmlIds, setHiddenKmlIds] = useState([]);
+  const [hoveredFieldId, setHoveredFieldId] = useState(null);
+  const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
+  const [mappingHighlight, setMappingHighlight] = useState(null);
+  const [isPickingReport, setIsPickingReport] = useState(false);
+  const [reportSelectedIds, setReportSelectedIds] = useState([]);
+  const [mapReport, setMapReport] = useState(null);
 
+  const isDrawing = mapMode === 'draw';
+  const isReshaping = mapMode === 'reshape';
+  const isCuttingHole = mapMode === 'cut';
+  const isSplitting = Boolean(splitState);
+  const isMapToolActive = mapMode !== 'view' || isMergeMode || isSplitting || isPickingReport;
+
+  const splitWrapperRef = useRef(null);
   const mapViewportRef = useRef(null);
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
+  const backdropTileLayerRef = useRef(null);
   const tileLayerRef = useRef(null);
   const overlayLayerRef = useRef(null);
   const polygonsGroupRef = useRef(null);
   const haloGroupRef = useRef(null);
   const markersGroupRef = useRef(null);
   const drawGroupRef = useRef(null);
+  const kmlGroupRef = useRef(null);
+  const labelsGroupRef = useRef(null);
+  const todayHighlightGroupRef = useRef(null);
   const searchPinGroupRef = useRef(null);
+  const todayMappingPanelRef = useRef(null);
   const searchAnchorRef = useRef(null);
   const searchPopupRef = useRef(null);
   const searchChipRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const bearingRef = useRef(0);
+  const compassNeedleRef = useRef(null);
+  const headingBadgeRef = useRef(null);
+  const headingValueRef = useRef(null);
+  const rotAnimFrameRef = useRef(0);
+  const rotationExpandedRef = useRef(false);
+  const suppressContextMenuRef = useRef(false);
+  const sheetDragRef = useRef(null);
 
   const fieldLayersRef = useRef(new Map());
   const haloLayersRef = useRef(new Map());
@@ -223,10 +383,19 @@ export default React.memo(function PlantingMapView({
   fieldsRef.current = fields;
   const isDrawingRef = useRef(isDrawing);
   isDrawingRef.current = isDrawing;
+  const mapModeRef = useRef(mapMode);
+  mapModeRef.current = mapMode;
+  const isMergeModeRef = useRef(isMergeMode);
+  isMergeModeRef.current = isMergeMode;
+  const isSplittingRef = useRef(isSplitting);
+  isSplittingRef.current = isSplitting;
+  const isPickingReportRef = useRef(isPickingReport);
+  isPickingReportRef.current = isPickingReport;
+  const cutTargetRef = useRef(null);
   const draftCoordsRef = useRef(draftCoords);
   draftCoordsRef.current = draftCoords;
-  const leftInsetRef = useRef(isSidePanelOpen && isDesktop ? 310 : 0);
-  leftInsetRef.current = isSidePanelOpen && isDesktop ? 310 : 0;
+  const leftInsetRef = useRef(isSidePanelOpen && isDesktop ? shownPanelWidth : 0);
+  leftInsetRef.current = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
 
   const showSidebarSkeleton = useDelayedSkeleton(isLoading && fields.length === 0);
   const draftAreaHa = useMemo(() => computePlantingFieldAreaHa(draftCoords), [draftCoords]);
@@ -258,25 +427,145 @@ export default React.memo(function PlantingMapView({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Reset transient draw/selection state on project switch
+  // Reset transient draw/selection/hidden/GIS tool state on project switch
   useEffect(() => {
     setSelectedFieldId(null);
-    setIsDrawing(false);
+    setMapMode('view');
     setDraftCoords([]);
+    setDraftError('');
+    setReshapeTargetId(null);
+    setReshapeHistory([]);
+    setCutTargetId(null);
+    setIsMergeMode(false);
+    setMergeSelectedIds([]);
+    setSplitState(null);
+    setImportedKmlFeatures([]);
+    setActiveKmlId(null);
+    setHiddenKmlIds([]);
+    setHoveredFieldId(null);
+    setIsTodayMappingOpen(false);
+    setMappingHighlight(null);
+    setIsPickingReport(false);
+    setReportSelectedIds([]);
+    setMapReport(null);
     setSidebarSearch('');
     setSearchedPin(null);
     setIsSearchPopupOpen(false);
+    setHiddenFieldIds([]);
   }, [project?.id]);
 
-  // Age-band counts for Planting Age legend
-  const ageBandCounts = useMemo(() => {
-    const counts = { '0-3': 0, '3-6': 0, '6-9': 0, '9+': 0 };
+  // Measure split workspace height for tablet/phone bottom sheet snaps
+  useEffect(() => {
+    const el = splitWrapperRef.current;
+    if (!el) return undefined;
+    const update = () => {
+      const h = el.clientHeight;
+      if (h > 0) setWorkH(h);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const hiddenFieldSet = useMemo(() => new Set(hiddenFieldIds.map(String)), [hiddenFieldIds]);
+  const hiddenKmlSet = useMemo(() => new Set(hiddenKmlIds.map(String)), [hiddenKmlIds]);
+  const mergeSet = useMemo(() => new Set(mergeSelectedIds.map(String)), [mergeSelectedIds]);
+  const reportSelectedSet = useMemo(() => new Set(reportSelectedIds.map(String)), [reportSelectedIds]);
+
+  const getPhotosForField = useCallback(
+    (field) => {
+      if (!drivePhotos?.getPhotosForLot || !field) return null;
+      return drivePhotos.getPhotosForLot({
+        id: field.id,
+        planter: field.planterName || '',
+      });
+    },
+    [drivePhotos]
+  );
+
+  const adaptFieldAsLot = useCallback(
+    (field) => ({
+      ...field,
+      planter: field.planterName || field.variety || 'Unnamed field',
+      status: field.ageBand?.label || 'Planted',
+      harvestEntries: [],
+      hasMappedBoundary: getFieldRings(field).length > 0,
+    }),
+    []
+  );
+
+  const mappingDay = useMemo(() => getManilaIsoDay(), []);
+  const adaptedFields = useMemo(() => fields.map(adaptFieldAsLot), [fields, adaptFieldAsLot]);
+  const todaysMapping = useMemo(
+    () => getTodaysMapping(adaptedFields, mappingDay),
+    [adaptedFields, mappingDay]
+  );
+
+  const reportSelectedFields = useMemo(
+    () => fields.filter((f) => reportSelectedSet.has(String(f.id))),
+    [fields, reportSelectedSet]
+  );
+
+  const selectedField = useMemo(
+    () => fields.find((f) => String(f.id) === String(selectedFieldId)) || null,
+    [fields, selectedFieldId]
+  );
+  const reshapeTargetField = useMemo(
+    () => fields.find((f) => String(f.id) === String(reshapeTargetId)) || null,
+    [fields, reshapeTargetId]
+  );
+  const cutTargetField = useMemo(
+    () => fields.find((f) => String(f.id) === String(cutTargetId)) || null,
+    [fields, cutTargetId]
+  );
+  cutTargetRef.current = cutTargetField;
+
+  const holesMap = useMemo(() => {
+    const mapObj = {};
     for (const field of fields) {
-      const key = field.ageBandKey || '0-3';
-      counts[key] = (counts[key] || 0) + 1;
+      if (Array.isArray(field.holes) && field.holes.length > 0) {
+        mapObj[String(field.id)] = field.holes;
+      }
     }
-    return counts;
+    return mapObj;
   }, [fields]);
+
+  const liveCutPreview = useMemo(() => {
+    if (!isCuttingHole || !cutTargetField || draftCoords.length < 3) return null;
+    return computeCutGeometry(cutTargetField, draftCoords, cutTargetField.holes || []);
+  }, [isCuttingHole, cutTargetField, draftCoords]);
+
+  const mergeSelectedFields = useMemo(
+    () => fields.filter((f) => mergeSet.has(String(f.id))),
+    [fields, mergeSet]
+  );
+  const mergeTotalHa = useMemo(
+    () =>
+      Number(
+        mergeSelectedFields.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2)
+      ),
+    [mergeSelectedFields]
+  );
+
+  const handleToggleHideField = useCallback((field) => {
+    const id = String(field.id);
+    setHiddenFieldIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+
+  const handleToggleHideFolder = useCallback((groupFields, shouldHide) => {
+    const ids = groupFields.map((f) => String(f.id));
+    setHiddenFieldIds((prev) => {
+      const next = new Set(prev.map(String));
+      if (shouldHide) ids.forEach((id) => next.add(id));
+      else ids.forEach((id) => next.delete(id));
+      return Array.from(next);
+    });
+  }, []);
+
+  const handleShowAllHidden = useCallback(() => setHiddenFieldIds([]), []);
 
   // Sidebar grouping by hacienda (fallback "No hacienda")
   const filteredFields = useMemo(() => {
@@ -287,6 +576,23 @@ export default React.memo(function PlantingMapView({
       return hay.includes(q);
     });
   }, [fields, sidebarSearch]);
+
+  const visibleFilteredFields = useMemo(
+    () => filteredFields.filter((f) => !hiddenFieldSet.has(String(f.id))),
+    [filteredFields, hiddenFieldSet]
+  );
+
+  // Legend band counts for visible filtered fields (age or expected-harvest mode)
+  const legendBandCounts = useMemo(() => {
+    const config = getPlantingLegendConfig(legendMode);
+    const counts = Object.fromEntries(config.bands.map((b) => [b.key, 0]));
+    for (const field of visibleFilteredFields) {
+      const band = getFieldLegendBand(field, legendMode);
+      const key = band?.key || config.bands[0]?.key;
+      if (key in counts) counts[key] += 1;
+    }
+    return counts;
+  }, [visibleFilteredFields, legendMode]);
 
   const groupedByHacienda = useMemo(() => {
     const map = new Map();
@@ -343,7 +649,12 @@ export default React.memo(function PlantingMapView({
   }, []);
 
   const handleZoomToAllFields = useCallback(() => {
-    const bounds = collectProjectBounds(fieldsRef.current);
+    const visibleFields = fieldsRef.current.filter(
+      (f) => !hiddenFieldSet.has(String(f.id))
+    );
+    const bounds = collectProjectBounds(
+      visibleFields.length > 0 ? visibleFields : fieldsRef.current
+    );
     if (bounds) {
       fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
       return;
@@ -358,7 +669,18 @@ export default React.memo(function PlantingMapView({
         animate: true,
       });
     }
-  }, [collectProjectBounds, fitBoundsWithSidebar, project?.settings?.startView]);
+  }, [collectProjectBounds, fitBoundsWithSidebar, hiddenFieldSet, project?.settings?.startView]);
+
+  const handleFocusFolder = useCallback(
+    (groupFields) => {
+      const visible = (groupFields || []).filter((f) => !hiddenFieldSet.has(String(f.id)));
+      const bounds = collectProjectBounds(visible.length > 0 ? visible : groupFields);
+      if (bounds) {
+        fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
+      }
+    },
+    [collectProjectBounds, fitBoundsWithSidebar, hiddenFieldSet]
+  );
 
   // Keep search label chip and open card clamped in viewport
   const syncSearchPopupPosition = useCallback(() => {
@@ -423,31 +745,61 @@ export default React.memo(function PlantingMapView({
     const map = L.map(container, {
       center: initialCenter,
       zoom: initialZoom,
+      minZoom: 10,
+      maxZoom: 22,
       zoomControl: false,
-      // Planting views remount when switching tabs or projects. Use SVG and
-      // disable animated zoom so Leaflet has no pending redraw on teardown.
-      zoomAnimation: false,
       attributionControl: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      fadeAnimation: false,
+      wheelPxPerZoomLevel: 150,
+      wheelDebounceTime: 60,
+      trackResize: false, // The ResizeObserver manages the map size.
+      preferCanvas: true,
+      renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
     });
 
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    patchDraggableForRotation(map.dragging._draggable, bearingRef);
 
     haloGroupRef.current = L.featureGroup();
     polygonsGroupRef.current = L.featureGroup();
     markersGroupRef.current = L.featureGroup();
+    labelsGroupRef.current = L.featureGroup();
     if (initialZoom < ZOOM_MARKER_THRESHOLD) {
       markersGroupRef.current.addTo(map);
     } else {
       haloGroupRef.current.addTo(map);
       polygonsGroupRef.current.addTo(map);
+      if (initialZoom >= ZOOM_LABEL_THRESHOLD) {
+        labelsGroupRef.current.addTo(map);
+      }
     }
+    todayHighlightGroupRef.current = L.featureGroup().addTo(map);
     drawGroupRef.current = L.featureGroup().addTo(map);
+    kmlGroupRef.current = L.featureGroup().addTo(map);
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     mapInstanceRef.current = map;
 
+    let zoomTrackFrame = 0;
+    const stopZoomTracking = () => {
+      cancelAnimationFrame(zoomTrackFrame);
+      zoomTrackFrame = 0;
+    };
+    const startZoomTracking = () => {
+      if (!searchPopupRef.current && !searchChipRef.current) return;
+      stopZoomTracking();
+      const tick = () => {
+        syncSearchPopupPosition();
+        zoomTrackFrame = requestAnimationFrame(tick);
+      };
+      zoomTrackFrame = requestAnimationFrame(tick);
+    };
+
     const handleZoomChange = () => {
+      stopZoomTracking();
       const z = map.getZoom();
       const showPolys = z >= ZOOM_MARKER_THRESHOLD;
+      const showLabels = z >= ZOOM_LABEL_THRESHOLD;
       if (showPolys) {
         if (map.hasLayer(markersGroupRef.current)) map.removeLayer(markersGroupRef.current);
         if (!map.hasLayer(haloGroupRef.current)) haloGroupRef.current.addTo(map);
@@ -456,6 +808,11 @@ export default React.memo(function PlantingMapView({
         if (map.hasLayer(haloGroupRef.current)) map.removeLayer(haloGroupRef.current);
         if (map.hasLayer(polygonsGroupRef.current)) map.removeLayer(polygonsGroupRef.current);
         if (!map.hasLayer(markersGroupRef.current)) markersGroupRef.current.addTo(map);
+      }
+      if (showLabels) {
+        if (!map.hasLayer(labelsGroupRef.current)) labelsGroupRef.current.addTo(map);
+      } else if (map.hasLayer(labelsGroupRef.current)) {
+        map.removeLayer(labelsGroupRef.current);
       }
       const smoothFactor = lowZoomSmoothFactor(z);
       fieldLayersRef.current.forEach((entry) => {
@@ -468,16 +825,25 @@ export default React.memo(function PlantingMapView({
     };
 
     const handleMapClick = (event) => {
-      if (!isDrawingRef.current) return;
+      const mode = mapModeRef.current;
+      if (mode !== 'draw' && mode !== 'cut') return;
       // Leaflet click provides [lat, lng]; store directly in Leaflet [lat, lng] ring format.
       const point = event.latlng.wrap();
-      const lat = Number(point.lat.toFixed(6));
-      const lng = Number(point.lng.toFixed(6));
-      setDraftCoords((prev) => prev.some(([y, x]) => y === lat && x === lng)
-        ? prev
-        : [...prev, [lat, lng]]);
+      let lat = Number(point.lat.toFixed(6));
+      let lng = Number(point.lng.toFixed(6));
+      if (mode === 'cut' && cutTargetRef.current) {
+        const snapped = snapPointToLotBoundary([lat, lng], cutTargetRef.current);
+        if (snapped?.snapped && Array.isArray(snapped.point)) {
+          lat = Number(snapped.point[0].toFixed(6));
+          lng = Number(snapped.point[1].toFixed(6));
+        }
+      }
+      setDraftCoords((prev) =>
+        prev.some(([y, x]) => y === lat && x === lng) ? prev : [...prev, [lat, lng]]
+      );
     };
 
+    map.on('zoomstart', startZoomTracking);
     map.on('zoomend', handleZoomChange);
     map.on('move zoom viewreset', syncSearchPopupPosition);
     map.on('click', handleMapClick);
@@ -490,11 +856,19 @@ export default React.memo(function PlantingMapView({
 
     return () => {
       resizeObserver.disconnect();
+      stopZoomTracking();
+      map.off('zoomstart', startZoomTracking);
       map.off('zoomend', handleZoomChange);
       map.off('move zoom viewreset', syncSearchPopupPosition);
       map.off('click', handleMapClick);
+      map.stop();
+      // Settle any active zoom before Leaflet removes its panes.
+      map._onZoomTransitionEnd?.();
       map.remove();
       mapInstanceRef.current = null;
+      backdropTileLayerRef.current = null;
+      tileLayerRef.current = null;
+      overlayLayerRef.current = null;
       fieldLayersRef.current = new Map();
       haloLayersRef.current = new Map();
       markerLayersRef.current = new Map();
@@ -506,29 +880,62 @@ export default React.memo(function PlantingMapView({
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-      tileLayerRef.current = null;
-    }
-    if (overlayLayerRef.current) {
-      map.removeLayer(overlayLayerRef.current);
-      overlayLayerRef.current = null;
-    }
-
     const config = BASEMAPS[basemapKey] || BASEMAPS.googleSat;
-    tileLayerRef.current = L.tileLayer(config.url, {
-      subdomains: config.subdomains,
-      attribution: config.attribution,
+    const previousLayers = [backdropTileLayerRef.current, tileLayerRef.current, overlayLayerRef.current];
+
+    const nextBackdrop = L.tileLayer(config.url, {
+      subdomains: config.subdomains || 'abc',
+      tileSize: 1024,
+      zoomOffset: -2,
+      detectRetina: false,
       maxNativeZoom: config.maxNativeZoom,
       maxZoom: config.maxZoom,
+      updateWhenIdle: L.Browser.mobile,
+      updateWhenZooming: false,
+      keepBuffer: 4,
+      zIndex: 1,
+      className: 'cane-backdrop-tile-layer',
     }).addTo(map);
 
+    const nextTile = L.tileLayer(config.url, {
+      attribution: config.attribution,
+      subdomains: config.subdomains || 'abc',
+      detectRetina: false,
+      maxNativeZoom: config.maxNativeZoom,
+      maxZoom: config.maxZoom,
+      updateWhenIdle: L.Browser.mobile,
+      updateWhenZooming: false,
+      keepBuffer: 8,
+      zIndex: 2,
+    }).addTo(map);
+
+    let nextOverlay = null;
     if (config.overlayUrl) {
-      overlayLayerRef.current = L.tileLayer(config.overlayUrl, {
-        maxNativeZoom: config.maxNativeZoom,
-        maxZoom: config.maxZoom,
+      nextOverlay = L.tileLayer(config.overlayUrl, {
+        maxNativeZoom: config.maxNativeZoom || 19,
+        maxZoom: config.maxZoom || 22,
+        pane: 'overlayPane',
+        updateWhenIdle: true,
+        updateWhenZooming: false,
+        keepBuffer: 4,
       }).addTo(map);
     }
+
+    backdropTileLayerRef.current = nextBackdrop;
+    tileLayerRef.current = nextTile;
+    overlayLayerRef.current = nextOverlay;
+
+    // Keep the outgoing imagery visible until the new tiles load, as in Harvest.
+    const finishHandoff = () => {
+      clearTimeout(fallbackTimer);
+      nextTile.off('load', finishHandoff);
+      previousLayers.forEach((layer) => {
+        if (layer && map.hasLayer(layer)) map.removeLayer(layer);
+      });
+    };
+    nextTile.once('load', finishHandoff);
+    const fallbackTimer = setTimeout(finishHandoff, 1500);
+    return finishHandoff;
   }, [basemapKey]);
 
   // Reconcile planting field polygons, halos, and low-zoom markers using shared canvas renderer
@@ -545,54 +952,97 @@ export default React.memo(function PlantingMapView({
     const themeKey = darkMode ? 'dark' : 'light';
 
     const getFieldStyle = (field, sel) => {
-      const band = field.ageBand || PLANTING_AGE_BANDS[0];
-      const palette = band[themeKey] || band;
-      const selected = String(sel.selectedId) === String(field.id);
+      const band = getFieldLegendBand(field, legendMode);
+      const palette = band?.[themeKey] || band || { fill: '#14b8a6', stroke: '#0f766e' };
+      const fieldId = String(field.id);
+      const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet?.has(fieldId));
+      const isReportSel = Boolean(sel.isPickingReport && sel.reportSelectedSet?.has(fieldId));
+      const isHovered = String(sel.hoveredId) === fieldId;
+      const selected = sel.isMergeMode
+        ? isMergeSel
+        : sel.isPickingReport
+          ? isReportSel
+          : String(sel.selectedId) === fieldId;
       return {
         selected,
         style: {
-          color: selected ? '#f8fafc' : palette.stroke,
-          fillColor: palette.fill,
-          weight: selected ? 3 : isHighZoom ? 2 : 1.5,
+          color: isMergeSel
+            ? '#f5f3ff'
+            : isReportSel
+              ? '#e0f2fe'
+              : selected || isHovered
+                ? '#f8fafc'
+                : palette.stroke,
+          fillColor: isMergeSel ? '#7c3aed' : isReportSel ? '#0284c7' : palette.fill,
+          weight: selected ? 3 : isHovered ? 2.5 : isHighZoom ? 2 : 1.5,
           opacity: 0.95,
-          fillOpacity: selected ? 0.62 : 0.44,
+          fillOpacity: isMergeSel || isReportSel ? 0.65 : selected ? 0.62 : isHovered ? 0.56 : 0.44,
         },
       };
+    };
+
+    const handleFieldLayerClick = (field) => {
+      if (isSplittingRef.current) return;
+      if (mapModeRef.current !== 'view') return;
+      if (isMergeModeRef.current) {
+        const id = String(field.id);
+        setMergeSelectedIds((prev) =>
+          prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+        return;
+      }
+      if (isPickingReportRef.current) {
+        const id = String(field.id);
+        setReportSelectedIds((prev) =>
+          prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+        return;
+      }
+      setSelectedFieldId(field.id);
     };
 
     reconcileLotPolygons({
       lots: fields,
       group: polyGroup,
       layerMap: fieldLayersRef.current,
-      isEditingMapMode: false,
-      editingLotId: null,
-      holesMap: {},
-      hiddenLotSet: new Set(),
-      selection: { selectedId: selectedFieldId },
+      isEditingMapMode: isReshaping,
+      editingLotId: reshapeTargetId,
+      holesMap,
+      hiddenLotSet: hiddenFieldSet,
+      selection: {
+        selectedId: selectedFieldId,
+        hoveredId: hoveredFieldId,
+        isMergeMode,
+        mergeSet,
+        isPickingReport,
+        reportSelectedSet,
+      },
       getLotRings: getFieldRings,
       getRingsBounds,
-      ringsToLatLngsWithHoles: ringsToLatLngs,
+      ringsToLatLngsWithHoles,
       getLotStyle: getFieldStyle,
       styleKey,
-      onPolygonMouseOver: () => {},
-      onPolygonMouseOut: () => {},
-      onPolygonClick: (field) => {
-        if (isDrawingRef.current) return;
-        setSelectedFieldId(field.id);
-      },
+      onPolygonMouseOver: (field) => setHoveredFieldId(field.id),
+      onPolygonMouseOut: () => setHoveredFieldId(null),
+      onPolygonClick: handleFieldLayerClick,
       zoom: currentZoom,
     });
 
     // Sync thin halos and low-zoom centroid markers
     const activeIds = new Set();
     for (const field of fields) {
+      if (hiddenFieldSet.has(String(field.id))) continue;
+      if (isReshaping && String(field.id) === String(reshapeTargetId)) continue;
       const rings = getFieldRings(field);
       if (rings.length === 0) continue;
       activeIds.add(field.id);
 
-      const band = field.ageBand || PLANTING_AGE_BANDS[0];
-      const palette = band[themeKey] || band;
-      const isSel = String(selectedFieldId) === String(field.id);
+      const band = getFieldLegendBand(field, legendMode);
+      const palette = band?.[themeKey] || band || { fill: '#14b8a6', stroke: '#0f766e' };
+      const isMergeSel = Boolean(isMergeMode && mergeSet.has(String(field.id)));
+      const isSel = isMergeMode ? isMergeSel : String(selectedFieldId) === String(field.id);
+      const fieldHoles = holesMap[String(field.id)] || [];
+      const haloLatLngs = ringsToLatLngsWithHoles(rings, fieldHoles);
 
       const hStyle = {
         color: haloColor,
@@ -603,10 +1053,10 @@ export default React.memo(function PlantingMapView({
       };
       const existingHalo = haloLayersRef.current.get(field.id);
       if (existingHalo) {
-        existingHalo.layer.setLatLngs(ringsToLatLngs(rings));
+        existingHalo.layer.setLatLngs(haloLatLngs);
         existingHalo.layer.setStyle(hStyle);
       } else {
-        const haloPoly = L.polygon(ringsToLatLngs(rings), {
+        const haloPoly = L.polygon(haloLatLngs, {
           ...hStyle,
           renderer: map.options.renderer,
         }).addTo(haloGroup);
@@ -617,7 +1067,7 @@ export default React.memo(function PlantingMapView({
         const mStyle = {
           radius: isSel ? 8 : 6,
           color: haloColor,
-          fillColor: palette.fill,
+          fillColor: isMergeSel ? '#7c3aed' : palette.fill,
           weight: isSel ? 2.5 : 1.5,
           opacity: 0.95,
           fillOpacity: 0.9,
@@ -631,10 +1081,7 @@ export default React.memo(function PlantingMapView({
             ...mStyle,
             renderer: map.options.renderer,
           });
-          marker.on('click', () => {
-            if (isDrawingRef.current) return;
-            setSelectedFieldId(field.id);
-          });
+          marker.on('click', () => handleFieldLayerClick(field));
           marker.addTo(markerGroup);
           markerLayersRef.current.set(field.id, { marker });
         }
@@ -653,14 +1100,80 @@ export default React.memo(function PlantingMapView({
         markerLayersRef.current.delete(id);
       }
     }
-  }, [fields, selectedFieldId, darkMode, basemapKey]);
+  }, [
+    fields,
+    selectedFieldId,
+    hoveredFieldId,
+    darkMode,
+    basemapKey,
+    hiddenFieldSet,
+    legendMode,
+    holesMap,
+    isMergeMode,
+    mergeSet,
+    isPickingReport,
+    reportSelectedSet,
+    isReshaping,
+    reshapeTargetId,
+  ]);
+
+  // Keep labels mounted across zooms and transient polygon styling changes.
+  useEffect(() => {
+    const labelGroup = labelsGroupRef.current;
+    if (!labelGroup) return;
+    labelGroup.clearLayers();
+    for (const field of fields) {
+      if (hiddenFieldSet.has(String(field.id))) continue;
+      if (isReshaping && String(field.id) === String(reshapeTargetId)) continue;
+      if (!Number.isFinite(field.latitude) || !Number.isFinite(field.longitude)) continue;
+      const title = escapeLabelHtml(
+        String(field.planterName || field.variety || 'Unnamed field').toUpperCase()
+      );
+      const sub = escapeLabelHtml(
+        `${Number(field.areaHa || 0).toFixed(2)} ha${field.ageMonths != null ? ` · ${field.ageMonths} mo` : ''}`
+      );
+      L.marker([field.latitude, field.longitude], {
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({
+          className: 'cane-planting-label-host',
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+          html:
+            '<div class="cane-map-label-pill" style="position:absolute;left:0;top:0;width:max-content;max-width:170px;transform:translate(-50%,-50%) rotate(calc(-1 * var(--map-bearing, 0deg)));padding:3px 7px;border-radius:6px;background:rgba(15,23,42,0.82);border:1px solid rgba(255,255,255,0.22);box-shadow:0 1px 4px rgba(0,0,0,0.38);text-align:center;pointer-events:none;overflow:hidden;">' +
+            `<div class="cane-map-label-title" style="font-weight:800;font-size:11px;line-height:1.2;color:#ffffff;letter-spacing:0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${title}</div>` +
+            `<div class="cane-map-label-sub" style="font-weight:600;font-size:10px;line-height:1.2;color:rgba(226,232,240,0.92);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">${sub}</div>` +
+            '</div>',
+        }),
+      }).addTo(labelGroup);
+    }
+  }, [fields, hiddenFieldSet, isReshaping, reshapeTargetId]);
+
+  // Render Today's Mapping highlight polygons
+  useEffect(() => {
+    const group = todayHighlightGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!mappingHighlight?.lots?.length) return;
+    for (const item of mappingHighlight.lots) {
+      const rings = getFieldRings(item);
+      if (rings.length === 0) continue;
+      L.polygon(ringsToLatLngsWithHoles(rings, item.holes || []), {
+        color: '#38bdf8',
+        fillColor: '#0ea5e9',
+        weight: 3.5,
+        fillOpacity: 0.32,
+        interactive: false,
+      }).addTo(group);
+    }
+  }, [mappingHighlight]);
 
   // Fit-to-bounds ONLY on first load of a project or switching projects (NEVER on field add/edit/delete/realtime).
   const projectId = project?.id || null;
   const hasFieldsInProject = fields.length > 0;
 
   useEffect(() => {
-    setIsDrawing(false);
+    setMapMode('view');
     setDraftCoords([]);
     setSelectedFieldId(null);
     setSidebarSearch('');
@@ -687,6 +1200,75 @@ export default React.memo(function PlantingMapView({
     }
   }, [projectId, isLoading, hasFieldsInProject, project?.settings?.startView, collectProjectBounds, fitBoundsWithSidebar]);
 
+  const handleCancelMapMode = useCallback(() => {
+    setMapMode('view');
+    setDraftCoords([]);
+    setDraftError('');
+    setReshapeTargetId(null);
+    setReshapeHistory([]);
+    setCutTargetId(null);
+    setIsMergeMode(false);
+    setMergeSelectedIds([]);
+    setIsPickingReport(false);
+    setReportSelectedIds([]);
+    setSplitState(null);
+  }, []);
+
+  const openPlantingReport = useCallback(
+    (targetFields = []) => {
+      const parcels = (targetFields || [])
+        .map((field) => {
+          const rings = getFieldRings(field);
+          if (rings.length === 0) return null;
+          const fieldHoles = holesMap[String(field.id)] || [];
+          const polygons = rings.map((outer) => [
+            outer,
+            ...fieldHoles.filter((hole) =>
+              hole.some(([lat, lng]) => ringHasPoint(outer, Number(lat), Number(lng)))
+            ),
+          ]);
+          return {
+            lot: adaptFieldAsLot(field),
+            polygons,
+          };
+        })
+        .filter(Boolean);
+      if (parcels.length > 0) {
+        setMapReport({ parcels });
+      }
+    },
+    [holesMap, adaptFieldAsLot]
+  );
+
+  const handleReportAction = useCallback(() => {
+    if (isPickingReport) {
+      if (reportSelectedFields.length > 0) {
+        openPlantingReport(reportSelectedFields);
+        setIsPickingReport(false);
+        setReportSelectedIds([]);
+      }
+      return;
+    }
+    if (selectedField) {
+      openPlantingReport([selectedField]);
+      return;
+    }
+    handleCancelMapMode();
+    setIsTodayMappingOpen(false);
+    setIsPickingReport(true);
+    setReportSelectedIds([]);
+  }, [isPickingReport, reportSelectedFields, selectedField, openPlantingReport, handleCancelMapMode]);
+
+  const highlightTodayMapping = useCallback(
+    (lotId, mappedLots) => {
+      setMappingHighlight({ day: mappingDay, lotId, lots: mappedLots || [] });
+      const bounds = collectProjectBounds(mappedLots || []);
+      if (bounds) fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
+      if (isPhone) setIsTodayMappingOpen(false);
+    },
+    [mappingDay, collectProjectBounds, fitBoundsWithSidebar, isPhone]
+  );
+
   const handleFinishDraw = useCallback(() => {
     const pts = draftCoordsRef.current;
     if (!Array.isArray(pts) || pts.length < 3) return;
@@ -698,7 +1280,7 @@ export default React.memo(function PlantingMapView({
       setDraftError('Draw a field with a measurable area and edges that don’t cross. Use Undo to correct the boundary.');
       return;
     }
-    setIsDrawing(false);
+    setMapMode('view');
     setDraftCoords([]);
     onStartRegisterField?.({
       coordinates: pts,
@@ -706,13 +1288,19 @@ export default React.memo(function PlantingMapView({
     });
   }, [onStartRegisterField]);
 
-  const handleCancelDraw = useCallback(() => {
-    setIsDrawing(false);
-    setDraftCoords([]);
-    setDraftError('');
-  }, []);
+  const handleCancelDraw = handleCancelMapMode;
 
   const handleUndoDraftVertex = useCallback(() => {
+    if (mapModeRef.current === 'reshape') {
+      setReshapeHistory((hist) => {
+        if (hist.length === 0) return hist;
+        const previous = hist[hist.length - 1];
+        setDraftCoords(previous);
+        return hist.slice(0, -1);
+      });
+      setDraftError('');
+      return;
+    }
     setDraftCoords((prev) => prev.slice(0, -1));
     setDraftError('');
   }, []);
@@ -724,14 +1312,340 @@ export default React.memo(function PlantingMapView({
 
   const handleToggleDraw = useCallback(() => {
     if (isDrawing) {
-      handleCancelDraw();
+      handleCancelMapMode();
     } else {
-      setDraftError('');
-      setIsDrawing(true);
+      handleCancelMapMode();
+      setMapMode('draw');
     }
-  }, [isDrawing, handleCancelDraw]);
+  }, [isDrawing, handleCancelMapMode]);
 
-  // Render live Draw preview (polygon + vertices)
+  const handleToggleMergeMode = useCallback(() => {
+    if (isMergeMode) {
+      setIsMergeMode(false);
+      setMergeSelectedIds([]);
+      return;
+    }
+    handleCancelMapMode();
+    setIsMergeMode(true);
+    setMergeSelectedIds(selectedFieldId ? [String(selectedFieldId)] : []);
+  }, [isMergeMode, handleCancelMapMode, selectedFieldId]);
+
+  const handleConfirmMerge = useCallback(async () => {
+    if (toolBusy || mergeSelectedFields.length < 2 || !onMergeFields) return;
+    const confirmed = confirmAction
+      ? await confirmAction({
+          title: `Merge ${mergeSelectedFields.length} planting fields?`,
+          message: `Combines ${mergeSelectedFields.length} selected polygons (${mergeTotalHa.toFixed(2)} ha) into one multi-part planting field under "${mergeSelectedFields[0]?.planterName || 'Unnamed field'}".`,
+          confirmLabel: 'Merge fields',
+        })
+      : true;
+    if (!confirmed) return;
+    setToolBusy(true);
+    try {
+      const res = await onMergeFields(mergeSelectedFields);
+      if (res?.ok) {
+        setIsMergeMode(false);
+        setMergeSelectedIds([]);
+        if (res.mergedField?.id) setSelectedFieldId(res.mergedField.id);
+      } else if (res?.error) {
+        setDraftError(res.error);
+      }
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, mergeSelectedFields, mergeTotalHa, onMergeFields, confirmAction]);
+
+  const handleUnmergeSelected = useCallback(async () => {
+    if (toolBusy || !selectedField || !onUnmergeField) return;
+    const count = Array.isArray(selectedField.multiCoordinates)
+      ? selectedField.multiCoordinates.length
+      : 0;
+    if (count < 2) return;
+    const confirmed = confirmAction
+      ? await confirmAction({
+          title: 'Unmerge planting field?',
+          message: `Splits "${selectedField.planterName || 'this field'}" into ${count} separate planting fields.`,
+          confirmLabel: 'Unmerge',
+        })
+      : true;
+    if (!confirmed) return;
+    setToolBusy(true);
+    try {
+      await onUnmergeField(selectedField);
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, selectedField, onUnmergeField, confirmAction]);
+
+  const handleStartReshape = useCallback(() => {
+    if (isReshaping) {
+      handleCancelMapMode();
+      return;
+    }
+    if (!selectedField) return;
+    const rings = getFieldRings(selectedField);
+    if (rings.length !== 1) return;
+    handleCancelMapMode();
+    setReshapeTargetId(selectedField.id);
+    setReshapeHistory([]);
+    setDraftCoords(rings[0].map(([lat, lng]) => [Number(lat), Number(lng)]));
+    setMapMode('reshape');
+  }, [isReshaping, selectedField, handleCancelMapMode]);
+
+  const handleSaveReshape = useCallback(async () => {
+    const pts = draftCoordsRef.current;
+    if (toolBusy || !reshapeTargetField || pts.length < 3 || !onUpdateField) return;
+    const areaHa = computePlantingFieldAreaHa(pts);
+    // Validate self-intersection in GeoJSON [lng, lat] closed ring format.
+    const ring = pts.map(([lat, lng]) => [lng, lat]);
+    let validShape = areaHa > 0;
+    if (validShape) {
+      try {
+        const poly = polygon([[...ring, ring[0]]]);
+        validShape = booleanValid(poly) && kinks(poly).features.length === 0;
+      } catch {
+        validShape = false;
+      }
+    }
+    if (!validShape) {
+      setDraftError('Reshaped boundary has crossing edges or zero area. Drag corners or Undo.');
+      return;
+    }
+    setToolBusy(true);
+    try {
+      const res = await onUpdateField(reshapeTargetField.id, {
+        coordinates: pts,
+        multiCoordinates: null,
+        areaHa,
+      });
+      if (res?.ok) {
+        handleCancelMapMode();
+      } else if (res?.error) {
+        setDraftError(res.error);
+      }
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, reshapeTargetField, onUpdateField, handleCancelMapMode]);
+
+  const handleStartCutHole = useCallback(() => {
+    if (isCuttingHole) {
+      handleCancelMapMode();
+      return;
+    }
+    if (!selectedField) return;
+    handleCancelMapMode();
+    setCutTargetId(selectedField.id);
+    setDraftCoords([]);
+    setMapMode('cut');
+  }, [isCuttingHole, selectedField, handleCancelMapMode]);
+
+  const handleSaveCutHole = useCallback(async () => {
+    if (toolBusy || !cutTargetField || !onApplyFieldCut) return;
+    const result = computeCutGeometry(cutTargetField, draftCoordsRef.current, cutTargetField.holes || []);
+    if (!result?.ok) {
+      setDraftError(result?.error || 'Draw a valid cut area inside the selected planting field.');
+      return;
+    }
+    setToolBusy(true);
+    try {
+      const res = await onApplyFieldCut(cutTargetField, result);
+      if (res?.ok) {
+        handleCancelMapMode();
+      } else if (res?.error) {
+        setDraftError(res.error);
+      }
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, cutTargetField, onApplyFieldCut, handleCancelMapMode]);
+
+  const handleResetCut = useCallback(async () => {
+    if (toolBusy || !selectedField || !hasFieldCuts(selectedField) || !onResetFieldCut) return;
+    const confirmed = confirmAction
+      ? await confirmAction({
+          title: 'Reset holes and cuts?',
+          message: `Restores the original un-cut boundary for "${selectedField.planterName || 'this field'}".`,
+          confirmLabel: 'Reset cut',
+        })
+      : true;
+    if (!confirmed) return;
+    setToolBusy(true);
+    try {
+      await onResetFieldCut(selectedField);
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, selectedField, onResetFieldCut, confirmAction]);
+
+  const handleStartSplit = useCallback(() => {
+    if (toolBusy || !selectedField) return;
+    const rings = getFieldRings(selectedField);
+    if (rings.length !== 1) return;
+    handleCancelMapMode();
+    const fieldHoles = holesMap[String(selectedField.id)] || [];
+    setSplitState({ field: selectedField, rings: [rings[0], ...fieldHoles] });
+  }, [toolBusy, selectedField, holesMap, handleCancelMapMode]);
+
+  const handleDeleteSelectedField = useCallback(async () => {
+    if (toolBusy || !selectedField || !onDeleteField) return;
+    const label = selectedField.planterName || selectedField.variety || 'this planting field';
+    const confirmed = confirmAction
+      ? await confirmAction({
+          title: `Delete "${label}"?`,
+          message: 'This permanently deletes the planting field polygon and record. This cannot be undone.',
+          confirmLabel: 'Delete field',
+          variant: 'danger',
+        })
+      : true;
+    if (!confirmed) return;
+    setToolBusy(true);
+    try {
+      const res = await onDeleteField(selectedField);
+      if (res?.ok) {
+        setSelectedFieldId(null);
+      }
+    } finally {
+      setToolBusy(false);
+    }
+  }, [toolBusy, selectedField, onDeleteField, confirmAction]);
+
+  const handleImportKmlFile = useCallback(
+    async (file) => {
+      if (!file) return;
+      setToolBusy(true);
+      try {
+        const parsed = await parsePlantingImportFile(file);
+        setImportedKmlFeatures((prev) => [...prev, ...parsed]);
+        setActiveKmlId(parsed[0]?.id || null);
+        if (isDesktop) setIsSidePanelOpen(true);
+        else setSheetSnap('half');
+        const bounds = collectProjectBounds(parsed);
+        if (bounds) fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
+        showToast?.(
+          'success',
+          'KML / GeoJSON Imported',
+          `Loaded ${parsed.length} plot${parsed.length === 1 ? '' : 's'}. Use + in the sidebar to register into this project.`
+        );
+      } catch (err) {
+        showToast?.('error', 'Import Failed', err?.message || 'Could not parse map file.');
+      } finally {
+        setToolBusy(false);
+      }
+    },
+    [isDesktop, collectProjectBounds, fitBoundsWithSidebar, showToast]
+  );
+
+  const handleExportKml = useCallback(() => {
+    try {
+      const count = exportPlantingFieldsToKml({
+        fields,
+        importedFeatures: importedKmlFeatures,
+        projectName: project?.name || 'planting-project',
+      });
+      showToast?.('success', 'KML Exported', `Downloaded ${count} planting feature${count === 1 ? '' : 's'}.`);
+    } catch (err) {
+      showToast?.('error', 'Export Failed', err?.message || 'Could not export KML.');
+    }
+  }, [fields, importedKmlFeatures, project?.name, showToast]);
+
+  const handleRegisterSingleKml = useCallback(
+    async (feat) => {
+      if (toolBusy || !feat || !onImportFields) return;
+      const todayIso = new Date().toISOString().slice(0, 10);
+      setToolBusy(true);
+      try {
+        const res = await onImportFields([
+          {
+            planterName: feat.name,
+            hacienda: feat.folder && feat.folder !== 'Imported KML' ? feat.folder : '',
+            barangay: feat.barangay || '',
+            city: feat.city || '',
+            variety: feat.variety || '',
+            plantingDate: feat.plantingDate || todayIso,
+            notes: feat.notes || `Imported from ${feat.folder || 'KML'}`,
+            coordinates: feat.coordinates,
+            multiCoordinates: feat.multiCoordinates || null,
+            areaHa: feat.areaHa,
+          },
+        ]);
+        if (res?.ok) {
+          setImportedKmlFeatures((prev) => prev.filter((item) => item.id !== feat.id));
+          if (res.fields?.[0]?.id) setSelectedFieldId(res.fields[0].id);
+        }
+      } finally {
+        setToolBusy(false);
+      }
+    },
+    [toolBusy, onImportFields]
+  );
+
+  const handleRegisterKmlFolder = useCallback(
+    async (folderName, feats) => {
+      if (toolBusy || !Array.isArray(feats) || feats.length === 0 || !onImportFields) return;
+      const confirmed = confirmAction
+        ? await confirmAction({
+            title: `Register ${feats.length} imported plot${feats.length === 1 ? '' : 's'}?`,
+            message: `Saves all plots in "${folderName}" as planting fields in "${project?.name || 'this project'}" (planting date defaults to today if missing).`,
+            confirmLabel: `Register ${feats.length}`,
+          })
+        : true;
+      if (!confirmed) return;
+      const todayIso = new Date().toISOString().slice(0, 10);
+      setToolBusy(true);
+      try {
+        const payload = feats.map((feat) => ({
+          planterName: feat.name,
+          hacienda: folderName && folderName !== 'Imported KML' ? folderName : '',
+          barangay: feat.barangay || '',
+          city: feat.city || '',
+          variety: feat.variety || '',
+          plantingDate: feat.plantingDate || todayIso,
+          notes: feat.notes || `Imported from ${folderName}`,
+          coordinates: feat.coordinates,
+          multiCoordinates: feat.multiCoordinates || null,
+          areaHa: feat.areaHa,
+        }));
+        const res = await onImportFields(payload);
+        if (res?.ok) {
+          const removeIds = new Set(feats.map((f) => f.id));
+          setImportedKmlFeatures((prev) => prev.filter((item) => !removeIds.has(item.id)));
+        }
+      } finally {
+        setToolBusy(false);
+      }
+    },
+    [toolBusy, onImportFields, confirmAction, project?.name]
+  );
+
+  const handleToggleHideKml = useCallback((feat) => {
+    const id = String(feat.id);
+    setHiddenKmlIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+
+  const handleToggleHideKmlFolder = useCallback((feats, shouldHide) => {
+    const ids = feats.map((f) => String(f.id));
+    setHiddenKmlIds((prev) => {
+      const next = new Set(prev.map(String));
+      if (shouldHide) ids.forEach((id) => next.add(id));
+      else ids.forEach((id) => next.delete(id));
+      return Array.from(next);
+    });
+  }, []);
+
+  const handleSelectKmlFeature = useCallback(
+    (feat) => {
+      setActiveKmlId(feat.id);
+      const bounds = collectProjectBounds([feat]);
+      if (bounds) fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
+      if (!isDesktop) setSheetSnap('peek');
+    },
+    [collectProjectBounds, fitBoundsWithSidebar, isDesktop]
+  );
+
+  // Render live Draw / Cut Hole / Reshape preview layer
   useEffect(() => {
     const map = mapInstanceRef.current;
     const drawGroup = drawGroupRef.current;
@@ -739,14 +1653,92 @@ export default React.memo(function PlantingMapView({
 
     drawGroup.clearLayers();
     const container = map.getContainer();
-    if (container) container.style.cursor = isDrawing ? 'crosshair' : '';
+    if (container) {
+      container.style.cursor =
+        mapMode === 'draw' || mapMode === 'cut' ? 'crosshair' : '';
+    }
 
-    if (!isDrawing || draftCoords.length === 0) return;
+    if (mapMode === 'view' || draftCoords.length === 0) return;
+
+    if (mapMode === 'reshape') {
+      if (draftCoords.length >= 3) {
+        L.polygon(draftCoords, {
+          color: '#f59e0b',
+          fillColor: '#fbbf24',
+          weight: 2.5,
+          dashArray: '6 4',
+          fillOpacity: 0.34,
+          interactive: false,
+        }).addTo(drawGroup);
+      }
+
+      // Draggable corner vertices (right-click removes corner when >3 points)
+      draftCoords.forEach((pt, idx) => {
+        const icon = L.divIcon({
+          className: '',
+          iconSize: [14, 14],
+          iconAnchor: [7, 7],
+          html: '<div title="Drag corner • Right-click to delete" style="width:14px;height:14px;border-radius:9999px;background:#ffffff;border:2.5px solid #d97706;box-shadow:0 1px 4px rgba(0,0,0,0.45);cursor:grab;"></div>',
+        });
+        const marker = L.marker(pt, { icon, draggable: true }).addTo(drawGroup);
+        if (marker.dragging?._draggable) {
+          patchDraggableForRotation(marker.dragging._draggable, bearingRef);
+        }
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng().wrap();
+          const nextPt = [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))];
+          setDraftCoords((prev) => {
+            setReshapeHistory((h) => [...h.slice(-24), prev]);
+            return prev.map((c, i) => (i === idx ? nextPt : c));
+          });
+        });
+        marker.on('contextmenu', (e) => {
+          L.DomEvent.stopPropagation(e);
+          L.DomEvent.preventDefault(e);
+          setDraftCoords((prev) => {
+            if (prev.length <= 3) return prev;
+            setReshapeHistory((h) => [...h.slice(-24), prev]);
+            return prev.filter((_, i) => i !== idx);
+          });
+        });
+      });
+
+      // Midpoint insertion handles
+      if (draftCoords.length >= 3) {
+        draftCoords.forEach((pt, idx) => {
+          const next = draftCoords[(idx + 1) % draftCoords.length];
+          const mid = [
+            Number(((pt[0] + next[0]) / 2).toFixed(6)),
+            Number(((pt[1] + next[1]) / 2).toFixed(6)),
+          ];
+          const midIcon = L.divIcon({
+            className: '',
+            iconSize: [10, 10],
+            iconAnchor: [5, 5],
+            html: '<div title="Click to insert a new corner" style="width:10px;height:10px;border-radius:9999px;background:#fef3c7;border:1.5px solid #d97706;opacity:0.9;cursor:pointer;"></div>',
+          });
+          const midMarker = L.marker(mid, { icon: midIcon }).addTo(drawGroup);
+          midMarker.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            setDraftCoords((prev) => {
+              setReshapeHistory((h) => [...h.slice(-24), prev]);
+              return [...prev.slice(0, idx + 1), mid, ...prev.slice(idx + 1)];
+            });
+          });
+        });
+      }
+      return;
+    }
+
+    const isCut = mapMode === 'cut';
+    const strokeColor = isCut ? '#e11d48' : '#0d9488';
+    const fillColor = isCut ? '#fb7185' : '#14b8a6';
+    const firstFill = isCut ? '#be123c' : '#0f766e';
 
     if (draftCoords.length >= 3) {
       L.polygon(draftCoords, {
-        color: '#0d9488',
-        fillColor: '#14b8a6',
+        color: strokeColor,
+        fillColor,
         weight: 2.5,
         dashArray: '6 4',
         fillOpacity: 0.3,
@@ -754,7 +1746,7 @@ export default React.memo(function PlantingMapView({
       }).addTo(drawGroup);
     } else if (draftCoords.length === 2) {
       L.polyline(draftCoords, {
-        color: '#0d9488',
+        color: strokeColor,
         weight: 2.5,
         dashArray: '6 4',
         interactive: false,
@@ -766,7 +1758,7 @@ export default React.memo(function PlantingMapView({
       const marker = L.circleMarker(pt, {
         radius: isFirst && draftCoords.length >= 3 ? 7 : 5,
         color: '#f8fafc',
-        fillColor: isFirst ? '#0f766e' : '#14b8a6',
+        fillColor: isFirst ? firstFill : fillColor,
         weight: 2,
         fillOpacity: 1,
       }).addTo(drawGroup);
@@ -774,11 +1766,33 @@ export default React.memo(function PlantingMapView({
       if (isFirst && draftCoords.length >= 3) {
         marker.on('click', (e) => {
           L.DomEvent.stopPropagation(e);
-          handleFinishDraw();
+          if (isCut) void handleSaveCutHole();
+          else handleFinishDraw();
         });
       }
     });
-  }, [isDrawing, draftCoords, handleFinishDraw]);
+  }, [mapMode, draftCoords, handleFinishDraw, handleSaveCutHole]);
+
+  // Render imported KML / GeoJSON preview layer
+  useEffect(() => {
+    const group = kmlGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+    for (const feat of importedKmlFeatures) {
+      if (hiddenKmlSet.has(String(feat.id))) continue;
+      const rings = getFieldRings(feat);
+      if (rings.length === 0) continue;
+      const isActive = String(activeKmlId) === String(feat.id);
+      const poly = L.polygon(ringsToLatLngs(rings), {
+        color: isActive ? '#38bdf8' : '#0284c7',
+        fillColor: '#0ea5e9',
+        weight: isActive ? 3 : 2,
+        dashArray: '5 4',
+        fillOpacity: isActive ? 0.36 : 0.2,
+      }).addTo(group);
+      poly.on('click', () => setActiveKmlId(feat.id));
+    }
+  }, [importedKmlFeatures, activeKmlId, hiddenKmlSet]);
 
   // Search pin rendering (reuses exact red teardrop pin CSS from index.css)
   const clearSearchPin = useCallback(() => {
@@ -822,18 +1836,18 @@ export default React.memo(function PlantingMapView({
     // Leaflet L.marker expects [lat, lng] (GeoJSON uses [lng, lat]).
     const marker = L.marker([searchedPin.lat, searchedPin.lng], {
       icon: L.divIcon({
-        className: 'cane-search-pin' + (isDrawing ? ' cane-search-pin-passive' : ''),
+        className: 'cane-search-pin' + (isMapToolActive ? ' cane-search-pin-passive' : ''),
         html: pinHtml,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
       }),
-      interactive: !isDrawing,
-      keyboard: !isDrawing,
-      zIndexOffset: isDrawing ? -200 : -100,
+      interactive: !isMapToolActive,
+      keyboard: !isMapToolActive,
+      zIndexOffset: isMapToolActive ? -200 : -100,
       alt: searchedPin.label || searchedPin.coordDisplay,
     }).addTo(pinGroup);
 
-    if (!isDrawing) {
+    if (!isMapToolActive) {
       marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         setIsSearchPopupOpen((open) => !open);
@@ -850,13 +1864,13 @@ export default React.memo(function PlantingMapView({
       pinGroup.removeLayer(marker);
       searchAnchorRef.current = null;
     };
-  }, [searchedPin, isDrawing, syncSearchPopupPosition]);
+  }, [searchedPin, isMapToolActive, syncSearchPopupPosition]);
 
   React.useLayoutEffect(syncSearchPopupPosition, [
     searchedPin,
     isSearchPopupOpen,
     isSidePanelOpen,
-    isDrawing,
+    isMapToolActive,
     syncSearchPopupPosition,
   ]);
 
@@ -864,9 +1878,9 @@ export default React.memo(function PlantingMapView({
     const onEscape = (event) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
-      if (isDrawing) {
+      if (isMapToolActive) {
         event.preventDefault();
-        handleCancelDraw();
+        handleCancelMapMode();
       } else if (searchedPin) {
         event.preventDefault();
         clearSearchPin();
@@ -874,7 +1888,7 @@ export default React.memo(function PlantingMapView({
     };
     window.addEventListener('keydown', onEscape);
     return () => window.removeEventListener('keydown', onEscape);
-  }, [isDrawing, searchedPin, handleCancelDraw, clearSearchPin]);
+  }, [isMapToolActive, searchedPin, handleCancelMapMode, clearSearchPin]);
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();
@@ -944,6 +1958,15 @@ export default React.memo(function PlantingMapView({
     }
   }, []);
 
+  // External locate request (e.g., from Planting Table row action)
+  useEffect(() => {
+    if (!locateFieldRequest?.fieldId) return;
+    const match = fields.find((f) => String(f.id) === String(locateFieldRequest.fieldId));
+    if (match) {
+      flyToFieldWithoutZoomingOut(match);
+    }
+  }, [locateFieldRequest, fields, flyToFieldWithoutZoomingOut]);
+
   const handleCopyPin = async () => {
     const text = searchedPin?.coordDisplay || '';
     if (!text) return;
@@ -957,15 +1980,369 @@ export default React.memo(function PlantingMapView({
     }
   };
 
-  const totalProjectHa = useMemo(
-    () => Number(fields.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2)),
-    [fields]
-  );
-
   const handleClearSearch = useCallback(() => {
     setCoordQuery('');
     clearSearchPin();
   }, [clearSearchPin]);
+
+  // ---- Rotation helpers (Compass drag, ±15° steps, right-click + drag) ----
+  const syncCanvasSize = useCallback(() => {
+    const vp = mapViewportRef.current;
+    if (!vp) return;
+    const isRotated = rotationExpandedRef.current || Math.abs(bearingRef.current || 0) > 0.01;
+    if (!isRotated) {
+      setCanvasBox((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const w = vp.clientWidth;
+    const h = vp.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    const diag = Math.ceil(Math.hypot(w, h)) + 40;
+    const next = {
+      width: diag,
+      height: diag,
+      left: Math.round((w - diag) / 2),
+      top: Math.round((h - diag) / 2),
+    };
+    setCanvasBox((prev) =>
+      prev &&
+      prev.width === next.width &&
+      prev.height === next.height &&
+      prev.left === next.left &&
+      prev.top === next.top
+        ? prev
+        : next
+    );
+  }, []);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const id = requestAnimationFrame(() => map.invalidateSize({ animate: false }));
+    return () => cancelAnimationFrame(id);
+  }, [canvasBox]);
+
+  const applyBearingDom = useCallback(
+    (nextBearing, { expandForGesture = true } = {}) => {
+      const norm = ((nextBearing % 360) + 360) % 360;
+      if (expandForGesture && norm !== 0 && !rotationExpandedRef.current) {
+        rotationExpandedRef.current = true;
+        syncCanvasSize();
+      }
+      bearingRef.current = norm;
+      if (mapContainerRef.current) {
+        mapContainerRef.current.style.transform = norm ? `rotate(${norm}deg)` : 'none';
+        mapContainerRef.current.style.setProperty('--map-bearing', `${norm}deg`);
+      }
+      if (compassNeedleRef.current) {
+        compassNeedleRef.current.style.transform = `rotate(${norm}deg)`;
+      }
+      const heading = Math.round(norm) % 360;
+      const badge = headingBadgeRef.current;
+      const val = headingValueRef.current;
+      const display = heading === 0 ? 'none' : 'flex';
+      if (badge && badge.style.display !== display) badge.style.display = display;
+      if (val && val.textContent !== `${heading}°`) val.textContent = `${heading}°`;
+      syncSearchPopupPosition();
+    },
+    [syncCanvasSize, syncSearchPopupPosition]
+  );
+
+  const finishRotation = useCallback(
+    (nextBearing = bearingRef.current) => {
+      const heading = snapBearingToNorth(nextBearing);
+      if (heading !== bearingRef.current) {
+        applyBearingDom(heading, { expandForGesture: false });
+      }
+      rotationExpandedRef.current = false;
+      setIsRotatingMap(false);
+      syncCanvasSize();
+    },
+    [applyBearingDom, syncCanvasSize]
+  );
+
+  const animateBearingTo = useCallback(
+    (targetDeg) => {
+      if (rotAnimFrameRef.current) {
+        cancelAnimationFrame(rotAnimFrameRef.current);
+        rotAnimFrameRef.current = 0;
+      }
+      const startDeg = bearingRef.current || 0;
+      const normTarget = ((targetDeg % 360) + 360) % 360;
+      let delta = normTarget - startDeg;
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      if (Math.abs(delta) < 0.2) {
+        finishRotation(normTarget);
+        return;
+      }
+      setIsRotatingMap(true);
+      const startTime = performance.now();
+      const duration = 200;
+      const step = (now) => {
+        const t = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        applyBearingDom(startDeg + delta * eased, { expandForGesture: true });
+        if (t < 1) {
+          rotAnimFrameRef.current = requestAnimationFrame(step);
+        } else {
+          rotAnimFrameRef.current = 0;
+          finishRotation(normTarget);
+        }
+      };
+      rotAnimFrameRef.current = requestAnimationFrame(step);
+    },
+    [applyBearingDom, finishRotation]
+  );
+
+  useEffect(
+    () => () => {
+      if (rotAnimFrameRef.current) cancelAnimationFrame(rotAnimFrameRef.current);
+    },
+    []
+  );
+
+  const rotateByStep = useCallback(
+    (deltaDeg) => {
+      const next = (((bearingRef.current || 0) + deltaDeg) % 360 + 360) % 360;
+      animateBearingTo(next);
+    },
+    [animateBearingTo]
+  );
+
+  const startCompassDrag = useCallback(
+    (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const btn = event.currentTarget;
+      const rect = btn.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const startAngle = Math.atan2(event.clientY - cy, event.clientX - cx);
+      const startBearing = bearingRef.current || 0;
+      let moved = false;
+
+      const onMove = (e) => {
+        const dx = e.clientX - event.clientX;
+        const dy = e.clientY - event.clientY;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        if (!moved) {
+          moved = true;
+          setIsRotatingMap(true);
+        }
+        const angle = Math.atan2(e.clientY - cy, e.clientX - cx);
+        const degDelta = ((angle - startAngle) * 180) / Math.PI;
+        applyBearingDom(startBearing + degDelta, { expandForGesture: true });
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (!moved) {
+          animateBearingTo(0);
+        } else {
+          finishRotation();
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [animateBearingTo, applyBearingDom, finishRotation]
+  );
+
+  const handleViewportMouseDown = useCallback(
+    (event) => {
+      if (event.button !== 2 || mapModeRef.current !== 'view') return;
+      const vp = mapViewportRef.current;
+      if (!vp) return;
+      const rect = vp.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const startAngle = Math.atan2(event.clientY - cy, event.clientX - cx);
+      const startBearing = bearingRef.current || 0;
+      let moved = false;
+
+      const onMove = (e) => {
+        if (!moved && Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 4) return;
+        if (!moved) {
+          moved = true;
+          suppressContextMenuRef.current = true;
+          setIsRotatingMap(true);
+        }
+        const angle = Math.atan2(e.clientY - cy, e.clientX - cx);
+        const degDelta = ((angle - startAngle) * 180) / Math.PI;
+        applyBearingDom(startBearing + degDelta, { expandForGesture: true });
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (moved) {
+          finishRotation();
+          setTimeout(() => {
+            suppressContextMenuRef.current = false;
+          }, 50);
+        }
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [applyBearingDom, finishRotation]
+  );
+
+  // ---- Desktop sidebar resize & mobile/tablet bottom sheet drag ----
+  const startResizingPanel = useCallback(
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = 'touches' in event ? event.touches[0].clientX : event.clientX;
+      const startW = shownPanelWidth || panelWidth;
+      setIsResizing(true);
+
+      const onMove = (e) => {
+        const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+        const maxW = Math.max(240, Math.min(520, window.innerWidth - 360));
+        setPanelWidth(Math.max(240, Math.min(maxW, Math.round(startW + (clientX - startX)))));
+      };
+
+      const onEnd = () => {
+        setIsResizing(false);
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onEnd);
+        window.removeEventListener('touchmove', onMove);
+        window.removeEventListener('touchend', onEnd);
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onEnd);
+      window.addEventListener('touchmove', onMove, { passive: true });
+      window.addEventListener('touchend', onEnd);
+    },
+    [panelWidth, shownPanelWidth]
+  );
+
+  const sheetSnapPoints = useMemo(() => {
+    const peek = 64;
+    const half = Math.max(240, Math.round(workH * 0.48));
+    const full = Math.max(half + 60, Math.round(workH * 0.86));
+    return [
+      ['peek', peek],
+      ['half', half],
+      ['full', full],
+    ];
+  }, [workH]);
+
+  const snapHeight =
+    (sheetSnapPoints.find(([name]) => name === sheetSnap) || sheetSnapPoints[0])[1];
+  const sheetHeight = sheetDragH ?? snapHeight;
+  const showSheetBody = sheetHeight > 92;
+
+  const startSheetDrag = useCallback(
+    (event) => {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      sheetDragRef.current = {
+        startY: event.clientY,
+        startH: sheetHeight,
+        moved: false,
+      };
+    },
+    [sheetHeight]
+  );
+
+  const moveSheetDrag = useCallback(
+    (event) => {
+      const drag = sheetDragRef.current;
+      if (!drag) return;
+      const dy = drag.startY - event.clientY;
+      if (!drag.moved && Math.abs(dy) < 5) return;
+      drag.moved = true;
+      const minH = sheetSnapPoints[0][1];
+      const maxH = sheetSnapPoints[sheetSnapPoints.length - 1][1];
+      setSheetDragH(Math.max(minH, Math.min(maxH, Math.round(drag.startH + dy))));
+    },
+    [sheetSnapPoints]
+  );
+
+  const finishSheetDrag = useCallback(
+    (event, cancelled = false) => {
+      const drag = sheetDragRef.current;
+      sheetDragRef.current = null;
+      if (!drag) return;
+      if (cancelled) {
+        setSheetDragH(null);
+        return;
+      }
+      if (!drag.moved) {
+        setSheetDragH(null);
+        setSheetSnap((cur) => (cur === 'peek' ? 'half' : 'peek'));
+        return;
+      }
+      const dy = drag.startY - event.clientY;
+      const targetH = drag.startH + dy;
+      let best = sheetSnapPoints[0];
+      let bestDist = Infinity;
+      for (const pt of sheetSnapPoints) {
+        const d = Math.abs(pt[1] - targetH);
+        if (d < bestDist) {
+          bestDist = d;
+          best = pt;
+        }
+      }
+      setSheetSnap(best[0]);
+      setSheetDragH(null);
+    },
+    [sheetSnapPoints]
+  );
+
+  const allExpanded = useMemo(
+    () =>
+      groupedByHacienda.length > 0 &&
+      groupedByHacienda.every((group) => openGroups[group.name] !== false),
+    [groupedByHacienda, openGroups]
+  );
+
+  const handleToggleAllGroups = useCallback(
+    (expand) => {
+      const next = {};
+      for (const group of groupedByHacienda) {
+        next[group.name] = expand;
+      }
+      setOpenGroups(next);
+    },
+    [groupedByHacienda]
+  );
+
+  const handleToggleGroup = useCallback((groupName, currentlyExpanded) => {
+    setOpenGroups((prev) => ({ ...prev, [groupName]: !currentlyExpanded }));
+  }, []);
+
+  const handleSelectSidebarField = useCallback(
+    (field) => {
+      if (isMergeMode) {
+        const id = String(field.id);
+        setMergeSelectedIds((prev) =>
+          prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+        return;
+      }
+      if (isPickingReport) {
+        const id = String(field.id);
+        setReportSelectedIds((prev) =>
+          prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+        return;
+      }
+      flyToFieldWithoutZoomingOut(field);
+      if (!isDesktop) setSheetSnap('peek');
+    },
+    [isMergeMode, isPickingReport, flyToFieldWithoutZoomingOut, isDesktop]
+  );
 
   const overlayEvents = useMemo(
     () => ({
@@ -976,10 +2353,164 @@ export default React.memo(function PlantingMapView({
     []
   );
 
+  const kmlSection = importedKmlFeatures.length > 0 ? (
+    <PlantingKmlTreeSection
+      features={importedKmlFeatures}
+      activeFeatureId={activeKmlId}
+      hiddenKmlSet={hiddenKmlSet}
+      isReadOnly={isReadOnly}
+      isBusy={toolBusy}
+      onSelectFeature={handleSelectKmlFeature}
+      onClearAll={() => {
+        setImportedKmlFeatures([]);
+        setActiveKmlId(null);
+        setHiddenKmlIds([]);
+      }}
+      onRegisterSingle={handleRegisterSingleKml}
+      onRegisterFolder={handleRegisterKmlFolder}
+      onToggleHideFeature={handleToggleHideKml}
+      onToggleHideFolder={handleToggleHideKmlFolder}
+    />
+  ) : null;
+
+  const panelBody = (
+    <PlantingTreePanelBody
+      fieldsCount={fields.length + importedKmlFeatures.length}
+      filteredCount={filteredFields.length}
+      groupedByHacienda={groupedByHacienda}
+      openGroups={openGroups}
+      onToggleGroup={handleToggleGroup}
+      allExpanded={allExpanded}
+      onToggleAllGroups={handleToggleAllGroups}
+      sidebarSearch={sidebarSearch}
+      onSidebarSearchChange={setSidebarSearch}
+      selectedFieldId={selectedFieldId}
+      isMergeMode={isMergeMode}
+      mergeSet={mergeSet}
+      hiddenFieldSet={hiddenFieldSet}
+      hiddenCount={hiddenFieldIds.length}
+      onShowAllHidden={handleShowAllHidden}
+      onToggleHideField={handleToggleHideField}
+      onToggleHideFolder={handleToggleHideFolder}
+      onSelectField={handleSelectSidebarField}
+      onFocusFolder={handleFocusFolder}
+      darkMode={darkMode}
+      legendMode={legendMode}
+      isLoading={isLoading}
+      showSidebarSkeleton={showSidebarSkeleton}
+      loadError={loadError}
+      onRetry={onRetry}
+      getPhotosForField={getPhotosForField}
+      kmlSection={kmlSection}
+    />
+  );
+
+  const fieldPolygonSheet = !isDesktop && (
+    <PlantingMobileSheet
+      isPhone={isPhone}
+      sheetHeight={sheetHeight}
+      sheetDragH={sheetDragH}
+      sheetSnap={sheetSnap}
+      sheetSnapPoints={sheetSnapPoints}
+      showSheetBody={showSheetBody}
+      fieldsCount={fields.length}
+      onSetSnap={setSheetSnap}
+      onStartDrag={startSheetDrag}
+      onMoveDrag={moveSheetDrag}
+      onFinishDrag={finishSheetDrag}
+      overlayEvents={overlayEvents}
+    >
+      {panelBody}
+    </PlantingMobileSheet>
+  );
+
+  const compassButton = (
+    <PlantingCompassButton
+      isPhone={isPhone}
+      bearing={bearingRef.current}
+      compassNeedleRef={compassNeedleRef}
+      onStartCompassDrag={startCompassDrag}
+      onResetNorth={() => animateBearingTo(0)}
+    />
+  );
+
+  const statusLegend = (
+    <PlantingStatusLegend
+      isOpen={isLegendOpen}
+      onToggle={() => setIsLegendOpen((prev) => !prev)}
+      isLoading={isLoading && fields.length === 0}
+      visibleCount={visibleFilteredFields.length}
+      bandCounts={legendBandCounts}
+      legendMode={legendMode}
+      darkMode={darkMode}
+      overlayEvents={overlayEvents}
+    />
+  );
+
+  const mobileDrawButton = !isReadOnly && (
+    <IconButton
+      icon={Pencil}
+      variant="primary"
+      isToggle
+      active={isDrawing}
+      disabled={!isDrawing && (isLoading || Boolean(loadError))}
+      disabledReason="Wait for planting fields to finish loading"
+      label={isDrawing ? 'Cancel drawing' : 'Draw new planting field'}
+      onClick={handleToggleDraw}
+      className="cane-map-draw"
+    />
+  );
+
+  const MobileBottomStack = isPhone ? 'div' : React.Fragment;
+  const mobileStackProps = isPhone
+    ? { ...overlayEvents, className: 'cane-map-mobile-stack md:hidden' }
+    : {};
+
+  const selectedRings = useMemo(() => (selectedField ? getFieldRings(selectedField) : []), [selectedField]);
+  const isSelectedSingleRing = selectedRings.length === 1;
+  const isSelectedMerged = selectedRings.length > 1;
+  const canSplitSelected = Boolean(selectedField && isSelectedSingleRing && !isMergeMode && mapMode === 'view');
+  const canUnmergeSelected = Boolean(selectedField && isSelectedMerged && !isMergeMode && mapMode === 'view');
+  const canReshapeSelected = Boolean(
+    isReshaping || (selectedField && isSelectedSingleRing && !isMergeMode && mapMode === 'view')
+  );
+  const canCutHoleSelected = Boolean(
+    isCuttingHole || (selectedField && selectedRings.length > 0 && !isMergeMode && mapMode === 'view')
+  );
+  const canResetCutSelected = Boolean(
+    selectedField && hasFieldCuts(selectedField) && !isMergeMode && mapMode === 'view'
+  );
+  const canDeleteSelected = Boolean(selectedField && !isMergeMode && mapMode === 'view');
+  const canUseTodayMapping = !isMapToolActive;
+  const canUseReport = !isReadOnly && !isMergeMode && !isSplitting && mapMode === 'view';
+  const showInfoCard = Boolean(selectedField && !isMapToolActive && !isPickingReport);
+  const showMobileCard = isPhone && showInfoCard;
+  const activeToolLabel = isSplitting
+    ? 'Split Plot'
+    : isMergeMode
+      ? 'Merge fields'
+      : isPickingReport
+        ? 'Select report plots'
+        : { draw: 'Draw planting field', reshape: 'Reshape Area', cut: 'Cut Hole' }[mapMode] || '';
+
   return (
     <div
       className="cane-map-view flex-1 min-h-0 w-full h-full flex flex-col overflow-hidden bg-[var(--harvest-canvas)] text-[var(--harvest-ink)]"
-      data-has-map-tool={isPhone && isDrawing ? 'true' : undefined}
+      style={
+        isPhone
+          ? {
+              '--cane-sheet-height': showMobileCard ? '152px' : `${sheetHeight}px`,
+              '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms',
+            }
+          : undefined
+      }
+      data-sheet-crowded={
+        isPhone && !showMobileCard && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined
+      }
+      data-dock-covered={
+        isPhone && !showMobileCard && workH > 0 && workH - sheetHeight < 280 ? 'true' : undefined
+      }
+      data-has-map-tool={isPhone && activeToolLabel ? 'true' : undefined}
     >
       <PlantingMapToolbar
         isPhone={isPhone}
@@ -996,238 +2527,326 @@ export default React.memo(function PlantingMapView({
         isDrawing={isDrawing}
         canDraw={!isLoading && !loadError}
         onToggleDraw={handleToggleDraw}
-        canUndoVertex={isDrawing && draftCoords.length > 0}
+        canUndoVertex={
+          (isDrawing && draftCoords.length > 0) ||
+          (isCuttingHole && draftCoords.length > 0) ||
+          (isReshaping && reshapeHistory.length > 0)
+        }
         onUndoVertex={handleUndoDraftVertex}
+        canUseTodayMapping={canUseTodayMapping}
+        isTodayMappingActive={Boolean(
+          canUseTodayMapping && (isTodayMappingOpen || mappingHighlight?.lots?.length)
+        )}
+        onToggleTodayMapping={() => setIsTodayMappingOpen((open) => !open)}
+        canUseReport={canUseReport}
+        isPickingReport={isPickingReport}
+        reportLabel={
+          isPickingReport
+            ? reportSelectedFields.length > 0
+              ? `Create map report for ${reportSelectedFields.length} plot${reportSelectedFields.length === 1 ? '' : 's'}`
+              : 'Select at least one plot for a map report'
+            : selectedField
+              ? 'Create plotted area report for selected field'
+              : 'Select plots for a plotted area report'
+        }
+        onReportAction={handleReportAction}
+        photosTotal={drivePhotos?.totalPhotos || 0}
+        onOpenDrivePhotos={
+          onOpenDrivePhotos ? () => onOpenDrivePhotos(selectedField || null) : null
+        }
+        activeToolLabel={activeToolLabel}
+        isToolBusy={toolBusy}
+        isMergeMode={isMergeMode}
+        onToggleMergeMode={handleToggleMergeMode}
+        canSplit={canSplitSelected}
+        isSplitting={isSplitting}
+        onStartSplit={handleStartSplit}
+        canUnmerge={canUnmergeSelected}
+        onUnmerge={handleUnmergeSelected}
+        canReshape={canReshapeSelected}
+        isReshaping={isReshaping}
+        onStartReshape={handleStartReshape}
+        canCutHole={canCutHoleSelected}
+        isCuttingHole={isCuttingHole}
+        onStartCutHole={handleStartCutHole}
+        canResetCut={canResetCutSelected}
+        onResetCut={handleResetCut}
+        canDelete={canDeleteSelected}
+        deleteLabel={
+          selectedField
+            ? `Delete ${selectedField.planterName || 'planting field'}`
+            : 'Delete field'
+        }
+        onDeleteField={handleDeleteSelectedField}
+        canImportKml={!toolBusy && !isLoading}
+        onImportKmlFile={handleImportKmlFile}
+        canExportKml={
+          !isMergeMode &&
+          mapMode === 'view' &&
+          !isSplitting &&
+          (fields.length > 0 || importedKmlFeatures.length > 0)
+        }
+        onExportKml={handleExportKml}
         overlayEvents={overlayEvents}
       />
 
-      {isDrawing && !isReadOnly && (
+      {!isReadOnly && mapMode !== 'view' && (
         <MapActionBar
-          mode="draw"
-          title="Drawing Planting Field"
+          mode={isCuttingHole ? 'cutHole' : 'draw'}
+          title={
+            isReshaping
+              ? `Reshaping ${reshapeTargetField?.planterName || 'Planting Field'}`
+              : isCuttingHole
+                ? `Cut Hole — ${cutTargetField?.planterName || 'Planting Field'}`
+                : 'Drawing Planting Field'
+          }
           status={
             <CountChip
               count={draftCoords.length}
               label="pts"
-              detail={`${draftAreaHa.toFixed(2)} ha`}
-              ready={draftCoords.length >= 3}
+              detail={
+                isCuttingHole && liveCutPreview?.ok
+                  ? `${liveCutPreview.remainingAreaHa.toFixed(2)} ha left`
+                  : `${draftAreaHa.toFixed(2)} ha`
+              }
+              ready={isCuttingHole ? Boolean(liveCutPreview?.ok) : draftCoords.length >= 3}
             />
           }
           hint={
-            draftCoords.length === 0
-              ? 'Click or tap the map to add corners'
-              : draftCoords.length < 3
-                ? `Add ${3 - draftCoords.length} more point${3 - draftCoords.length === 1 ? '' : 's'}`
-                : 'Ready to register planting field'
+            isReshaping
+              ? 'Drag corners to move • Click midpoints to add • Right-click corner to remove'
+              : isCuttingHole
+                ? draftCoords.length < 3
+                  ? `Click map to draw cut area (${draftCoords.length}/3+)`
+                  : liveCutPreview?.ok
+                    ? `Removes ${liveCutPreview.holeAreaHa.toFixed(2)} ha • Ready to save cut`
+                    : liveCutPreview?.error || 'Adjust cut vertices inside the field'
+                : draftCoords.length === 0
+                  ? 'Click or tap the map to add corners'
+                  : draftCoords.length < 3
+                    ? `Add ${3 - draftCoords.length} more point${3 - draftCoords.length === 1 ? '' : 's'}`
+                    : 'Ready to register planting field'
           }
           onUndo={handleUndoDraftVertex}
-          secondaryActions={[
-            {
-              key: 'undo',
-              icon: Undo2,
-              label: 'Undo last point',
-              shortcut: 'Ctrl+Z',
-              onClick: handleUndoDraftVertex,
-              disabled: draftCoords.length === 0,
-              disabledReason: 'No points to undo',
-            },
-            {
-              key: 'clear',
-              icon: Eraser,
-              label: 'Clear points',
-              destructive: true,
-              onClick: handleClearDraft,
-              disabled: draftCoords.length === 0,
-              disabledReason: 'No points to clear',
-            },
-          ]}
-          primaryAction={{
-            label: 'Register Field',
-            onClick: handleFinishDraw,
-            disabled: draftCoords.length < 3 || isLoading || Boolean(loadError),
-            disabledReason:
-              isLoading || Boolean(loadError)
-                ? 'Wait for planting fields to finish loading'
-                : 'Add at least 3 points',
-          }}
-          onCancel={handleCancelDraw}
+          secondaryActions={
+            isReshaping
+              ? [
+                  {
+                    key: 'undo',
+                    icon: Undo2,
+                    label: 'Undo reshape step',
+                    shortcut: 'Ctrl+Z',
+                    onClick: handleUndoDraftVertex,
+                    disabled: reshapeHistory.length === 0,
+                    disabledReason: 'No reshape changes to undo',
+                  },
+                ]
+              : [
+                  {
+                    key: 'undo',
+                    icon: Undo2,
+                    label: 'Undo last point',
+                    shortcut: 'Ctrl+Z',
+                    onClick: handleUndoDraftVertex,
+                    disabled: draftCoords.length === 0,
+                    disabledReason: 'No points to undo',
+                  },
+                  {
+                    key: 'clear',
+                    icon: Eraser,
+                    label: 'Clear points',
+                    destructive: true,
+                    onClick: handleClearDraft,
+                    disabled: draftCoords.length === 0,
+                    disabledReason: 'No points to clear',
+                  },
+                ]
+          }
+          primaryAction={
+            isReshaping
+              ? {
+                  label: 'Save Reshape',
+                  onClick: handleSaveReshape,
+                  disabled: draftCoords.length < 3 || toolBusy,
+                  disabledReason: 'Boundary needs at least 3 corners',
+                  loading: toolBusy,
+                }
+              : isCuttingHole
+                ? {
+                    label:
+                      liveCutPreview?.ok
+                        ? `Save Cut (${liveCutPreview.holeAreaHa.toFixed(2)} ha)`
+                        : 'Save Cut',
+                    onClick: handleSaveCutHole,
+                    disabled: !liveCutPreview?.ok || toolBusy,
+                    disabledReason: liveCutPreview?.error || 'Draw a valid cut area first',
+                    loading: toolBusy,
+                  }
+                : {
+                    label: 'Register Field',
+                    onClick: handleFinishDraw,
+                    disabled: draftCoords.length < 3 || isLoading || Boolean(loadError),
+                    disabledReason:
+                      isLoading || Boolean(loadError)
+                        ? 'Wait for planting fields to finish loading'
+                        : 'Add at least 3 points',
+                  }
+          }
+          onCancel={handleCancelMapMode}
           error={draftError}
           onDismissError={() => setDraftError('')}
+          busy={toolBusy}
           overlayProps={overlayEvents}
         />
       )}
 
-      {/* Main split workspace: sidebar + map viewport */}
-      <div className="relative flex-1 min-h-0 w-full flex overflow-hidden">
-        {/* Sidebar: Planting fields grouped by hacienda */}
-        <aside
-          aria-label="Planting fields sidebar"
-          className={
-            'z-30 flex flex-col border-r border-[var(--cr-border)] bg-[var(--harvest-surface)] transition-all overflow-hidden shrink-0 ' +
-            (isDesktop
-              ? isSidePanelOpen
-                ? 'w-[310px]'
-                : 'w-0 border-r-0'
-              : isSidePanelOpen
-                ? 'absolute inset-y-0 left-0 w-[min(86vw,310px)] shadow-2xl'
-                : 'hidden')
+      {!isReadOnly && isMergeMode && (
+        <MapActionBar
+          mode="merge"
+          title="Merge Planting Fields"
+          status={
+            <CountChip
+              count={mergeSelectedFields.length}
+              label="selected"
+              detail={`${mergeTotalHa.toFixed(2)} ha`}
+              ready={mergeSelectedFields.length >= 2}
+            />
           }
-        >
-          <div className="p-3 border-b border-[var(--cr-border)] space-y-2 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Sprout className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-                <span className="truncate text-xs font-bold">{project?.name || 'Planting Project'}</span>
-              </div>
-              <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[var(--harvest-muted)]">
-                {fields.length} · {totalProjectHa.toFixed(2)} ha
-              </span>
-            </div>
-
-            <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--harvest-muted)]" aria-hidden="true" />
-              <input
-                type="text"
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                placeholder="Filter by planter, hacienda, variety…"
-                aria-label="Filter planting fields"
-                className="w-full min-h-8 rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-canvas)] pl-8 pr-7 text-xs text-[var(--harvest-ink)] placeholder:text-[var(--harvest-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-              />
-              {sidebarSearch && (
-                <button
-                  type="button"
-                  aria-label="Clear filter"
-                  onClick={() => setSidebarSearch('')}
-                  className="absolute right-1.5 p-1 text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] cursor-pointer"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto py-1.5 text-xs">
-            {showSidebarSkeleton ? (
-              <div role="status" aria-label="Loading planting fields" className="space-y-2 px-3 py-2">
-                <span className="sr-only">Loading planting fields…</span>
-                {[0, 1, 2, 3, 4].map((idx) => (
-                  <div key={idx} className="flex items-center gap-2 py-1">
-                    <Skeleton rounded="full" className="size-2.5 shrink-0" />
-                    <Skeleton className="h-3 flex-1" />
-                    <Skeleton className="h-4 w-12 shrink-0" rounded="full" />
-                  </div>
-                ))}
-              </div>
-            ) : loadError && fields.length === 0 ? (
-              <PlantingFieldsError error={loadError} onRetry={onRetry} />
-            ) : groupedByHacienda.length === 0 ? (
-              <p className="px-4 py-6 text-center text-xs text-[var(--harvest-muted)]">
-                {fields.length === 0
-                  ? 'No planting fields yet.'
-                  : 'No planting fields match your filter.'}
-              </p>
-            ) : (
-              groupedByHacienda.map((group) => {
-                const expanded = openGroups[group.name] !== false;
-                return (
-                  <div key={group.name} className="mt-0.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOpenGroups((prev) => ({ ...prev, [group.name]: !expanded }))
-                      }
-                      aria-expanded={expanded}
-                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--harvest-track)] font-bold text-left cursor-pointer"
-                    >
-                      {expanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 text-[var(--harvest-muted)] shrink-0" aria-hidden="true" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--harvest-muted)] shrink-0" aria-hidden="true" />
-                      )}
-                      {expanded ? (
-                        <FolderOpen className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Folder className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-                      )}
-                      <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                      <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-[var(--harvest-muted)]">
-                        {group.fields.length} · {group.totalHa.toFixed(1)} ha
-                      </span>
-                    </button>
-
-                    {expanded && (
-                      <div className="space-y-0.5">
-                        {group.fields.map((field) => {
-                          const isSel = String(selectedFieldId) === String(field.id);
-                          const band = field.ageBand || PLANTING_AGE_BANDS[0];
-                          const ageLabel =
-                            field.ageMonths != null ? `${field.ageMonths} mo` : band.shortLabel;
-                          return (
-                            <button
-                              key={field.id}
-                              type="button"
-                              onClick={() => {
-                                flyToFieldWithoutZoomingOut(field);
-                                if (!isDesktop) setIsSidePanelOpen(false);
-                              }}
-                              className={
-                                'w-full pl-8 pr-3 py-1.5 flex items-center gap-2 text-left transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
-                                (isSel
-                                  ? 'bg-[var(--harvest-selected)] font-semibold'
-                                  : 'hover:bg-[var(--harvest-track)]')
-                              }
-                            >
-                              <span
-                                aria-hidden="true"
-                                className={`size-2.5 shrink-0 rounded-full ${band.dotClass}`}
-                              />
-                              <span className="min-w-0 flex-1 truncate">
-                                {field.planterName || field.variety || 'Unnamed field'}
-                              </span>
-                              <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--harvest-muted)]">
-                                {Number(field.areaHa || 0).toFixed(2)} ha
-                              </span>
-                              <span
-                                className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums ${band.badgeClass}`}
-                              >
-                                {ageLabel}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </aside>
-
-        {/* Sidebar toggle tab */}
-        <button
-          type="button"
-          onClick={() => setIsSidePanelOpen((prev) => !prev)}
-          aria-label={isSidePanelOpen ? 'Collapse planting sidebar' : 'Open planting sidebar'}
-          style={{
-            left: isDesktop && isSidePanelOpen ? '310px' : '0px',
+          hint={
+            mergeSelectedFields.length < 2
+              ? 'Click at least 2 planting fields on the map or sidebar to combine'
+              : `Ready to combine into "${mergeSelectedFields[0]?.planterName || 'primary field'}"`
+          }
+          secondaryActions={[
+            {
+              key: 'clear',
+              icon: Eraser,
+              label: 'Clear selection',
+              destructive: true,
+              onClick: () => setMergeSelectedIds([]),
+              disabled: mergeSelectedFields.length === 0,
+              disabledReason: 'No fields selected',
+            },
+          ]}
+          primaryAction={{
+            label: `Merge ${mergeSelectedFields.length} Fields`,
+            onClick: handleConfirmMerge,
+            disabled: mergeSelectedFields.length < 2 || toolBusy,
+            disabledReason: 'Select at least 2 planting fields',
+            loading: toolBusy,
           }}
-          className={
-            'absolute z-30 inline-flex h-9 w-7 items-center justify-center rounded-r-lg border border-l-0 border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-muted)] shadow-md hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer ' +
-            (isPhone ? 'top-36' : 'top-3')
-          }
-        >
-          {isSidePanelOpen ? (
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
+          onCancel={handleCancelMapMode}
+          error={draftError}
+          onDismissError={() => setDraftError('')}
+          busy={toolBusy}
+          overlayProps={overlayEvents}
+        />
+      )}
 
-        {/* Map canvas viewport */}
-        <div ref={mapViewportRef} className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
-          <div ref={mapContainerRef} className="h-full w-full z-0" />
+      {!isReadOnly && isPickingReport && (
+        <MapActionBar
+          mode="draw"
+          title="Select Plots for Map Report"
+          status={
+            <CountChip
+              count={reportSelectedFields.length}
+              label="selected"
+              ready={reportSelectedFields.length > 0}
+            />
+          }
+          hint={
+            reportSelectedFields.length === 0
+              ? 'Click one or more planting fields on the map or sidebar'
+              : 'Ready to preview and export plotted area report'
+          }
+          secondaryActions={[
+            {
+              key: 'clear',
+              icon: Eraser,
+              label: 'Clear selection',
+              destructive: true,
+              onClick: () => setReportSelectedIds([]),
+              disabled: reportSelectedFields.length === 0,
+              disabledReason: 'No fields selected',
+            },
+          ]}
+          primaryAction={{
+            label: `Continue to Report (${reportSelectedFields.length})`,
+            onClick: handleReportAction,
+            disabled: reportSelectedFields.length === 0,
+            disabledReason: 'Select at least one planting field',
+          }}
+          onCancel={handleCancelMapMode}
+          overlayProps={overlayEvents}
+        />
+      )}
+
+      {!isReadOnly && splitState && mapInstanceRef.current && (
+        <SplitPlotTool
+          map={mapInstanceRef.current}
+          lot={splitState.field}
+          rings={splitState.rings}
+          title={`Split ${splitState.field.planterName || 'planting field'}`}
+          infoTooltip="The larger piece keeps the original field record and metadata."
+          onCommitSplit={(field, polygons) => onSplitField?.(field, polygons)}
+          onCancel={() => setSplitState(null)}
+          onSaved={(newId) => {
+            setSplitState(null);
+            if (newId) setSelectedFieldId(newId);
+          }}
+          onError={(msg) => showToast?.('error', 'Split Failed', msg || 'Could not split planting field.')}
+        />
+      )}
+
+      {/* Main split workspace: sidebar + map viewport */}
+      <div
+        ref={splitWrapperRef}
+        className={
+          'relative isolate z-0 flex-1 min-h-0 w-full flex overflow-hidden ' +
+          (isResizing ? 'select-none cursor-col-resize' : '')
+        }
+      >
+        {isDesktop && (
+          <PlantingDesktopSidebar
+            isOpen={isSidePanelOpen}
+            width={shownPanelWidth}
+            isResizing={isResizing}
+            onStartResize={startResizingPanel}
+            onResetWidth={() => setPanelWidth(330)}
+            onToggleOpen={() => setIsSidePanelOpen((prev) => !prev)}
+          >
+            {panelBody}
+          </PlantingDesktopSidebar>
+        )}
+
+        {!isPhone && fieldPolygonSheet}
+
+        {/* Map canvas viewport (rotatable, matches Harvest layout) */}
+        <div
+          ref={mapViewportRef}
+          onMouseDown={(e) => {
+            if (!isPhone || mapContainerRef.current?.contains(e.target)) handleViewportMouseDown(e);
+          }}
+          onContextMenu={(e) => {
+            if (suppressContextMenuRef.current || mapMode === 'view') {
+              e.preventDefault();
+            }
+          }}
+          className="absolute inset-0 z-0 w-full h-full bg-[#0f172a] overflow-hidden select-none"
+        >
+          <div
+            ref={mapContainerRef}
+            style={{
+              position: 'absolute',
+              width: canvasBox ? `${canvasBox.width}px` : '100%',
+              height: canvasBox ? `${canvasBox.height}px` : '100%',
+              left: `${canvasBox?.left ?? 0}px`,
+              top: `${canvasBox?.top ?? 0}px`,
+              transformOrigin: '50% 50%',
+              willChange: isRotatingMap ? 'transform' : undefined,
+            }}
+            className="z-0 !bg-[#1f2a1c] [&_.cane-backdrop-tile-layer_.leaflet-tile]:!transition-none"
+          />
 
           {!isSidePanelOpen && loadError && (
             <div className="absolute top-3 left-1/2 z-[410] w-max max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] shadow-lg">
@@ -1248,7 +2867,7 @@ export default React.memo(function PlantingMapView({
                 {!isReadOnly && (
                   <button
                     type="button"
-                    onClick={() => setIsDrawing(true)}
+                    onClick={() => setMapMode('draw')}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--harvest-primary-solid)] px-3.5 text-xs font-semibold text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1260,7 +2879,7 @@ export default React.memo(function PlantingMapView({
           )}
 
           {/* Search label chip */}
-          {searchedPin && !isSearchPopupOpen && !isDrawing && (
+          {searchedPin && !isSearchPopupOpen && !isMapToolActive && (
             <button
               ref={searchChipRef}
               type="button"
@@ -1279,7 +2898,7 @@ export default React.memo(function PlantingMapView({
           )}
 
           {/* Search pin info card */}
-          {searchedPin && isSearchPopupOpen && !isDrawing && (
+          {searchedPin && isSearchPopupOpen && !isMapToolActive && (
             <div
               ref={searchPopupRef}
               role="dialog"
@@ -1331,51 +2950,107 @@ export default React.memo(function PlantingMapView({
             </div>
           )}
 
-          {/* Planting Age Legend (bottom-right, collapsed by default, matching Status Legend style) */}
-          <div className="absolute bottom-24 right-3 z-[410] flex flex-col items-end gap-1.5">
-            {isLegendOpen && (
-              <div
-                role="region"
-                aria-label="Planting age legend"
-                className="w-48 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)]/95 p-2.5 text-xs shadow-lg backdrop-blur-xs space-y-1.5"
-              >
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
-                  Planting age
-                </div>
-                {PLANTING_AGE_BANDS.map((band) => (
-                  <div key={band.key} className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        className={`size-2.5 shrink-0 rounded-full ${band.dotClass}`}
-                      />
-                      <span className="truncate font-medium text-[var(--harvest-ink)]">
-                        {band.label}
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums text-[var(--harvest-muted)]">
-                      {ageBandCounts[band.key] || 0}
-                    </span>
-                  </div>
-                ))}
+          {/* Today's Mapping Panel */}
+          {canUseTodayMapping && isTodayMappingOpen && (
+            <TodaysMappingPanel
+              panelRef={todayMappingPanelRef}
+              day={mappingDay}
+              summary={todaysMapping}
+              highlight={mappingHighlight?.lots?.length ? mappingHighlight : null}
+              onHighlight={highlightTodayMapping}
+              onClear={() => setMappingHighlight(null)}
+              onClose={() => setIsTodayMappingOpen(false)}
+            />
+          )}
+
+          {/* Desktop / Tablet Field Info Card */}
+          {!isPhone && showInfoCard && (
+            <PlantingFieldInfoCard
+              field={selectedField}
+              isPhone={false}
+              isReadOnly={isReadOnly}
+              isHidden={hiddenFieldSet.has(String(selectedField.id))}
+              legendMode={legendMode}
+              fieldPhotos={getPhotosForField(selectedField)}
+              onClose={() => setSelectedFieldId(null)}
+              onToggleHide={() => handleToggleHideField(selectedField)}
+              onEdit={onEditField}
+              onReshape={handleStartReshape}
+              onDelete={handleDeleteSelectedField}
+              onOpenPhotos={onOpenDrivePhotos}
+              onOpenReport={openPlantingReport}
+              overlayEvents={overlayEvents}
+            />
+          )}
+
+          {/* Live Heading HUD Pill (appears when map is rotated) */}
+          <PlantingHeadingHud
+            headingBadgeRef={headingBadgeRef}
+            headingValueRef={headingValueRef}
+            leftOffsetPx={isSidePanelOpen && isDesktop ? shownPanelWidth + 14 : 14}
+            onResetNorth={() => animateBearingTo(0)}
+            overlayEvents={overlayEvents}
+          />
+
+          {/* Tablet & Desktop bottom-right dock: Status Legend above Rotate/Compass/Fit/Zoom controls */}
+          {!isPhone && (
+            <PlantingMapDock
+              isDesktop={isDesktop}
+              sheetHeight={sheetHeight}
+              sheetDragH={sheetDragH}
+              statusLegend={statusLegend}
+              compassButton={compassButton}
+              onRotateLeft={() => rotateByStep(-15)}
+              onRotateRight={() => rotateByStep(15)}
+              onFitAll={handleZoomToAllFields}
+              canFitAll={visibleFilteredFields.length > 0}
+              onZoomOut={() => mapInstanceRef.current?.zoomOut()}
+              onZoomIn={() => mapInstanceRef.current?.zoomIn()}
+              overlayEvents={overlayEvents}
+            />
+          )}
+
+          {/* Phone bottom stack: floating controls above draggable Field Polygons sheet or Field Info Card */}
+          <MobileBottomStack {...mobileStackProps}>
+            {isPhone && !showMobileCard && (
+              <div className="cane-map-mobile-controls flex flex-col items-end gap-2">
+                {statusLegend}
+                {mobileDrawButton}
+                {compassButton}
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => setIsLegendOpen((prev) => !prev)}
-              aria-expanded={isLegendOpen}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)]/95 px-3 text-xs font-semibold text-[var(--harvest-ink)] shadow-md backdrop-blur-xs hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
-            >
-              <Layers className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-              <span>Planting age</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-[var(--harvest-muted)] motion-safe:transition-transform ${isLegendOpen ? 'rotate-180' : ''}`}
-                aria-hidden="true"
+            {isPhone && !showMobileCard && fieldPolygonSheet}
+            {showMobileCard && (
+              <PlantingFieldInfoCard
+                field={selectedField}
+                isPhone
+                isReadOnly={isReadOnly}
+                isHidden={hiddenFieldSet.has(String(selectedField.id))}
+                legendMode={legendMode}
+                fieldPhotos={getPhotosForField(selectedField)}
+                onClose={() => setSelectedFieldId(null)}
+                onToggleHide={() => handleToggleHideField(selectedField)}
+                onEdit={onEditField}
+                onReshape={handleStartReshape}
+                onDelete={handleDeleteSelectedField}
+                onOpenPhotos={onOpenDrivePhotos}
+                onOpenReport={openPlantingReport}
+                overlayEvents={overlayEvents}
               />
-            </button>
-          </div>
+            )}
+          </MobileBottomStack>
         </div>
       </div>
+
+      {/* Plotted Area Map Report Dialog (reuses Harvest's shared dialog) */}
+      {!isReadOnly && mapReport && (
+        <ParcelMapReportDialog
+          report={mapReport}
+          imagery={BASEMAPS[basemapKey] || BASEMAPS.googleSat}
+          drivePhotos={drivePhotos}
+          onClose={() => setMapReport(null)}
+        />
+      )}
     </div>
   );
 });

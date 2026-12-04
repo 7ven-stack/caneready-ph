@@ -4,6 +4,11 @@ import {
   computePlantingFieldCentroid,
   expectedHarvestDate as computeExpectedHarvestDate,
 } from '../utils/plantingCalculations.js';
+import {
+  buildMergedCutGeometry,
+  buildUnmergedCutParts,
+  getOriginalLotGeometry,
+} from '../utils/cutHoleEngine.js';
 
 export const HARVEST_PROJECT_ID = null;
 
@@ -102,6 +107,13 @@ export function fromPlantingFieldRow(row) {
   // Geometry uses the exact same Leaflet [lat, lng] ring format as farm_lots.svg_points.
   const coordinates = normalizeLatLngRing(row.svg_points ?? row.coordinates);
   const multiCoordinates = normalizeMultiRings(row.multi_coordinates ?? row.multiCoordinates);
+  const holes = normalizeMultiRings(row.holes) || [];
+  const originalCoordinates = normalizeLatLngRing(
+    row.original_svg_points ?? row.originalCoordinates
+  );
+  const originalMultiCoordinates = normalizeMultiRings(
+    row.original_multi_coordinates ?? row.originalMultiCoordinates
+  );
   const primaryRing = coordinates || multiCoordinates?.[0] || null;
   const centroid = computePlantingFieldCentroid(
     primaryRing,
@@ -128,6 +140,9 @@ export function fromPlantingFieldRow(row) {
     city: row.city ?? '',
     coordinates: primaryRing,
     multiCoordinates,
+    holes,
+    originalCoordinates,
+    originalMultiCoordinates,
     latitude: centroid.latitude,
     longitude: centroid.longitude,
     areaHa,
@@ -423,6 +438,10 @@ export async function createField(projectId, fieldData = {}) {
       ? String(fieldData.expectedHarvestDate).trim()
       : autoExpected;
 
+  const holes = normalizeMultiRings(fieldData.holes);
+  const originalCoordinates = normalizeLatLngRing(fieldData.originalCoordinates);
+  const originalMultiCoordinates = normalizeMultiRings(fieldData.originalMultiCoordinates);
+
   const row = {
     ...(fieldData.id ? { id: fieldData.id } : {}),
     project_id: projectId,
@@ -432,6 +451,11 @@ export async function createField(projectId, fieldData = {}) {
     city: String(fieldData.city || '').trim() || null,
     svg_points: primaryRing ? JSON.stringify(primaryRing) : null,
     multi_coordinates: multiCoordinates,
+    ...(holes && holes.length > 0 ? { holes } : {}),
+    ...(originalCoordinates ? { original_svg_points: JSON.stringify(originalCoordinates) } : {}),
+    ...(originalMultiCoordinates && originalMultiCoordinates.length > 0
+      ? { original_multi_coordinates: originalMultiCoordinates }
+      : {}),
     latitude: centroid.latitude,
     longitude: centroid.longitude,
     area_ha: areaHa > 0 ? areaHa : null,
@@ -529,6 +553,30 @@ export async function updateField(fieldId, updates = {}) {
     row.area_ha = Number.isFinite(parsedArea) && parsedArea > 0 ? Number(parsedArea.toFixed(2)) : null;
   }
 
+  if ('holes' in updates) {
+    const cleanHoles = normalizeMultiRings(updates.holes) || [];
+    row.holes = cleanHoles;
+  }
+  if ('originalCoordinates' in updates) {
+    const cleanOrig = normalizeLatLngRing(updates.originalCoordinates);
+    row.original_svg_points = cleanOrig ? JSON.stringify(cleanOrig) : null;
+  }
+  if ('originalMultiCoordinates' in updates) {
+    row.original_multi_coordinates = normalizeMultiRings(updates.originalMultiCoordinates) || null;
+  }
+
+  const formatSchemaAwareError = (error, fallback) => {
+    const text = `${error?.code || ''} ${error?.message || ''} ${error?.details || ''}`;
+    if (
+      error?.code === '42703' ||
+      /holes|original_svg_points|original_multi_coordinates/i.test(text) &&
+        /column|schema cache/i.test(text)
+    ) {
+      return 'Missing planting_fields cut-hole columns (holes, original_svg_points, original_multi_coordinates). Apply the proposed SQL migration first.';
+    }
+    return formatPlantingError(error, fallback);
+  };
+
   try {
     const { data, error } = await supabase
       .from('planting_fields')
@@ -541,7 +589,7 @@ export async function updateField(fieldId, updates = {}) {
       return {
         ok: false,
         field: null,
-        error: formatPlantingError(error, 'Could not update planting field.'),
+        error: formatSchemaAwareError(error, 'Could not update planting field.'),
       };
     }
     return { ok: true, field: fromPlantingFieldRow(data), error: null };
@@ -549,7 +597,7 @@ export async function updateField(fieldId, updates = {}) {
     return {
       ok: false,
       field: null,
-      error: formatPlantingError(err, 'Could not update planting field.'),
+      error: formatSchemaAwareError(err, 'Could not update planting field.'),
     };
   }
 }
@@ -567,5 +615,278 @@ export async function deleteField(fieldId) {
   } catch (err) {
     return { ok: false, error: formatPlantingError(err, 'Could not delete planting field.') };
   }
+}
+
+export function hasFieldCuts(field) {
+  if (!field) return false;
+  return Boolean(
+    (Array.isArray(field.holes) && field.holes.length > 0) ||
+      (Array.isArray(field.originalCoordinates) && field.originalCoordinates.length >= 3) ||
+      (Array.isArray(field.originalMultiCoordinates) && field.originalMultiCoordinates.length > 0)
+  );
+}
+
+/**
+ * Convert GeoJSON Polygon coordinates ([lng, lat] closed rings) into Leaflet [lat, lng] open rings.
+ */
+function geoJsonPolygonToLeafletParts(geoJsonPolygon) {
+  const rings = geoJsonPolygon?.geometry?.coordinates || geoJsonPolygon?.coordinates || [];
+  const converted = rings
+    .map((ring) => {
+      if (!Array.isArray(ring) || ring.length < 3) return null;
+      // GeoJSON uses [lng, lat]; Leaflet uses [lat, lng].
+      const open = ring.map(([lng, lat]) => [Number(Number(lat).toFixed(6)), Number(Number(lng).toFixed(6))]);
+      if (open.length > 3) {
+        const first = open[0];
+        const last = open[open.length - 1];
+        if (Math.abs(first[0] - last[0]) < 1e-7 && Math.abs(first[1] - last[1]) < 1e-7) {
+          open.pop();
+        }
+      }
+      return open.length >= 3 ? open : null;
+    })
+    .filter(Boolean);
+
+  if (converted.length === 0) return null;
+  const [outer, ...holes] = converted;
+  const outerHa = computePlantingFieldAreaHa(outer);
+  const holesHa = holes.reduce((sum, hole) => sum + computePlantingFieldAreaHa(hole), 0);
+  return {
+    outer,
+    holes,
+    areaHa: Number(Math.max(0.01, outerHa - holesHa).toFixed(2)),
+  };
+}
+
+export async function mergeFields(projectId, fieldsToMerge = []) {
+  if (!projectId || !Array.isArray(fieldsToMerge) || fieldsToMerge.length < 2) {
+    return { ok: false, mergedField: null, deletedIds: [], error: 'Select at least two planting fields to merge.' };
+  }
+  const [primary, ...others] = fieldsToMerge;
+  const mergedGeom = buildMergedCutGeometry(fieldsToMerge);
+  const allRings = mergedGeom.rings || [];
+  if (allRings.length === 0) {
+    return { ok: false, mergedField: null, deletedIds: [], error: 'Selected fields have no valid polygon coordinates.' };
+  }
+
+  const updatePayload = {
+    coordinates: allRings[0],
+    multiCoordinates: allRings.length > 1 ? allRings : null,
+    areaHa: mergedGeom.areaHa > 0 ? mergedGeom.areaHa : computePlantingFieldAreaHa(allRings[0], allRings),
+  };
+  if (mergedGeom.hasCut) {
+    updatePayload.holes = mergedGeom.holes || [];
+    updatePayload.originalCoordinates = mergedGeom.originalCoordinates || allRings[0];
+    updatePayload.originalMultiCoordinates = mergedGeom.originalMultiCoordinates || null;
+  }
+
+  const updated = await updateField(primary.id, updatePayload);
+  if (!updated.ok || !updated.field) {
+    return { ok: false, mergedField: null, deletedIds: [], error: updated.error || 'Could not update merged field.' };
+  }
+
+  const deletedIds = [];
+  for (const field of others) {
+    const del = await deleteField(field.id);
+    if (del.ok) deletedIds.push(field.id);
+  }
+
+  return { ok: true, mergedField: updated.field, deletedIds, error: null };
+}
+
+export async function unmergeField(projectId, field) {
+  if (!projectId || !field) {
+    return { ok: false, primaryField: null, createdFields: [], error: 'Select a merged planting field to unmerge.' };
+  }
+  const rings =
+    Array.isArray(field.multiCoordinates) && field.multiCoordinates.length > 1
+      ? field.multiCoordinates
+      : [];
+  if (rings.length < 2) {
+    return { ok: false, primaryField: null, createdFields: [], error: 'This planting field is not merged.' };
+  }
+
+  const parts = buildUnmergedCutParts(field);
+  if (!parts || parts.length < 2) {
+    return { ok: false, primaryField: null, createdFields: [], error: 'Could not separate merged slices.' };
+  }
+
+  const [firstPart, ...restParts] = parts;
+  const primaryUpdate = {
+    coordinates: firstPart.coordinates,
+    multiCoordinates: firstPart.multiCoordinates || null,
+    areaHa: firstPart.areaHa,
+  };
+  if (hasFieldCuts(field) || firstPart.hasCut) {
+    primaryUpdate.holes = firstPart.holes || [];
+    primaryUpdate.originalCoordinates = firstPart.originalCoordinates || null;
+    primaryUpdate.originalMultiCoordinates = firstPart.originalMultiCoordinates || null;
+  }
+
+  const primaryRes = await updateField(field.id, primaryUpdate);
+  if (!primaryRes.ok || !primaryRes.field) {
+    return { ok: false, primaryField: null, createdFields: [], error: primaryRes.error || 'Could not unmerge primary field.' };
+  }
+
+  const createdFields = [];
+  for (const part of restParts) {
+    const newId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : undefined;
+    const createRes = await createField(projectId, {
+      id: newId,
+      planterName: field.planterName,
+      hacienda: field.hacienda,
+      barangay: field.barangay,
+      city: field.city,
+      plantingDate: field.plantingDate,
+      variety: field.variety,
+      expectedHarvestDate: field.expectedHarvestDate,
+      expectedHarvestEdited: field.expectedHarvestEdited,
+      notes: field.notes,
+      coordinates: part.coordinates,
+      multiCoordinates: part.multiCoordinates || null,
+      areaHa: part.areaHa,
+      ...(part.hasCut
+        ? {
+            holes: part.holes || [],
+            originalCoordinates: part.originalCoordinates || null,
+            originalMultiCoordinates: part.originalMultiCoordinates || null,
+          }
+        : {}),
+    });
+    if (createRes.ok && createRes.field) {
+      createdFields.push(createRes.field);
+    }
+  }
+
+  return { ok: true, primaryField: primaryRes.field, createdFields, error: null };
+}
+
+export async function splitField(projectId, field, geoJsonPolygons = []) {
+  if (!projectId || !field || !Array.isArray(geoJsonPolygons) || geoJsonPolygons.length !== 2) {
+    return { ok: false, updatedField: null, createdField: null, newId: null, error: 'Split requires two resulting polygons.' };
+  }
+
+  const parts = geoJsonPolygons.map(geoJsonPolygonToLeafletParts).filter(Boolean);
+  if (parts.length !== 2) {
+    return { ok: false, updatedField: null, createdField: null, newId: null, error: 'Could not convert split polygons.' };
+  }
+
+  // Larger piece keeps the original field record and metadata.
+  const [larger, smaller] = parts[0].areaHa >= parts[1].areaHa ? [parts[0], parts[1]] : [parts[1], parts[0]];
+
+  const primaryUpdate = {
+    coordinates: larger.outer,
+    multiCoordinates: null,
+    areaHa: larger.areaHa,
+  };
+  if (hasFieldCuts(field) || larger.holes.length > 0) {
+    primaryUpdate.holes = larger.holes;
+    primaryUpdate.originalCoordinates = null;
+    primaryUpdate.originalMultiCoordinates = null;
+  }
+
+  const updated = await updateField(field.id, primaryUpdate);
+  if (!updated.ok || !updated.field) {
+    return { ok: false, updatedField: null, createdField: null, newId: null, error: updated.error || 'Could not update split field.' };
+  }
+
+  const newId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : undefined;
+
+  const created = await createField(projectId, {
+    id: newId,
+    planterName: field.planterName,
+    hacienda: field.hacienda,
+    barangay: field.barangay,
+    city: field.city,
+    plantingDate: field.plantingDate,
+    variety: field.variety,
+    expectedHarvestDate: field.expectedHarvestDate,
+    expectedHarvestEdited: field.expectedHarvestEdited,
+    notes: field.notes,
+    coordinates: smaller.outer,
+    multiCoordinates: null,
+    areaHa: smaller.areaHa,
+    ...(smaller.holes.length > 0 ? { holes: smaller.holes } : {}),
+  });
+
+  if (!created.ok || !created.field) {
+    return { ok: false, updatedField: updated.field, createdField: null, newId: null, error: created.error || 'Could not save split piece.' };
+  }
+
+  return {
+    ok: true,
+    updatedField: updated.field,
+    createdField: created.field,
+    newId: created.field.id,
+    error: null,
+  };
+}
+
+export async function applyFieldCut(field, cutResult) {
+  if (!field || !cutResult?.ok) {
+    return { ok: false, field: null, error: cutResult?.error || 'Invalid cut geometry.' };
+  }
+  const origCoords =
+    field.originalCoordinates ||
+    (Array.isArray(field.coordinates) && field.coordinates.length >= 3 ? field.coordinates : null);
+  const origMulti =
+    field.originalMultiCoordinates ||
+    (Array.isArray(field.multiCoordinates) && field.multiCoordinates.length > 1
+      ? field.multiCoordinates
+      : null);
+
+  return updateField(field.id, {
+    coordinates: cutResult.outerRings?.[0] || field.coordinates,
+    multiCoordinates: cutResult.outerRings?.length > 1 ? cutResult.outerRings : null,
+    holes: cutResult.holes || [],
+    areaHa: cutResult.remainingAreaHa,
+    originalCoordinates: origCoords,
+    originalMultiCoordinates: origMulti,
+  });
+}
+
+export async function resetFieldCut(field) {
+  if (!field) {
+    return { ok: false, field: null, error: 'Missing planting field.' };
+  }
+  const original = getOriginalLotGeometry(field);
+  const rings = original.rings || [];
+  if (rings.length === 0) {
+    return { ok: false, field: null, error: 'Original boundary is unavailable.' };
+  }
+  return updateField(field.id, {
+    coordinates: rings[0],
+    multiCoordinates: rings.length > 1 ? rings : null,
+    holes: [],
+    areaHa: original.areaHa,
+    originalCoordinates: null,
+    originalMultiCoordinates: null,
+  });
+}
+
+export async function createFieldsBatch(projectId, items = []) {
+  if (!projectId || !Array.isArray(items) || items.length === 0) {
+    return { ok: false, fields: [], error: 'No planting fields to import.' };
+  }
+  const created = [];
+  let lastError = null;
+  for (const item of items) {
+    const res = await createField(projectId, item);
+    if (res.ok && res.field) {
+      created.push(res.field);
+    } else {
+      lastError = res.error || 'Could not import one or more fields.';
+    }
+  }
+  if (created.length === 0) {
+    return { ok: false, fields: [], error: lastError || 'Could not import fields.' };
+  }
+  return { ok: true, fields: created, error: lastError };
 }
 

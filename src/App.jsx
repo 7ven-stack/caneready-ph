@@ -7,6 +7,7 @@ import {
   computeCentroidLatLng,
   describeHarvestPlan,
   getHarvestDay,
+  getLotHarvestEntries,
   isPartiallyHarvested,
 } from './utils/caneCalculations';
 import {
@@ -58,6 +59,14 @@ import {
   archiveProject as archivePlantingProject,
   listFields as listPlantingFields,
   createField as createPlantingField,
+  updateField as updatePlantingField,
+  deleteField as deletePlantingField,
+  mergeFields as mergePlantingFields,
+  unmergeField as unmergePlantingField,
+  splitField as splitPlantingField,
+  applyFieldCut as applyPlantingFieldCut,
+  resetFieldCut as resetPlantingFieldCut,
+  createFieldsBatch as createPlantingFieldsBatch,
   loadSavedActiveProjectId,
   saveActiveProjectId,
   loadCachedPlantingProjects,
@@ -746,13 +755,27 @@ export default function App({ session, user, isReadOnly = false }) {
   const isPlantingProjectActive = Boolean(activeProjectId && activePlantingProject);
   const viewMode = isPlantingProjectActive ? plantingViewMode : harvestViewMode;
   const [pendingPlantingPolygon, setPendingPlantingPolygon] = useState(null);
+  const [editingPlantingField, setEditingPlantingField] = useState(null);
+  const [locatePlantingField, setLocatePlantingField] = useState(null);
+  editingPlantingFieldIdRef.current = editingPlantingField?.id ?? null;
   const handleStartRegisterPlantingField = useCallback((boundary) => {
+    setEditingPlantingField(null);
     setPendingPlantingPolygon({
       ...boundary,
       projectId: activeProjectId,
       fieldId: globalThis.crypto?.randomUUID?.(),
     });
   }, [activeProjectId]);
+  const handleStartEditPlantingField = useCallback((field) => {
+    if (!field) return;
+    setPendingPlantingPolygon(null);
+    setEditingPlantingField(field);
+  }, []);
+  const handleLocatePlantingField = useCallback((field) => {
+    if (!field?.id) return;
+    setPlantingViewMode('map');
+    setLocatePlantingField({ fieldId: field.id, nonce: Date.now() });
+  }, []);
   const activePlantingProjectsOnly = useMemo(
     () => plantingProjects.filter((project) => !project.archivedAt),
     [plantingProjects]
@@ -1032,6 +1055,287 @@ export default function App({ session, user, isReadOnly = false }) {
     },
     [isReadOnly, activeProjectId, activePlantingProject, pendingPlantingPolygon, markPlantingLocalWrite,
       notifyReadOnly, reloadPlantingFields, setPlantingFields, showToast]
+  );
+
+  const handleUpdatePlantingField = useCallback(
+    async (fieldId, updates) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await updatePlantingField(fieldId, updates);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast('success', 'Planting Field Updated', 'Saved updated boundary to Supabase.');
+      } else if (res.error) {
+        showToast('error', 'Update Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleDeletePlantingField = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await deletePlantingField(field.id);
+      if (res.ok) {
+        markPlantingLocalWrite(field.id);
+        setPlantingFields((prev) => prev.filter((f) => String(f.id) !== String(field.id)));
+        showToast('success', 'Planting Field Deleted', `Removed "${field.planterName || 'planting field'}".`);
+      } else if (res.error) {
+        showToast('error', 'Delete Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleDeletePlantingFieldWithConfirm = useCallback(
+    async (field) => {
+      if (!field) return;
+      if (isReadOnly) {
+        notifyReadOnly();
+        return;
+      }
+      const label = field.planterName || field.variety || 'this planting field';
+      const confirmed = await confirmProjectAction({
+        title: `Delete "${label}"?`,
+        message: 'This permanently deletes the planting field polygon and record. This cannot be undone.',
+        confirmLabel: 'Delete field',
+        variant: 'danger',
+      });
+      if (confirmed) {
+        await handleDeletePlantingField(field);
+      }
+    },
+    [isReadOnly, notifyReadOnly, confirmProjectAction, handleDeletePlantingField]
+  );
+
+  const handleMergePlantingFields = useCallback(
+    async (fieldsToMerge) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await mergePlantingFields(activeProjectId, fieldsToMerge);
+      if (res.ok && res.mergedField) {
+        markPlantingLocalWrite(res.mergedField.id, res.mergedField.updatedAt);
+        const removed = new Set((res.deletedIds || []).map(String));
+        removed.forEach((id) => markPlantingLocalWrite(id));
+        setPlantingFields((prev) =>
+          prev
+            .filter((f) => !removed.has(String(f.id)))
+            .map((f) => (String(f.id) === String(res.mergedField.id) ? res.mergedField : f))
+        );
+        showToast('success', 'Fields Merged', `Combined ${fieldsToMerge.length} planting fields.`);
+      } else if (res.error) {
+        showToast('error', 'Merge Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleUnmergePlantingField = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await unmergePlantingField(activeProjectId, field);
+      if (res.ok && res.primaryField) {
+        markPlantingLocalWrite(res.primaryField.id, res.primaryField.updatedAt);
+        (res.createdFields || []).forEach((f) => markPlantingLocalWrite(f.id, f.updatedAt));
+        setPlantingFields((prev) => [
+          ...(res.createdFields || []),
+          ...prev.map((f) => (String(f.id) === String(res.primaryField.id) ? res.primaryField : f)),
+        ]);
+        showToast(
+          'success',
+          'Field Unmerged',
+          `Separated into ${1 + (res.createdFields?.length || 0)} planting fields.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Unmerge Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleSplitPlantingField = useCallback(
+    async (field, geoJsonPolygons) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await splitPlantingField(activeProjectId, field, geoJsonPolygons);
+      if (res.ok && res.updatedField && res.createdField) {
+        markPlantingLocalWrite(res.updatedField.id, res.updatedField.updatedAt);
+        markPlantingLocalWrite(res.createdField.id, res.createdField.updatedAt);
+        setPlantingFields((prev) => [
+          res.createdField,
+          ...prev.map((f) => (String(f.id) === String(res.updatedField.id) ? res.updatedField : f)),
+        ]);
+        showToast('success', 'Plot Split', 'Saved both halves as planting fields.');
+      } else if (res.error) {
+        showToast('error', 'Split Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleApplyPlantingFieldCut = useCallback(
+    async (field, cutResult) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await applyPlantingFieldCut(field, cutResult);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast(
+          'success',
+          'Hole Cut Saved',
+          `Remaining area: ${Number(res.field.areaHa || 0).toFixed(2)} ha.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Cut Hole Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleResetPlantingFieldCut = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await resetPlantingFieldCut(field);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast('success', 'Cut Reset', 'Restored original field boundary.');
+      } else if (res.error) {
+        showToast('error', 'Reset Cut Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleImportPlantingFields = useCallback(
+    async (items) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, fields: [], error: 'Read-only account.' };
+      }
+      const res = await createPlantingFieldsBatch(activeProjectId, items);
+      if (res.ok && res.fields?.length > 0) {
+        res.fields.forEach((f) => markPlantingLocalWrite(f.id, f.updatedAt));
+        setPlantingFields((prev) => [...res.fields, ...prev]);
+        showToast(
+          'success',
+          'Planting Fields Registered',
+          `Saved ${res.fields.length} imported field${res.fields.length === 1 ? '' : 's'}.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Import Save Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleExportPlantingCsv = useCallback(() => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
+    if (!evaluatedPlantingFields.length) {
+      showToast('warning', 'Nothing to Export', 'Add at least one planting field first.');
+      return;
+    }
+    const escapeCsv = (val) => {
+      const s = String(val ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Planter',
+      'Hacienda',
+      'Barangay',
+      'City',
+      'Area (ha)',
+      'Variety',
+      'Planting Date',
+      'Age (months)',
+      'Expected Harvest',
+      'Latitude',
+      'Longitude',
+      'Notes',
+    ];
+    const rows = evaluatedPlantingFields.map((f) =>
+      [
+        f.planterName || '',
+        f.hacienda || '',
+        f.barangay || '',
+        f.city || '',
+        Number(f.areaHa || 0).toFixed(2),
+        f.variety || '',
+        f.plantingDate || '',
+        f.ageMonths ?? '',
+        f.expectedHarvestDate || '',
+        Number.isFinite(f.latitude) ? f.latitude.toFixed(6) : '',
+        Number.isFinite(f.longitude) ? f.longitude.toFixed(6) : '',
+        f.notes || '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const csv = [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const slug =
+      String(activePlantingProject?.name || 'planting-project')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'planting-project';
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-planting-fields-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(
+      'success',
+      'Planting CSV Exported',
+      `Exported ${evaluatedPlantingFields.length} planting field${evaluatedPlantingFields.length === 1 ? '' : 's'}.`
+    );
+  }, [isReadOnly, notifyReadOnly, evaluatedPlantingFields, activePlantingProject?.name, showToast]);
+
+  const plantingDue30Count = useMemo(
+    () =>
+      evaluatedPlantingFields.filter(
+        (f) => f.daysToExpectedHarvest != null && f.daysToExpectedHarvest <= 30
+      ).length,
+    [evaluatedPlantingFields]
   );
 
   const handleQuickScheduleCut = useCallback(
@@ -1347,7 +1651,7 @@ export default function App({ session, user, isReadOnly = false }) {
     const senderKey =
       typeof senderOrLot === 'string'
         ? senderOrLot
-        : senderOrLot?.planter || '';
+        : senderOrLot?.planter || senderOrLot?.planterName || '';
     drivePhotosModalRef.current?.open(senderKey);
   }, []);
 
@@ -1911,19 +2215,57 @@ export default function App({ session, user, isReadOnly = false }) {
     return handleUpdateLotDetails(lotId, { ...existing, ...updates, coordinates: existing.coordinates });
   };
 
-  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage) => {
+  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage, deliveries) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
 
     // Dispatch writes replace the JSON, so keep tracker records across schedule and log edits.
-    const currentLot = rawLots.find((lot) => lot.id === lotId);
+    const currentLot = rawLotsRef.current.find((lot) => lot.id === lotId);
+    let importedCount = 0;
+    let pendingParcelWrite;
+    if (deliveries) {
+      if (!currentLot) return { ok: false, error: 'This parcel is no longer available.' };
+      pendingParcelWrite = getPendingOperations().find((operation) => operation.lotId === lotId);
+      if (currentLot.pendingSync && !pendingParcelWrite) {
+        return { ok: false, error: 'This parcel is saving another change. Try again when it finishes.' };
+      }
+      const existingEntries = getLotHarvestEntries(currentLot);
+      const existingIds = new Set(existingEntries.map(({ id }) => id));
+      const today = getHarvestDay();
+      const newEntries = deliveries.filter((entry) => {
+        if (existingIds.has(entry.id) || entry.date > today) return false;
+        existingIds.add(entry.id);
+        return true;
+      });
+      importedCount = newEntries.length;
+      if (!importedCount) return { ok: true, importedCount };
+      const harvestEntries = [...existingEntries, ...newEntries];
+      if (harvestEntries.length > 1000) {
+        return { ok: false, error: 'This parcel’s harvest log can hold up to 1,000 entries.' };
+      }
+      incomingDispatch = { scheduledDate: currentLot.plannedHarvestDate ?? null, ...currentLot.dispatch, harvestEntries };
+      harvestLogMessage = `Imported ${importedCount} mill ${importedCount === 1 ? 'delivery' : 'deliveries'}.`;
+    }
     const dispatchData = {
       ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
       ...(currentLot?.dispatch?.harvestActivity?.length ? { harvestActivity: currentLot.dispatch.harvestActivity } : {}),
       ...incomingDispatch,
     };
+
+    // Check the parcel version before applying an import locally so a stale scan cannot replace newer entries.
+    let importResult;
+    if (deliveries) {
+      markLocalWrite(lotId);
+      importResult = pendingParcelWrite
+        ? { ok: false, error: 'This parcel has changes waiting to sync' }
+        : await updateLotDispatch(lotId, dispatchData, { expectedVersion: currentLot.rowVersion });
+      if (importResult.code === 'LOT_CONFLICT') {
+        await syncLots();
+        return { ok: false, error: 'This parcel changed while saving. Review the deliveries and try again.' };
+      }
+    }
 
     setRawLots((prev) =>
       prev.map((lot) =>
@@ -1947,7 +2289,7 @@ export default function App({ session, user, isReadOnly = false }) {
     );
 
     markLocalWrite(lotId);
-    const res = await updateLotDispatch(lotId, dispatchData);
+    const res = importResult ?? await updateLotDispatch(lotId, dispatchData);
     if (!res.ok) {
       const nextQueue = enqueuePendingOperation({
         type: 'UPDATE_DISPATCH',
@@ -1961,7 +2303,7 @@ export default function App({ session, user, isReadOnly = false }) {
         `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Pending (${lotId})`,
         `${res.error}. Queued for automatic retry.`
       );
-      return res;
+      return deliveries ? { ...res, importedCount, queued: true } : res;
     }
 
     markLocalWrite(lotId, res.data?.row_version);
@@ -1977,7 +2319,7 @@ export default function App({ session, user, isReadOnly = false }) {
         ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
         : `${lotId} harvest date cleared.`)
     );
-    return res;
+    return deliveries ? { ...res, importedCount } : res;
   };
 
   const handleBulkScheduleHarvest = async (
@@ -2068,6 +2410,8 @@ export default function App({ session, user, isReadOnly = false }) {
         liveStatus={isPlantingProjectActive ? plantingRealtime.status : liveStatus}
         onRetryLive={isPlantingProjectActive ? plantingRealtime.retry : handleRetryLive}
         onExport={handleExport}
+        onExportPlanting={handleExportPlantingCsv}
+        plantingDue30Count={plantingDue30Count}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
         viewMode={viewMode}
@@ -2130,6 +2474,20 @@ export default function App({ session, user, isReadOnly = false }) {
               onRetry={reloadPlantingFields}
               onDraftChange={handlePlantingDraftChange}
               onStartRegisterField={handleStartRegisterPlantingField}
+              onUpdateField={handleUpdatePlantingField}
+              onDeleteField={handleDeletePlantingField}
+              onMergeFields={handleMergePlantingFields}
+              onUnmergeField={handleUnmergePlantingField}
+              onSplitField={handleSplitPlantingField}
+              onApplyFieldCut={handleApplyPlantingFieldCut}
+              onResetFieldCut={handleResetPlantingFieldCut}
+              onImportFields={handleImportPlantingFields}
+              onEditField={handleStartEditPlantingField}
+              drivePhotos={drivePhotos}
+              onOpenDrivePhotos={handleOpenDrivePhotos}
+              locateFieldRequest={locatePlantingField}
+              confirmAction={confirmProjectAction}
+              showToast={showToast}
               mapViewGetterRef={plantingMapViewGetterRef}
             />
           </MapLoadBoundary>
@@ -2141,10 +2499,17 @@ export default function App({ session, user, isReadOnly = false }) {
           project={activePlantingProject}
           fields={evaluatedPlantingFields}
           viewMode={viewMode}
+          isReadOnly={isReadOnly}
+          user={user}
           isLoading={isLoadingPlantingFields}
           loadError={plantingFieldsError}
           onRetry={reloadPlantingFields}
           onOpenMap={() => handleViewModeChange('map')}
+          onLocateField={handleLocatePlantingField}
+          onEditField={handleStartEditPlantingField}
+          onDeleteField={handleDeletePlantingFieldWithConfirm}
+          drivePhotos={drivePhotos}
+          onOpenDrivePhotos={handleOpenDrivePhotos}
         />
       )}
 
@@ -2492,15 +2857,29 @@ export default function App({ session, user, isReadOnly = false }) {
 
       {!isReadOnly && isPlantingProjectActive && (
         <PlantingFieldRegisterDialog
-          isOpen={pendingPlantingPolygon?.projectId === activeProjectId}
+          isOpen={
+            pendingPlantingPolygon?.projectId === activeProjectId ||
+            Boolean(editingPlantingField)
+          }
           isReadOnly={isReadOnly}
           projectName={activePlantingProject?.name || ''}
+          initialField={editingPlantingField}
           drawnCoordinates={pendingPlantingPolygon?.coordinates || null}
           drawnAreaHa={pendingPlantingPolygon?.areaHa ?? null}
           planterSuggestions={harvestPlanterSuggestions}
           varietySuggestions={projectVarietySuggestions}
-          onCancel={() => setPendingPlantingPolygon(null)}
-          onSave={handleCreatePlantingField}
+          onCancel={() => {
+            setPendingPlantingPolygon(null);
+            setEditingPlantingField(null);
+          }}
+          onSave={async (payload) => {
+            if (editingPlantingField?.id) {
+              const res = await handleUpdatePlantingField(editingPlantingField.id, payload);
+              if (res?.ok) setEditingPlantingField(null);
+              return res;
+            }
+            return handleCreatePlantingField(payload);
+          }}
         />
       )}
 
