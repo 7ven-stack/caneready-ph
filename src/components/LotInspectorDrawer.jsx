@@ -31,6 +31,8 @@ import {
   getHarvestPlanSummary,
   getHarvestDay,
   getHarvestTracker,
+  summarizeLoggedHarvest,
+  deriveEntryFromRunningTotal,
 } from '../utils/caneCalculations';
 import { getStatusColors } from '../utils/statusColors.js';
 import { hasLotCuts, MILLING_DESTINATIONS } from '../services/lotService';
@@ -38,6 +40,7 @@ import HarvestDatePicker from './HarvestDatePicker.jsx';
 import HarvestOngoingCard from './HarvestOngoingCard.jsx';
 import LotHeaderBadges from './LotHeaderBadges.jsx';
 import MillTicketScanner from './MillTicketScanner.jsx';
+import HarvestRunningTotalPreview from './HarvestRunningTotalPreview.jsx';
 import LotDrawerHeader from './lotDrawer/LotDrawerHeader.jsx';
 import LotHarvestCard from './lotDrawer/LotHarvestCard.jsx';
 import LotInfoSections from './lotDrawer/LotInfoSections.jsx';
@@ -52,6 +55,9 @@ const LOCATION_INPUT = INPUT_CLASS + ' disabled:cursor-not-allowed disabled:bg-s
 const BTN_BASE =
   'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40';
 const BTN_PRIMARY = BTN_BASE + ' bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm';
+const EMPTY_TOTAL_FORM = { totalTons: '', totalHa: '', overallLkgTc: '', manualLkgTc: '', scannedTons: false, scannedRate: false };
+const ENTRY_MODE_CLASS =
+  'min-h-10 flex-1 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60';
 const BTN_SECONDARY =
   BTN_BASE +
   ' bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700';
@@ -305,6 +311,12 @@ export default function LotInspectorDrawer({
     millRates: [''],
     notes: '',
   });
+  // 'single' = This harvest (original behavior); 'total' = Running total from report.
+  const [entryMode, setEntryMode] = useState('single');
+  const [totalForm, setTotalForm] = useState(EMPTY_TOTAL_FORM);
+  const [isSavingCut, setIsSavingCut] = useState(false);
+  const savingCutRef = useRef(false);
+  const savingLoggedRef = useRef(null);
 
   const [editForm, setEditForm] = useState({
     planter: '',
@@ -482,6 +494,26 @@ export default function LotInspectorDrawer({
   const parsedTons = parseOptionalNumber(cutForm.tonsNetCane);
   const tonsInput = parsedTons > 1e8 ? null : parsedTons;
   const production = calculateHarvestEntryProduction(tonsInput, validCutArea, cutForm.millRates);
+  const isTotalMode = entryMode === 'total';
+  // While a save is pending, App applies the new entry optimistically; keep the pre-save
+  // snapshot so the preview does not flip to "total not above logged" mid-save.
+  const loggedSummary = isSavingCut && savingLoggedRef.current ? savingLoggedRef.current : summarizeLoggedHarvest(entries);
+  const totalDerived = deriveEntryFromRunningTotal({
+    reported: { totalTons: totalForm.totalTons, totalHa: totalForm.totalHa, overallLkgTc: totalForm.overallLkgTc },
+    logged: loggedSummary,
+    remainingHa,
+  });
+  const totalHaText = totalForm.totalHa.trim();
+  const totalOverallText = totalForm.overallLkgTc.trim();
+  const totalInputErrors = [];
+  if (totalHaText !== '' && parseOptionalNumber(totalHaText) === null) totalInputErrors.push('Enter total hectares as a non-negative number, or leave it blank.');
+  if (totalHaText !== '' && totalAreaHa > 0 && !canLogArea && totalDerived.newHa > 0) totalInputErrors.push('No area remains on this lot. Leave total hectares blank.');
+  if (totalOverallText !== '' && parseOptionalNumber(totalOverallText) === null) totalInputErrors.push('Enter the overall LKG/TC as a non-negative number, or leave it blank.');
+  const totalTonsBlocked = totalDerived.errors.some((error) => error.code === 'MISSING_TOTAL_TONS' || error.code === 'TONS_NOT_ABOVE_LOGGED');
+  const showManualLkgTc = !totalDerived.canDeriveLkgTc && !totalTonsBlocked;
+  const manualLkgTc = parseOptionalNumber(totalForm.manualLkgTc);
+  const manualLkgTcInvalid = showManualLkgTc && totalForm.manualLkgTc.trim() !== '' && manualLkgTc === null;
+  const totalHasErrors = totalDerived.errors.length > 0 || totalInputErrors.length > 0 || manualLkgTcInvalid;
   const tracker = renderedLot.harvestTracker ?? getHarvestTracker(renderedLot);
   const ongoing = tracker.state === 'ongoing';
   const HarvestPlanCard = ongoing ? HarvestOngoingCard : 'section';
@@ -512,8 +544,8 @@ export default function LotInspectorDrawer({
   };
 
   const persistHarvestEntries = (nextEntries, message, extra = {}) => {
-    if (isReadOnly) return;
-    onSaveDispatch(renderedLot.id, {
+    if (isReadOnly) return undefined;
+    return onSaveDispatch(renderedLot.id, {
       scheduledDate: renderedLot.plannedHarvestDate || null,
       precision: renderedLot.harvestPrecision || 'exact',
       week: renderedLot.harvestWeek || null,
@@ -536,11 +568,27 @@ export default function LotInspectorDrawer({
       millRates: [''],
       notes: '',
     });
+    setEntryMode('single');
+    setTotalForm(EMPTY_TOTAL_FORM);
     setCutFormError('');
     setIsCutFormOpen(true);
   };
 
   const applyScannedTicket = ({ netTons, lkgTc }) => {
+    if (isTotalMode) {
+      // Total mode: the ticket's figures are the report's running totals.
+      setTotalForm((current) => {
+        const applyTons = netTons !== null && current.totalTons === totalForm.totalTons;
+        const applyRate = lkgTc !== null && current.overallLkgTc === totalForm.overallLkgTc;
+        return {
+          ...current,
+          ...(applyTons ? { totalTons: String(netTons), scannedTons: true } : {}),
+          ...(applyRate ? { overallLkgTc: String(lkgTc), scannedRate: true } : {}),
+        };
+      });
+      setCutFormError('');
+      return;
+    }
     setCutForm((current) => {
       const applyTons = netTons !== null && current.tonsNetCane === cutForm.tonsNetCane;
       const applyRate = lkgTc !== null && current.millRates === cutForm.millRates;
@@ -556,6 +604,11 @@ export default function LotInspectorDrawer({
   const handleAddHarvestCut = (event) => {
     event.preventDefault();
     if (isReadOnly) return;
+    if (savingCutRef.current) return; // Prevent double submit while a save is pending.
+    if (isTotalMode) {
+      handleAddRunningTotal();
+      return;
+    }
 
     if (canLogArea && cutForm.areaHa !== '' && !hasCutArea) {
       setCutFormError('Enter a positive cut area within the remaining hectares.');
@@ -587,18 +640,72 @@ export default function LotInspectorDrawer({
       notes: cutForm.notes.trim(),
     };
 
+    commitHarvestEntry(newEntry);
+  };
+
+  const handleAddRunningTotal = () => {
+    if (totalHasErrors) {
+      setCutFormError(totalInputErrors[0] || 'Fix the highlighted report figures before saving.');
+      return;
+    }
+    const lkgTc = totalDerived.canDeriveLkgTc ? totalDerived.newLkgTc : manualLkgTc;
+    const newEntry = {
+      id: `cut-${Date.now()}`,
+      date: cutForm.date,
+      recordedAt: new Date().toISOString(),
+      areaHa: totalDerived.newHa > 0 ? totalDerived.newHa : null, // Never store 0 ha.
+      tonsNetCane: totalDerived.newTons,
+      lkgTc,
+      notes: cutForm.notes.trim(),
+      source: 'inspector_total',
+      rawReported: {
+        totalTons: parseOptionalNumber(totalForm.totalTons),
+        totalHa: parseOptionalNumber(totalForm.totalHa),
+        overallLkgTc: parseOptionalNumber(totalForm.overallLkgTc),
+      },
+    };
+    commitHarvestEntry(newEntry);
+  };
+
+  // Shared save path for both modes. Closes the form exactly as before when the save
+  // handler is synchronous; waits (with a saving state) when it returns a promise.
+  const commitHarvestEntry = (newEntry) => {
     const nextEntries = [...entries, newEntry];
     const nextCutHa = nextEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
     const completesLot = totalAreaHa > 0 && nextCutHa >= totalAreaHa - 0.005;
+    const finishSave = () => {
+      setSelectedReportDate(newEntry.date);
+      setIsCutFormOpen(false);
+      setTotalForm(EMPTY_TOTAL_FORM);
+    };
 
-    setSelectedReportDate(newEntry.date);
-    setIsCutFormOpen(false);
-    persistHarvestEntries(
+    savingCutRef.current = true;
+    savingLoggedRef.current = loggedSummary;
+    const result = persistHarvestEntries(
       nextEntries,
-      hasCutArea
+      newEntry.areaHa !== null
         ? `Logged ${newEntry.areaHa.toFixed(2)} ha harvest cut.${completesLot ? ' Lot is now fully harvested.' : ''}`
         : 'Production entry saved.'
     );
+    if (!result || typeof result.then !== 'function') {
+      savingCutRef.current = false;
+      savingLoggedRef.current = null;
+      finishSave();
+      return;
+    }
+
+    setIsSavingCut(true);
+    setCutFormError('');
+    result
+      .then(
+        () => finishSave(),
+        (error) => setCutFormError(`Couldn't save this entry${error?.message ? ` (${error.message})` : ''}. Your inputs are kept; try again.`)
+      )
+      .finally(() => {
+        savingCutRef.current = false;
+        savingLoggedRef.current = null;
+        setIsSavingCut(false);
+      });
   };
 
   const handleRemoveHarvestCut = (entryId) => {
@@ -996,8 +1103,30 @@ export default function LotInspectorDrawer({
                 >
                   <div className="space-y-1">
                     <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">Log harvest entry</h4>
+                    <div
+                      role="group"
+                      aria-label="Entry type"
+                      className="flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {[['single', 'This harvest'], ['total', 'Running total from report']].map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={entryMode === mode}
+                          disabled={isSavingCut}
+                          onClick={() => { setEntryMode(mode); setCutFormError(''); }}
+                          className={`${ENTRY_MODE_CLASS} ${entryMode === mode
+                            ? 'bg-white text-emerald-800 shadow-sm dark:bg-slate-700 dark:text-emerald-200'
+                            : 'text-slate-600 hover:bg-white/60 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                     <p id="cut-area-help" className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      If the report has no hectares for this lot, leave the area blank. Cane figures still count toward production without changing harvest progress.
+                      {isTotalMode
+                        ? 'Enter the cumulative figures from the report. Only the difference from what is already logged is saved as this entry. Leave hectares blank if the report has none.'
+                        : 'If the report has no hectares for this lot, leave the area blank. Cane figures still count toward production without changing harvest progress.'}
                     </p>
                   </div>
                   <MillTicketScanner onRead={applyScannedTicket} />
@@ -1019,6 +1148,23 @@ export default function LotInspectorDrawer({
                         Enter the day the cane was harvested.
                       </p>
                     </Field>
+                    {isTotalMode ? (
+                      <Field id="cut-total-ha" label="Total hectares cut so far (optional)">
+                        <input
+                          id="cut-total-ha"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          min="0"
+                          disabled={isSavingCut}
+                          aria-describedby="cut-area-help"
+                          placeholder={`Logged: ${loggedSummary.loggedHa.toFixed(2)} ha`}
+                          value={totalForm.totalHa}
+                          onChange={(e) => setTotalForm((p) => ({ ...p, totalHa: e.target.value }))}
+                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
+                        />
+                      </Field>
+                    ) : (
                     <Field id="cut-area" label="Hectares cut" optional>
                       <input
                         id="cut-area"
@@ -1057,8 +1203,49 @@ export default function LotInspectorDrawer({
                         </div>
                       )}
                     </Field>
+                    )}
                   </div>
 
+                  {isTotalMode && (
+                    <div className="grid gap-2.5 min-[400px]:grid-cols-2">
+                      <Field id="cut-total-tons" label="Total cane net tons so far">
+                        <input
+                          id="cut-total-tons"
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          max={1e8}
+                          required
+                          disabled={isSavingCut}
+                          aria-describedby="cut-total-preview"
+                          placeholder={`Logged: ${formatNumber(loggedSummary.loggedTons, 3)} t`}
+                          value={totalForm.totalTons}
+                          onChange={(e) => setTotalForm((p) => ({ ...p, totalTons: e.target.value, scannedTons: false }))}
+                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
+                        />
+                        {totalForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
+                      </Field>
+                      <Field id="cut-total-lkg" label="Overall LKG/TC from report (optional)">
+                        <input
+                          id="cut-total-lkg"
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          disabled={isSavingCut}
+                          aria-describedby="cut-total-preview"
+                          placeholder="e.g. 1.85"
+                          value={totalForm.overallLkgTc}
+                          onChange={(e) => setTotalForm((p) => ({ ...p, overallLkgTc: e.target.value, scannedRate: false }))}
+                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
+                        />
+                        {totalForm.scannedRate && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
+                      </Field>
+                    </div>
+                  )}
+
+                  {!isTotalMode && (
                   <div className="grid gap-2.5 min-[400px]:grid-cols-2">
                     <Field id="cut-tons" label="Cane net tons" optional>
                       <input
@@ -1126,8 +1313,32 @@ export default function LotInspectorDrawer({
                       ><Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add another LKG/TC</button>
                     </div>
                   </div>
+                  )}
 
-                  <ProductionSummary {...production} />
+                  {isTotalMode ? (
+                    <>
+                      <HarvestRunningTotalPreview
+                        reported={totalForm}
+                        logged={loggedSummary}
+                        derived={totalDerived}
+                        remainingHa={remainingHa}
+                        showManual={showManualLkgTc}
+                        manualValue={totalForm.manualLkgTc}
+                        manualInvalid={manualLkgTcInvalid}
+                        onManualChange={(e) => setTotalForm((p) => ({ ...p, manualLkgTc: e.target.value }))}
+                        inputClassName={INPUT_CLASS + ' h-10 text-xs tabular-nums aria-invalid:border-rose-500'}
+                      />
+                      {totalInputErrors.length > 0 && (
+                        <ul role="alert" className="space-y-1">
+                          {totalInputErrors.map((message) => (
+                            <li key={message} className="text-xs font-medium text-rose-700 dark:text-rose-300">{message}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <ProductionSummary {...production} />
+                  )}
 
                   <Field id="cut-notes" label="Notes" optional>
                     <input
@@ -1149,20 +1360,27 @@ export default function LotInspectorDrawer({
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
+                      disabled={isSavingCut}
                       onClick={() => setIsCutFormOpen(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                      className="min-h-10 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1"
+                      disabled={isSavingCut || (isTotalMode && totalHasErrors)}
+                      aria-busy={isSavingCut}
+                      className="min-h-10 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-emerald-700"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
-                        {hasCutArea
-                          ? 'Save harvest cut'
-                          : 'Save production entry'}
+                        {isSavingCut
+                          ? 'Saving…'
+                          : isTotalMode
+                            ? 'Save entry from total'
+                            : hasCutArea
+                              ? 'Save harvest cut'
+                              : 'Save production entry'}
                       </span>
                     </button>
                   </div>
