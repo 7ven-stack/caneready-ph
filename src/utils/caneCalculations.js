@@ -129,6 +129,15 @@ export function normalizeHarvestEntries(raw) {
         Array.isArray(item.coordinates) && item.coordinates.length >= 3
           ? item.coordinates
           : null;
+      const report = item.rawReported;
+      const rawReported = {};
+      if (report && typeof report === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(report))) {
+        for (const key of ['totalTons', 'totalHa', 'overallLkgTc']) {
+          if (!Object.hasOwn(report, key)) continue;
+          const value = report[key];
+          if (value === null || Number.isFinite(value)) rawReported[key] = value;
+        }
+      }
       return {
         id: String(item.id || ('cut-' + idx + '-' + (item.date || 'log'))),
         date: String(item.date || getHarvestDay()).slice(0, 10),
@@ -138,7 +147,8 @@ export function normalizeHarvestEntries(raw) {
         notes: String(item.notes || '').trim(),
         coordinates,
         ...(isHarvestTimestamp(item.recordedAt) ? { recordedAt: item.recordedAt } : {}),
-        ...(['weighbridge', 'gps'].includes(item.source) ? { source: item.source } : {}),
+        ...(['weighbridge', 'gps', 'inspector_total'].includes(item.source) ? { source: item.source } : {}),
+        ...(Object.keys(rawReported).length ? { rawReported } : {}),
       };
     })
     .filter(Boolean);

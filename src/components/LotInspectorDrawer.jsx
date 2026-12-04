@@ -68,6 +68,7 @@ function HarvestTrackerBanner({ tracker, today, reportDate, hasDailyEntries, onO
   const sources = {
     entry: 'a manual harvest entry', schedule: 'the scheduled date',
     weighbridge: 'weighbridge data', gps: 'GPS activity',
+    inspector_total: 'an inspector report',
   };
   const started = tracker.startedDate === today ? 'today' : formatDate(tracker.startedDate);
   const recorded = tracker.recordedAt ? new Date(tracker.recordedAt) : null;

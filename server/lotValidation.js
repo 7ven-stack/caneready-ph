@@ -37,9 +37,13 @@ function parseShape(value, fields, required) {
 
 export const validLotId = string(32, true);
 const contactFields = { contactNumber: string(80), association: string(160), barangay: string(160), city: string(160) };
+const rawReported = (value) => validShape(value, {
+  totalTons: measure, totalHa: measure, overallLkgTc: measure,
+}) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const entries = list((value) => validShape(value, {
   id: string(120, true), date, areaHa: nullable(area), tonsNetCane: measure, lkgTc: measure,
-  notes: string(4000), coordinates: nullable(ring), recordedAt: timestamp, source: harvestSource,
+  notes: string(4000), coordinates: nullable(ring), recordedAt: timestamp,
+  source: (value) => harvestSource(value) || value === 'inspector_total', rawReported,
 }, ['id', 'date', 'areaHa']) && (value.areaHa != null || value.tonsNetCane != null || value.lkgTc != null), 1000);
 const multiCoordinates = nullable(list(ring, 100));
 const harvestOngoing = nullable((value) => validShape(value, {
