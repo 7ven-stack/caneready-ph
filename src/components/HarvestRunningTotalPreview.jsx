@@ -1,4 +1,5 @@
 import React from 'react';
+import { AlertCircle } from 'lucide-react';
 
 // Display-only preview for "Running total from report" mode. All math comes from
 // deriveEntryFromRunningTotal / summarizeLoggedHarvest in caneCalculations.js.
@@ -39,6 +40,8 @@ export default function HarvestRunningTotalPreview({
   logged,
   derived,
   remainingHa,
+  extraErrors = [],
+  disabled = false,
   showManual,
   manualValue,
   manualInvalid,
@@ -48,100 +51,136 @@ export default function HarvestRunningTotalPreview({
   const totalTons = toNumber(reported.totalTons);
   const totalHa = toNumber(reported.totalHa);
   const overallLkgTc = toNumber(reported.overallLkgTc);
+  const manualLkgNum = toNumber(manualValue);
   const { newTons, newHa, newLkgTc, canDeriveLkgTc, errors } = derived;
   const awaitingTons = String(reported.totalTons ?? '').trim() === '';
   const visibleErrors = errors.filter((error) => !(awaitingTons && error.code === 'MISSING_TOTAL_TONS'));
   const hasNewTons = newTons !== null && newTons > 0;
   const context = { totalTons, totalHa, logged, newHa, remainingHa };
 
+  const errorItems = [
+    ...visibleErrors.map((error) => ({ key: error.code, text: describeError(error, context) })),
+    ...extraErrors.map((text) => ({ key: text, text })),
+  ];
+  const hasErrors = errorItems.length > 0;
+
   let manualReason = null;
-  if (overallLkgTc === null) manualReason = 'No overall LKG/TC was entered from the report.';
+  if (overallLkgTc === null) manualReason = 'Overall LKG/TC left blank.';
   else if (!logged.lkgTcIsClean || (logged.loggedTons > 0 && logged.loggedLkgTc === null)) {
-    manualReason = "Some entries already logged have no LKG/TC, so the overall value can't be split.";
+    manualReason = 'Prior entries are missing LKG/TC.';
   } else if (newTons !== null && newTons <= 0.001) {
-    manualReason = 'The added tonnage is too small to derive a reliable value.';
+    manualReason = 'Added tons too small to derive.';
   }
+
+  const cardToneClass = hasErrors
+    ? 'border-rose-200 bg-rose-50/90 dark:border-rose-900/70 dark:bg-rose-950/40'
+    : hasNewTons
+      ? 'border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/80 dark:bg-emerald-950/40'
+      : 'border-slate-200 bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/60';
+
+  const headingToneClass = hasErrors
+    ? 'text-rose-900 dark:text-rose-200'
+    : hasNewTons
+      ? 'text-emerald-900 dark:text-emerald-200'
+      : 'text-slate-700 dark:text-slate-300';
 
   return (
     <section
       id="cut-total-preview"
       aria-label="Running total preview"
-      className="rounded-lg border border-emerald-100 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-950/40"
+      className={`min-h-[88px] rounded-xl border p-3.5 transition-colors ${cardToneClass}`}
     >
-      <h4 className="text-sm font-bold text-emerald-950 dark:text-emerald-100">This entry</h4>
-      <p aria-live="polite" className="mt-1 text-xs leading-relaxed tabular-nums text-emerald-900 dark:text-emerald-200">
-        Already logged: {formatTons(logged.loggedTons)} t
-        {totalTons !== null && <> · Report total: {formatTons(totalTons)} t</>}
-        {hasNewTons && (
-          <>
-            {' '}→ <strong className="font-bold text-emerald-950 dark:text-white">This entry adds {formatTons(newTons)} t</strong>
-          </>
+      <div className="flex items-center gap-1.5">
+        {hasErrors && (
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
         )}
-      </p>
+        <h4 className={`text-xs font-bold tracking-wide ${headingToneClass}`}>This entry</h4>
+      </div>
 
-      {awaitingTons && (
-        <p className="mt-1 text-xs text-emerald-900 dark:text-emerald-200">
-          Enter the report&apos;s total cane net tons to see what this entry adds.
-        </p>
-      )}
-
-      {hasNewTons && (
-        <dl className="mt-2 grid grid-cols-2 gap-2">
-          <div className="min-w-0">
-            <dt className="text-xs text-emerald-900 dark:text-emerald-200">Hectares this entry</dt>
-            <dd className="mt-1 text-sm font-bold tabular-nums text-emerald-950 dark:text-white">
-              {newHa !== null ? `${formatHa(newHa)} ha` : totalHa === null ? 'Not recorded' : 'No new hectares'}
-            </dd>
-          </div>
-          <div className="min-w-0 border-l border-emerald-200 pl-2 dark:border-emerald-800">
-            <dt className="text-xs text-emerald-900 dark:text-emerald-200">LKG/TC this entry</dt>
-            <dd className="mt-1 text-sm font-bold tabular-nums text-emerald-950 dark:text-white">
-              {canDeriveLkgTc && newLkgTc !== null ? formatLkgTc(newLkgTc) : showManual ? 'Enter below' : '—'}
-            </dd>
-          </div>
-        </dl>
-      )}
-
-      {visibleErrors.length > 0 && (
-        <ul role="alert" className="mt-2 space-y-1">
-          {visibleErrors.map((error) => (
-            <li key={error.code} className="text-xs font-medium text-rose-700 dark:text-rose-300">
-              {describeError(error, context)}
+      {hasErrors ? (
+        <ul role="alert" className="mt-2 space-y-1.5">
+          {errorItems.map((item) => (
+            <li key={item.key} className="text-xs font-medium leading-relaxed text-rose-800 dark:text-rose-200">
+              {item.text}
             </li>
           ))}
         </ul>
+      ) : hasNewTons ? (
+        <>
+          <div aria-live="polite" className="mt-1.5">
+            <p className="text-2xl font-bold leading-tight tracking-tight tabular-nums text-emerald-950 dark:text-emerald-50">
+              +{formatTons(newTons)} t
+            </p>
+            <p className="mt-0.5 text-xs tabular-nums text-emerald-800 dark:text-emerald-300">
+              Report {formatTons(totalTons)} t - already logged {formatTons(logged.loggedTons)} t
+            </p>
+          </div>
+
+          <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-emerald-200/80 pt-2.5 dark:border-emerald-800/80">
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Hectares</dt>
+              <dd className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-950 dark:text-emerald-50">
+                {newHa !== null && newHa > 0 ? (
+                  `+${formatHa(newHa)} ha`
+                ) : (
+                  <span className="font-normal text-emerald-800/80 dark:text-emerald-300/80">no hectares</span>
+                )}
+              </dd>
+            </div>
+            <div className="min-w-0 border-l border-emerald-200/80 pl-3 dark:border-emerald-800/80">
+              <dt className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">LKG/TC</dt>
+              <dd className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-950 dark:text-emerald-50">
+                {canDeriveLkgTc && newLkgTc !== null ? (
+                  formatLkgTc(newLkgTc)
+                ) : manualInvalid ? (
+                  <span className="font-normal text-rose-700 dark:text-rose-300">Check below</span>
+                ) : manualLkgNum !== null ? (
+                  formatLkgTc(manualLkgNum)
+                ) : (
+                  <span className="font-normal text-amber-800 dark:text-amber-300">Enter below</span>
+                )}
+              </dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <p aria-live="polite" className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          Enter the report&apos;s total tons to see this entry.
+        </p>
       )}
 
       {showManual && (
-        <div className="mt-3 border-t border-emerald-200 pt-3 dark:border-emerald-800">
-          <p id="cut-manual-lkg-help" className="text-xs font-semibold text-amber-800 dark:text-amber-200">
-            Can&apos;t derive LKG/TC, enter this harvest&apos;s value manually.
-          </p>
-          {manualReason && (
-            <p className="mt-0.5 text-[11px] text-emerald-900 dark:text-emerald-200">{manualReason}</p>
-          )}
+        <div className="mt-3 rounded-lg border border-amber-200/90 bg-amber-50/70 p-2.5 dark:border-amber-800/70 dark:bg-amber-950/30">
           <label
             htmlFor="cut-manual-lkg"
-            className="mt-2 mb-1.5 flex items-baseline justify-between text-xs font-semibold text-slate-700 dark:text-slate-300"
+            className="flex flex-wrap items-baseline gap-x-1 text-xs font-semibold text-amber-950 dark:text-amber-100"
           >
-            <span>This harvest&apos;s LKG/TC</span>
-            <span className="font-normal text-slate-500 dark:text-slate-400">Optional</span>
+            <span>Enter this harvest&apos;s LKG/TC</span>
+            <span className="font-normal text-amber-800/80 dark:text-amber-300/80">(optional)</span>
           </label>
+          {manualReason && (
+            <p id="cut-manual-lkg-help" className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">
+              {manualReason}
+            </p>
+          )}
           <input
             id="cut-manual-lkg"
             type="number"
             inputMode="decimal"
             step="any"
             min="0"
+            disabled={disabled}
             placeholder="e.g. 1.85"
             value={manualValue}
             onChange={onManualChange}
             aria-invalid={manualInvalid}
-            aria-describedby={manualInvalid ? 'cut-manual-lkg-help cut-manual-lkg-error' : 'cut-manual-lkg-help'}
-            className={inputClassName}
+            aria-describedby={manualInvalid
+              ? (manualReason ? 'cut-manual-lkg-help cut-manual-lkg-error' : 'cut-manual-lkg-error')
+              : (manualReason ? 'cut-manual-lkg-help' : undefined)}
+            className={`mt-2 ${inputClassName}`}
           />
           {manualInvalid && (
-            <p id="cut-manual-lkg-error" className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-300">
+            <p id="cut-manual-lkg-error" className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300">
               Enter a non-negative number such as 1.85.
             </p>
           )}
@@ -150,4 +189,3 @@ export default function HarvestRunningTotalPreview({
     </section>
   );
 }
-

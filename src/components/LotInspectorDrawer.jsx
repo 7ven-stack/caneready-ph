@@ -57,7 +57,11 @@ const BTN_BASE =
 const BTN_PRIMARY = BTN_BASE + ' bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm';
 const EMPTY_TOTAL_FORM = { totalTons: '', totalHa: '', overallLkgTc: '', manualLkgTc: '', scannedTons: false, scannedRate: false };
 const ENTRY_MODE_CLASS =
-  'min-h-10 flex-1 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60';
+  'min-h-[44px] flex-1 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60';
+const TOTAL_INPUT_BASE =
+  'w-full px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/30 dark:focus:border-emerald-400 dark:focus:ring-emerald-400/30 transition-shadow disabled:cursor-not-allowed disabled:opacity-60';
+const TOTAL_AREA_CHIP_CLASS =
+  'inline-flex min-h-[44px] items-center rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:disabled:hover:bg-transparent';
 const BTN_SECONDARY =
   BTN_BASE +
   ' bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700';
@@ -317,6 +321,7 @@ export default function LotInspectorDrawer({
   const [isSavingCut, setIsSavingCut] = useState(false);
   const savingCutRef = useRef(false);
   const savingLoggedRef = useRef(null);
+  const totalTonsInputRef = useRef(null);
 
   const [editForm, setEditForm] = useState({
     planter: '',
@@ -347,6 +352,12 @@ export default function LotInspectorDrawer({
   const lotId = lot?.id;
 
   useEffect(() => setSelectedReportDate(''), [lotId]);
+
+  useEffect(() => {
+    if (isCutFormOpen && entryMode === 'total') {
+      totalTonsInputRef.current?.focus();
+    }
+  }, [isCutFormOpen, entryMode]);
 
   useEffect(() => {
     if (lot) {
@@ -514,6 +525,12 @@ export default function LotInspectorDrawer({
   const manualLkgTc = parseOptionalNumber(totalForm.manualLkgTc);
   const manualLkgTcInvalid = showManualLkgTc && totalForm.manualLkgTc.trim() !== '' && manualLkgTc === null;
   const totalHasErrors = totalDerived.errors.length > 0 || totalInputErrors.length > 0 || manualLkgTcInvalid;
+  const wholeLotTotalHa = Number(totalAreaHa.toFixed(2));
+  const halfRemainingTotalHa = Number((loggedSummary.loggedHa + remainingHa / 2).toFixed(2));
+  const noLotAreaOrRemaining = totalAreaHa <= 0 || remainingHa <= 0;
+  const totalAreaChipsDisabled = isSavingCut || noLotAreaOrRemaining;
+  const showWholeLotChip = noLotAreaOrRemaining || wholeLotTotalHa > loggedSummary.loggedHa;
+  const showHalfRemainingChip = noLotAreaOrRemaining || halfRemainingTotalHa > loggedSummary.loggedHa;
   const tracker = renderedLot.harvestTracker ?? getHarvestTracker(renderedLot);
   const ongoing = tracker.state === 'ongoing';
   const HarvestPlanCard = ongoing ? HarvestOngoingCard : 'section';
@@ -1099,9 +1116,11 @@ export default function LotInspectorDrawer({
                 <form
                   onSubmit={handleAddHarvestCut}
                   onChange={() => cutFormError && setCutFormError('')}
-                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-700 dark:bg-slate-800/40"
+                  className={isTotalMode
+                    ? 'space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-700 dark:bg-slate-800/40'
+                    : 'space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-700 dark:bg-slate-800/40'}
                 >
-                  <div className="space-y-1">
+                  <div className={isTotalMode ? 'space-y-2' : 'space-y-1'}>
                     <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">Log harvest entry</h4>
                     <div
                       role="group"
@@ -1125,91 +1144,23 @@ export default function LotInspectorDrawer({
                     </div>
                     <p id="cut-area-help" className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       {isTotalMode
-                        ? 'Enter the cumulative figures from the report. Only the difference from what is already logged is saved as this entry. Leave hectares blank if the report has none.'
+                        ? "Enter the report's cumulative totals. Only the difference is saved."
                         : 'If the report has no hectares for this lot, leave the area blank. Cane figures still count toward production without changing harvest progress.'}
                     </p>
                   </div>
                   <MillTicketScanner onRead={applyScannedTicket} />
 
-                  <div className="grid gap-2.5 min-[400px]:grid-cols-2">
-                    <Field id="cut-date" label="Harvest date">
-                      <input
-                        id="cut-date"
-                        type="date"
-                        required
-                        max={today}
-                        autoFocus
-                        aria-describedby="cut-date-help"
-                        value={cutForm.date}
-                        onChange={(e) => setCutForm((p) => ({ ...p, date: e.target.value }))}
-                        className={INPUT_CLASS + ' min-w-0 h-10 text-xs'}
-                      />
-                      <p id="cut-date-help" className="mt-1.5 text-xs leading-snug text-slate-600 dark:text-slate-300">
-                        Enter the day the cane was harvested.
-                      </p>
-                    </Field>
-                    {isTotalMode ? (
-                      <Field id="cut-total-ha" label="Total hectares cut so far (optional)">
+                  {isTotalMode ? (
+                    <div className="space-y-3.5">
+                      <div>
+                        <label
+                          htmlFor="cut-total-tons"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          Total cane net tons so far
+                        </label>
                         <input
-                          id="cut-total-ha"
-                          type="number"
-                          inputMode="decimal"
-                          step="0.01"
-                          min="0"
-                          disabled={isSavingCut}
-                          aria-describedby="cut-area-help"
-                          placeholder={`Logged: ${loggedSummary.loggedHa.toFixed(2)} ha`}
-                          value={totalForm.totalHa}
-                          onChange={(e) => setTotalForm((p) => ({ ...p, totalHa: e.target.value }))}
-                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
-                        />
-                      </Field>
-                    ) : (
-                    <Field id="cut-area" label="Hectares cut" optional>
-                      <input
-                        id="cut-area"
-                        type="number"
-                        inputMode="decimal"
-                        step="0.01"
-                        min="0.01"
-                        max={totalAreaHa > 0 ? remainingHa : undefined}
-                        disabled={!canLogArea}
-                        aria-describedby="cut-area-help"
-                        placeholder={canLogArea ? 'If known' : 'No area remaining'}
-                        value={cutForm.areaHa}
-                        onChange={(e) => setCutForm((p) => ({ ...p, areaHa: e.target.value }))}
-                        className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
-                      />
-                      {remainingHa > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {halfRemainingHa > 0 && halfRemainingHa < remainingHa && (
-                            <button
-                              type="button"
-                              aria-label={`Fill half the remaining area, ${halfRemainingHa} hectares`}
-                              onClick={() => setCutForm((p) => ({ ...p, areaHa: String(halfRemainingHa) }))}
-                              className={AREA_PRESET_CLASS}
-                            >
-                              Half · {halfRemainingHa} ha
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            aria-label={`Fill all the remaining area, ${remainingHa} hectares`}
-                            onClick={() => setCutForm((p) => ({ ...p, areaHa: String(remainingHa) }))}
-                            className={AREA_PRESET_CLASS}
-                          >
-                            All · {remainingHa} ha
-                          </button>
-                        </div>
-                      )}
-                    </Field>
-                    )}
-                  </div>
-
-                  {isTotalMode && (
-                    <div className="grid gap-2.5 min-[400px]:grid-cols-2">
-                      <Field id="cut-total-tons" label="Total cane net tons so far">
-                        <input
+                          ref={totalTonsInputRef}
                           id="cut-total-tons"
                           type="number"
                           inputMode="decimal"
@@ -1217,139 +1168,307 @@ export default function LotInspectorDrawer({
                           min="0"
                           max={1e8}
                           required
+                          autoFocus
                           disabled={isSavingCut}
                           aria-describedby="cut-total-preview"
                           placeholder={`Logged: ${formatNumber(loggedSummary.loggedTons, 3)} t`}
                           value={totalForm.totalTons}
                           onChange={(e) => setTotalForm((p) => ({ ...p, totalTons: e.target.value, scannedTons: false }))}
-                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
+                          className={TOTAL_INPUT_BASE + ' h-12 text-base font-semibold tabular-nums'}
                         />
-                        {totalForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
-                      </Field>
-                      <Field id="cut-total-lkg" label="Overall LKG/TC from report (optional)">
-                        <input
-                          id="cut-total-lkg"
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
-                          min="0"
-                          disabled={isSavingCut}
-                          aria-describedby="cut-total-preview"
-                          placeholder="e.g. 1.85"
-                          value={totalForm.overallLkgTc}
-                          onChange={(e) => setTotalForm((p) => ({ ...p, overallLkgTc: e.target.value, scannedRate: false }))}
-                          className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
-                        />
-                        {totalForm.scannedRate && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
-                      </Field>
-                    </div>
-                  )}
+                        {totalForm.scannedTons && (
+                          <p className="mt-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                            Scanned · please verify
+                          </p>
+                        )}
+                      </div>
 
-                  {!isTotalMode && (
-                  <div className="grid gap-2.5 min-[400px]:grid-cols-2">
-                    <Field id="cut-tons" label="Cane net tons" optional>
-                      <input
-                        id="cut-tons"
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        min="0"
-                        max={1e8}
-                        placeholder="e.g. 13.400"
-                        value={cutForm.tonsNetCane}
-                        onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }))}
-                        className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
-                      />
-                      {cutForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
-                    </Field>
-                    <div className="min-w-0 space-y-1.5">
-                      <Field id="cut-lkg-0" label="LKG/TC" optional>
-                        <div className="space-y-1.5">
-                          {cutForm.millRates.map((value, index) => (
-                            <div key={index} className="flex items-center gap-1.5">
-                              <input
-                                id={`cut-lkg-${index}`}
-                                aria-label={index > 0 ? `LKG/TC reading ${index + 1}` : undefined}
-                                aria-describedby={production.invalidRateIndex === index ? 'cut-lkg-help cut-lkg-error' : 'cut-lkg-help'}
-                                aria-invalid={production.invalidRateIndex === index}
-                                autoFocus={index > 0}
-                                type="text"
-                                inputMode={index === 0 ? 'text' : 'decimal'}
-                                maxLength={200}
-                                placeholder={index === 0 ? 'e.g. 1.60, 1.40' : 'e.g. 1.40'}
-                                value={value}
-                                onChange={(event) => {
-                                  const nextValue = event.target.value;
-                                  setCutForm((current) => ({ ...current, scannedRate: false, millRates: current.millRates.map((rate, position) =>
-                                    position === index ? nextValue : rate) }));
-                                }}
-                                className={INPUT_CLASS + ' h-10 min-w-0 text-xs tabular-nums aria-invalid:border-rose-500'}
-                              />
-                              {index > 0 && <button
-                                type="button"
-                                aria-label={`Remove LKG/TC reading ${index + 1}`}
-                                title="Remove reading"
-                                onClick={() => setCutForm((current) => ({ ...current, millRates: current.millRates.filter((_, position) => position !== index) }))}
-                                className={AREA_PRESET_CLASS + ' px-2'}
-                              ><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
-                            </div>
-                          ))}
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:items-start">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="cut-total-lkg"
+                            className="mb-1.5 flex flex-wrap items-baseline gap-x-1 text-xs font-semibold leading-4 text-slate-700 dark:text-slate-300 sm:min-h-[2rem] sm:content-end"
+                          >
+                            <span>Overall LKG/TC from report</span>
+                            <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+                          </label>
+                          <input
+                            id="cut-total-lkg"
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            min="0"
+                            disabled={isSavingCut}
+                            aria-describedby="cut-total-preview"
+                            placeholder="e.g. 1.85"
+                            value={totalForm.overallLkgTc}
+                            onChange={(e) => setTotalForm((p) => ({ ...p, overallLkgTc: e.target.value, scannedRate: false }))}
+                            className={TOTAL_INPUT_BASE + ' h-11 text-sm tabular-nums'}
+                          />
+                          {totalForm.scannedRate && (
+                            <p className="mt-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                              Scanned · please verify
+                            </p>
+                          )}
                         </div>
-                      </Field>
-                      <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
-                      {cutForm.scannedRate && <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
-                      {production.invalidRateIndex >= 0 && (
-                        <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
-                      )}
-                      {production.averageRate !== null && production.rateCount > 1 && (
-                        <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                          Average {formatNumber(production.averageRate, 4)} LKG/TC · {production.rateCount} readings
-                        </p>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCutForm((current) => ({ ...current, millRates: [...current.millRates, ''] }))}
-                        className={AREA_PRESET_CLASS + ' inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-200'}
-                      ><Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add another LKG/TC</button>
-                    </div>
-                  </div>
-                  )}
 
-                  {isTotalMode ? (
-                    <>
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="cut-total-ha"
+                            className="mb-1.5 flex flex-wrap items-baseline gap-x-1 text-xs font-semibold leading-4 text-slate-700 dark:text-slate-300 sm:min-h-[2rem] sm:content-end"
+                          >
+                            <span>Total hectares cut so far</span>
+                            <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+                          </label>
+                          <input
+                            id="cut-total-ha"
+                            type="number"
+                            inputMode="decimal"
+                            step="0.01"
+                            min="0"
+                            disabled={isSavingCut}
+                            aria-describedby="cut-area-help cut-total-preview"
+                            placeholder={`Logged: ${loggedSummary.loggedHa.toFixed(2)} ha`}
+                            value={totalForm.totalHa}
+                            onChange={(e) => setTotalForm((p) => ({ ...p, totalHa: e.target.value }))}
+                            className={TOTAL_INPUT_BASE + ' h-11 text-sm tabular-nums'}
+                          />
+                          {(showWholeLotChip || showHalfRemainingChip) && (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              {showWholeLotChip && (
+                                <button
+                                  type="button"
+                                  disabled={totalAreaChipsDisabled}
+                                  aria-label={totalAreaHa > 0
+                                    ? `Set total hectares cut to whole lot, ${wholeLotTotalHa.toFixed(2)} hectares`
+                                    : 'Whole lot area unavailable'}
+                                  onClick={() => {
+                                    setTotalForm((p) => ({ ...p, totalHa: wholeLotTotalHa.toFixed(2) }));
+                                    setCutFormError('');
+                                  }}
+                                  className={TOTAL_AREA_CHIP_CLASS}
+                                >
+                                  {totalAreaHa > 0 ? `Whole lot · ${wholeLotTotalHa.toFixed(2)} ha` : 'Whole lot'}
+                                </button>
+                              )}
+                              {showHalfRemainingChip && (
+                                <button
+                                  type="button"
+                                  disabled={totalAreaChipsDisabled}
+                                  aria-label={totalAreaHa > 0
+                                    ? `Set total hectares cut to half of remaining, ${halfRemainingTotalHa.toFixed(2)} hectares`
+                                    : 'Half of remaining area unavailable'}
+                                  onClick={() => {
+                                    setTotalForm((p) => ({ ...p, totalHa: halfRemainingTotalHa.toFixed(2) }));
+                                    setCutFormError('');
+                                  }}
+                                  className={TOTAL_AREA_CHIP_CLASS}
+                                >
+                                  {totalAreaHa > 0 ? `Half of remaining · ${halfRemainingTotalHa.toFixed(2)} ha` : 'Half of remaining'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
                       <HarvestRunningTotalPreview
                         reported={totalForm}
                         logged={loggedSummary}
                         derived={totalDerived}
                         remainingHa={remainingHa}
+                        extraErrors={totalInputErrors}
+                        disabled={isSavingCut}
                         showManual={showManualLkgTc}
                         manualValue={totalForm.manualLkgTc}
                         manualInvalid={manualLkgTcInvalid}
                         onManualChange={(e) => setTotalForm((p) => ({ ...p, manualLkgTc: e.target.value }))}
-                        inputClassName={INPUT_CLASS + ' h-10 text-xs tabular-nums aria-invalid:border-rose-500'}
+                        inputClassName={TOTAL_INPUT_BASE + ' h-11 text-sm tabular-nums aria-invalid:border-rose-500'}
                       />
-                      {totalInputErrors.length > 0 && (
-                        <ul role="alert" className="space-y-1">
-                          {totalInputErrors.map((message) => (
-                            <li key={message} className="text-xs font-medium text-rose-700 dark:text-rose-300">{message}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </>
-                  ) : (
-                    <ProductionSummary {...production} />
-                  )}
 
-                  <Field id="cut-notes" label="Notes" optional>
-                    <input
-                      id="cut-notes"
-                      type="text"
-                      placeholder="e.g. Field 31, delivery reference"
-                      value={cutForm.notes}
-                      onChange={(e) => setCutForm((p) => ({ ...p, notes: e.target.value }))}
-                      className={INPUT_CLASS + ' h-10 text-xs'}
-                    />
-                  </Field>
+                      <div>
+                        <label
+                          htmlFor="cut-date"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          Harvest date
+                        </label>
+                        <input
+                          id="cut-date"
+                          type="date"
+                          required
+                          max={today}
+                          disabled={isSavingCut}
+                          aria-describedby="cut-date-help"
+                          value={cutForm.date}
+                          onChange={(e) => setCutForm((p) => ({ ...p, date: e.target.value }))}
+                          className={TOTAL_INPUT_BASE + ' h-11 min-w-0 text-sm'}
+                        />
+                        <p id="cut-date-help" className="mt-1.5 text-xs leading-snug text-slate-600 dark:text-slate-300">
+                          Enter the day the cane was harvested.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="cut-notes"
+                          className="mb-1.5 flex flex-wrap items-baseline gap-x-1 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          <span>Notes</span>
+                          <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+                        </label>
+                        <input
+                          id="cut-notes"
+                          type="text"
+                          disabled={isSavingCut}
+                          placeholder="e.g. Field 31, delivery reference"
+                          value={cutForm.notes}
+                          onChange={(e) => setCutForm((p) => ({ ...p, notes: e.target.value }))}
+                          className={TOTAL_INPUT_BASE + ' h-11 text-sm'}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid gap-2.5 min-[400px]:grid-cols-2">
+                        <Field id="cut-date" label="Harvest date">
+                          <input
+                            id="cut-date"
+                            type="date"
+                            required
+                            max={today}
+                            autoFocus
+                            aria-describedby="cut-date-help"
+                            value={cutForm.date}
+                            onChange={(e) => setCutForm((p) => ({ ...p, date: e.target.value }))}
+                            className={INPUT_CLASS + ' min-w-0 h-10 text-xs'}
+                          />
+                          <p id="cut-date-help" className="mt-1.5 text-xs leading-snug text-slate-600 dark:text-slate-300">
+                            Enter the day the cane was harvested.
+                          </p>
+                        </Field>
+                        <Field id="cut-area" label="Hectares cut" optional>
+                          <input
+                            id="cut-area"
+                            type="number"
+                            inputMode="decimal"
+                            step="0.01"
+                            min="0.01"
+                            max={totalAreaHa > 0 ? remainingHa : undefined}
+                            disabled={!canLogArea}
+                            aria-describedby="cut-area-help"
+                            placeholder={canLogArea ? 'If known' : 'No area remaining'}
+                            value={cutForm.areaHa}
+                            onChange={(e) => setCutForm((p) => ({ ...p, areaHa: e.target.value }))}
+                            className={INPUT_CLASS + ' h-10 text-xs tabular-nums disabled:opacity-60'}
+                          />
+                          {remainingHa > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {halfRemainingHa > 0 && halfRemainingHa < remainingHa && (
+                                <button
+                                  type="button"
+                                  aria-label={`Fill half the remaining area, ${halfRemainingHa} hectares`}
+                                  onClick={() => setCutForm((p) => ({ ...p, areaHa: String(halfRemainingHa) }))}
+                                  className={AREA_PRESET_CLASS}
+                                >
+                                  Half · {halfRemainingHa} ha
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={`Fill all the remaining area, ${remainingHa} hectares`}
+                                onClick={() => setCutForm((p) => ({ ...p, areaHa: String(remainingHa) }))}
+                                className={AREA_PRESET_CLASS}
+                              >
+                                All · {remainingHa} ha
+                              </button>
+                            </div>
+                          )}
+                        </Field>
+                      </div>
+
+                      <div className="grid gap-2.5 min-[400px]:grid-cols-2">
+                        <Field id="cut-tons" label="Cane net tons" optional>
+                          <input
+                            id="cut-tons"
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            min="0"
+                            max={1e8}
+                            placeholder="e.g. 13.400"
+                            value={cutForm.tonsNetCane}
+                            onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }))}
+                            className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
+                          />
+                          {cutForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
+                        </Field>
+                        <div className="min-w-0 space-y-1.5">
+                          <Field id="cut-lkg-0" label="LKG/TC" optional>
+                            <div className="space-y-1.5">
+                              {cutForm.millRates.map((value, index) => (
+                                <div key={index} className="flex items-center gap-1.5">
+                                  <input
+                                    id={`cut-lkg-${index}`}
+                                    aria-label={index > 0 ? `LKG/TC reading ${index + 1}` : undefined}
+                                    aria-describedby={production.invalidRateIndex === index ? 'cut-lkg-help cut-lkg-error' : 'cut-lkg-help'}
+                                    aria-invalid={production.invalidRateIndex === index}
+                                    autoFocus={index > 0}
+                                    type="text"
+                                    inputMode={index === 0 ? 'text' : 'decimal'}
+                                    maxLength={200}
+                                    placeholder={index === 0 ? 'e.g. 1.60, 1.40' : 'e.g. 1.40'}
+                                    value={value}
+                                    onChange={(event) => {
+                                      const nextValue = event.target.value;
+                                      setCutForm((current) => ({ ...current, scannedRate: false, millRates: current.millRates.map((rate, position) =>
+                                        position === index ? nextValue : rate) }));
+                                    }}
+                                    className={INPUT_CLASS + ' h-10 min-w-0 text-xs tabular-nums aria-invalid:border-rose-500'}
+                                  />
+                                  {index > 0 && <button
+                                    type="button"
+                                    aria-label={`Remove LKG/TC reading ${index + 1}`}
+                                    title="Remove reading"
+                                    onClick={() => setCutForm((current) => ({ ...current, millRates: current.millRates.filter((_, position) => position !== index) }))}
+                                    className={AREA_PRESET_CLASS + ' px-2'}
+                                  ><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+                                </div>
+                              ))}
+                            </div>
+                          </Field>
+                          <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
+                          {cutForm.scannedRate && <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
+                          {production.invalidRateIndex >= 0 && (
+                            <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
+                          )}
+                          {production.averageRate !== null && production.rateCount > 1 && (
+                            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                              Average {formatNumber(production.averageRate, 4)} LKG/TC · {production.rateCount} readings
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setCutForm((current) => ({ ...current, millRates: [...current.millRates, ''] }))}
+                            className={AREA_PRESET_CLASS + ' inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-200'}
+                          ><Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add another LKG/TC</button>
+                        </div>
+                      </div>
+
+                      <ProductionSummary {...production} />
+
+                      <Field id="cut-notes" label="Notes" optional>
+                        <input
+                          id="cut-notes"
+                          type="text"
+                          placeholder="e.g. Field 31, delivery reference"
+                          value={cutForm.notes}
+                          onChange={(e) => setCutForm((p) => ({ ...p, notes: e.target.value }))}
+                          className={INPUT_CLASS + ' h-10 text-xs'}
+                        />
+                      </Field>
+                    </>
+                  )}
 
                   {cutFormError && (
                     <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
@@ -1362,7 +1481,7 @@ export default function LotInspectorDrawer({
                       type="button"
                       disabled={isSavingCut}
                       onClick={() => setIsCutFormOpen(false)}
-                      className="min-h-10 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                      className={`${isTotalMode ? 'min-h-[44px]' : 'min-h-10'} px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60`}
                     >
                       Cancel
                     </button>
@@ -1370,7 +1489,7 @@ export default function LotInspectorDrawer({
                       type="submit"
                       disabled={isSavingCut || (isTotalMode && totalHasErrors)}
                       aria-busy={isSavingCut}
-                      className="min-h-10 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-emerald-700"
+                      className={`${isTotalMode ? 'min-h-[44px]' : 'min-h-10'} px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs inline-flex items-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-emerald-700`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
