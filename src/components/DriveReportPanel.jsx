@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Maximize2 } from 'lucide-react';
+import { Maximize2, RefreshCw } from 'lucide-react';
 import DrivePhotoPreview from './DrivePhotoPreview.jsx';
-import { getPhotoCandidateUrls, normalizeSenderName } from '../services/drivePhotosService.js';
+import { DRIVE_PHOTO_SOURCES, getPhotoCandidateUrls, normalizeSenderName } from '../services/drivePhotosService.js';
+import { matchDriveReportSenders } from '../utils/driveReportMatcher.js';
 import { DRIVE_REPORT_PHOTO_TYPE } from '../utils/driveReportPhoto.js';
 
 const fieldStyle = 'min-h-10 min-w-0 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-xs text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]';
@@ -51,40 +52,110 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
   const [category, setCategory] = useState('geotagged');
   const [limit, setLimit] = useState(48);
   const [preview, setPreview] = useState(null);
+  const source = drivePhotos?.activeSource;
+  const activeSourceKey = source === 'rssi' ? 'rssi' : 'harvest';
+  const alternateSource = activeSourceKey === 'rssi' ? 'harvest' : 'rssi';
+  const isLoading = Boolean(drivePhotos?.isLoading);
+  const isRefreshing = Boolean(drivePhotos?.isRefreshing);
   const categories = drivePhotos?.categories ?? [];
   const activeCategory = categories.some(({ key }) => key === category) ? category : categories[0]?.key;
+  const activeCategoryLabel = categories.find(({ key }) => key === activeCategory)?.label ?? 'this category';
+  const allSenders = drivePhotos?.allSenders ?? [];
+  const reportMatches = useMemo(
+    () => (reportOnly ? matchDriveReportSenders(allSenders, planters) : []),
+    [allSenders, planters, reportOnly]
+  );
+  const search = normalizeSenderName(query);
   const groups = useMemo(() => {
-    const reportKeys = new Set(planters.map(normalizeSenderName));
-    const search = normalizeSenderName(query);
-    return (drivePhotos?.allSenders ?? []).flatMap((sender) => {
-      if ((reportOnly && !reportKeys.has(sender.normalizedName)) ||
-          (match !== 'all' && sender.isMatched !== (match === 'matched'))) return [];
+    const candidates = reportOnly
+      ? reportMatches
+      : allSenders.map((sender) => ({ sender, matchInfo: null }));
+    return candidates.flatMap(({ sender, matchInfo }) => {
+      if (match !== 'all' && sender.isMatched !== (match === 'matched')) return [];
       const photos = (sender.photosByCategory[activeCategory] ?? []).filter((photo) =>
         !search || sender.normalizedName.includes(search) || normalizeSenderName(photo.name).includes(search));
-      return photos.length ? [{ sender, photos }] : [];
+      return photos.length ? [{ sender, photos, matchInfo }] : [];
     });
-  }, [drivePhotos?.allSenders, planters, reportOnly, query, match, activeCategory]);
+  }, [allSenders, reportMatches, reportOnly, search, match, activeCategory]);
+  const hasOtherCategoryReportPhotos = useMemo(() => {
+    if (!reportOnly || !reportMatches.length || search || match !== 'all') return false;
+    return reportMatches.some(({ sender }) =>
+      categories.some(({ key }) => key !== activeCategory && (sender.photosByCategory[key]?.length ?? 0) > 0)
+    );
+  }, [reportOnly, reportMatches, search, match, categories, activeCategory]);
   let remaining = limit;
-  const visibleGroups = groups.flatMap(({ sender, photos }) => {
+  const visibleGroups = groups.flatMap(({ sender, photos, matchInfo }) => {
     const visible = photos.slice(0, Math.max(0, remaining));
     remaining -= photos.length;
-    return visible.length ? [{ sender, photos: visible }] : [];
+    return visible.length ? [{ sender, photos: visible, matchInfo }] : [];
   });
   const visiblePhotos = visibleGroups.flatMap(({ sender, photos }) =>
     photos.map((photo) => ({ photo, planter: sender.senderName })));
   const previewIndex = preview ? visiblePhotos.findIndex(({ photo }) => photo.id === preview.id) : -1;
   const currentPreview = visiblePhotos[previewIndex];
-  const source = drivePhotos?.activeSource;
   const previewPhoto = currentPreview?.photo;
   const isAdded = previewPhoto && reportPhotos.includes(drivePhotoFiles.get(previewPhoto.id));
   const isAdding = previewPhoto && driveImport?.addingId === previewPhoto.id;
   const lastImport = driveImport?.reference;
   const previewFeedback = previewPhoto && lastImport?.id === previewPhoto.id &&
     lastImport.category === previewPhoto.category && lastImport.source === source ? driveImport.message : null;
+  const showNoReportMatchEmpty = reportOnly && !search && (reportMatches.length === 0 || match === 'all');
+
+  function handleSourceChange(nextSource) {
+    if (!drivePhotos?.setActiveSource || nextSource === source) return;
+    setCategory('');
+    setLimit(48);
+    setPreview(null);
+    drivePhotos.setActiveSource(nextSource);
+  }
 
   return (
     <section aria-label="Drive photos" className="min-w-0 space-y-3">
       <p className="text-xs text-[var(--harvest-muted)]">Drag to the report or use Add to report.</p>
+      <div className="space-y-1.5 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-track)] p-2">
+        <div className="flex items-center justify-between gap-2">
+          <span id="drive-report-source-label" className="text-[11px] font-semibold text-[var(--harvest-ink)]">
+            Photo source
+          </span>
+          {drivePhotos?.configured && typeof drivePhotos?.refresh === 'function' && (
+            <button
+              type="button"
+              onClick={() => void drivePhotos.refresh()}
+              disabled={isLoading || isRefreshing}
+              aria-label={isRefreshing ? 'Refreshing Drive photos' : 'Refresh Drive photos'}
+              className="inline-flex min-h-9 items-center gap-1 rounded px-2 text-[11px] font-medium text-[var(--harvest-muted)] hover:bg-[var(--harvest-surface)] hover:text-[var(--harvest-ink)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+            >
+              <RefreshCw className={'h-3 w-3 ' + (isLoading || isRefreshing ? 'animate-spin motion-reduce:animate-none' : '')} aria-hidden="true" />
+              <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          )}
+        </div>
+        <div role="group" aria-labelledby="drive-report-source-label" aria-describedby="drive-report-source-note" className="grid grid-cols-2 gap-1.5">
+          {Object.entries(DRIVE_PHOTO_SOURCES).map(([key, label]) => {
+            const active = activeSourceKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                disabled={!drivePhotos?.setActiveSource}
+                onClick={() => handleSourceChange(key)}
+                className={
+                  'min-h-10 min-w-0 rounded-md border px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
+                  (active
+                    ? 'border-[var(--harvest-teal)] bg-[var(--harvest-primary-solid)] font-semibold text-[var(--harvest-on-primary)]'
+                    : 'border-[var(--harvest-divider)] bg-[var(--harvest-surface)] font-medium text-[var(--harvest-ink)] hover:bg-[var(--harvest-row-hover)]')
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <p id="drive-report-source-note" className="text-[11px] leading-snug text-[var(--harvest-muted)]">
+          Also changes the active source in the Drive Photos modal.
+        </p>
+      </div>
       <div className="grid gap-2">
         <input type="search" aria-label="Search Drive photos" placeholder="Search planters or photos" value={query}
           onChange={(event) => { setQuery(event.target.value); setLimit(48); }} className={fieldStyle} />
@@ -105,23 +176,58 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
           ))}
         </div>
       </div>
+      {drivePhotos?.configured && isRefreshing && !drivePhotos?.error && allSenders.length > 0 && (
+        <p role="status" className="text-[11px] text-[var(--harvest-muted)]">
+          Refreshing {DRIVE_PHOTO_SOURCES[activeSourceKey] ?? 'Drive'} photos…
+        </p>
+      )}
       {drivePhotos?.error ? <p role="alert" className="text-xs text-[var(--harvest-ink)]">{drivePhotos.error}</p>
         : !drivePhotos?.configured ? <p role="status" className="text-xs text-[var(--harvest-muted)]">Drive photos are unavailable.</p>
-        : drivePhotos.isLoading && !drivePhotos.allSenders.length ? (
+        : isLoading && !allSenders.length ? (
           <div role="status" aria-label="Loading Drive photos" className="grid grid-cols-2 gap-2">
             {[0, 1, 2, 3].map((index) => <div key={index} className="aspect-[4/3] animate-pulse rounded bg-[var(--harvest-track)] motion-reduce:animate-none" />)}
           </div>
-        ) : !groups.length ? <p role="status" className="text-xs text-[var(--harvest-muted)]">{reportOnly ? 'No photos for this planter' : 'No matching photos'}</p>
-          : visibleGroups.map(({ sender, photos }) => (
-            <div key={sender.normalizedName}>
-              <h4 className="truncate pb-1 text-xs font-semibold text-[var(--harvest-ink)]">{sender.senderName}</h4>
-              <ul className="grid grid-cols-2 gap-2">
-                {photos.map((photo) => <DriveReportThumbnail key={photo.id} photo={photo} source={source}
-                  adding={driveImport?.addingId === photo.id} disabled={busy} onAdd={onAdd}
-                  onPreview={(id, trigger) => setPreview({ id, trigger })} />)}
-              </ul>
+        ) : !groups.length ? (
+          hasOtherCategoryReportPhotos ? (
+            <p role="status" className="text-xs text-[var(--harvest-muted)]">
+              No photos in {activeCategoryLabel} for this planter. Try another category tab above.
+            </p>
+          ) : showNoReportMatchEmpty ? (
+            <div role="status" className="space-y-2 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-track)] p-2.5 text-xs">
+              <p className="font-medium text-[var(--harvest-ink)]">
+                No photos for this planter in {DRIVE_PHOTO_SOURCES[activeSourceKey] ?? 'this source'}.
+              </p>
+              {drivePhotos?.setActiveSource && (
+                <button
+                  type="button"
+                  onClick={() => handleSourceChange(alternateSource)}
+                  className={fieldStyle + ' w-full font-semibold hover:bg-[var(--harvest-row-hover)]'}
+                >
+                  Try {DRIVE_PHOTO_SOURCES[alternateSource]}
+                </button>
+              )}
+              <p className="text-[11px] leading-snug text-[var(--harvest-muted)]">
+                Uncheck “This report’s planters” to search all senders.
+              </p>
             </div>
-          ))}
+          ) : (
+            <p role="status" className="text-xs text-[var(--harvest-muted)]">No matching photos</p>
+          )
+        ) : visibleGroups.map(({ sender, photos, matchInfo }, groupIndex) => (
+          <div key={`${sender.normalizedName}:${sender.senderName}:${groupIndex}`}>
+            <div className="pb-1">
+              <h4 className="truncate text-xs font-semibold text-[var(--harvest-ink)]">{sender.senderName}</h4>
+              {matchInfo?.label && (
+                <p className="break-words text-[11px] leading-tight text-[var(--harvest-muted)]">{matchInfo.label}</p>
+              )}
+            </div>
+            <ul className="grid grid-cols-2 gap-2">
+              {photos.map((photo) => <DriveReportThumbnail key={photo.id} photo={photo} source={source}
+                adding={driveImport?.addingId === photo.id} disabled={busy} onAdd={onAdd}
+                onPreview={(id, trigger) => setPreview({ id, trigger })} />)}
+            </ul>
+          </div>
+        ))}
       {remaining < 0 && !drivePhotos?.error && (
         <button type="button" className={fieldStyle} onClick={() => setLimit((value) => value + 48)}>Load more</button>
       )}
