@@ -168,7 +168,16 @@ html.dark .harvest-table-theme { color-scheme: dark; }
 }
 .harvest-table-theme input[type="checkbox"] { accent-color: var(--harvest-teal); }
 .harvest-table-theme .harvest-table-focus-inset:focus-visible { outline-offset: -2px; }
-.harvest-table-theme [data-harvest-status="Harvest Ongoing"],
+.harvest-table-theme [data-harvest-status="Harvest Ongoing"] {
+  --table-status-accent: #e11d48;
+  --table-status-tint: color-mix(in oklab, #e11d48 12%, var(--harvest-surface));
+  --table-status-text: #be123c;
+}
+html.dark .harvest-table-theme [data-harvest-status="Harvest Ongoing"] {
+  --table-status-accent: #fb7185;
+  --table-status-tint: color-mix(in oklab, #fb7185 20%, var(--harvest-surface));
+  --table-status-text: #fda4af;
+}
 .harvest-table-theme [data-harvest-status="Partially Harvested"] {
   --table-status-accent: var(--cr-status-partial);
   --table-status-tint: var(--cr-status-partial-tint);

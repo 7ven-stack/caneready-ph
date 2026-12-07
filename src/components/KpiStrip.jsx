@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
-import { getCanonicalStatusBucket, isPartiallyHarvested, sumParcelAreaHa } from '../utils/caneCalculations';
+import { getKpiStatusBucket, sumParcelAreaHa } from '../utils/caneCalculations';
 import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 
 const STATUS_CATEGORIES = [
@@ -8,6 +8,11 @@ const STATUS_CATEGORIES = [
     key: 'Partially Harvested',
     label: 'Partially harvested',
     shortLabel: 'Partial cut',
+  },
+  {
+    key: 'Harvest Ongoing',
+    label: 'Ongoing',
+    shortLabel: 'Ongoing',
   },
   {
     key: 'Harvest Due',
@@ -28,6 +33,11 @@ const STATUS_CATEGORIES = [
     key: 'Fully Harvested',
     label: 'Fully harvested',
     shortLabel: 'Fully harvested',
+  },
+  {
+    key: 'No Date Set',
+    label: 'No date set',
+    shortLabel: 'No date',
   },
 ];
 
@@ -70,11 +80,7 @@ export default function KpiStrip({
     const totalLots = lots.length;
     const totalHa = sumParcelAreaHa(lots, { round: false });
     const byStatus = STATUS_CATEGORIES.map((cat) => {
-      const matched = lots.filter((lot) =>
-        cat.key === 'Partially Harvested'
-          ? isPartiallyHarvested(lot)
-          : getCanonicalStatusBucket(lot) === cat.key
-      );
+      const matched = lots.filter((lot) => getKpiStatusBucket(lot) === cat.key);
       const ha = sumParcelAreaHa(matched, { round: false });
       const pct = totalHa > 0 ? (ha / totalHa) * 100 : 0;
 
@@ -229,7 +235,7 @@ export default function KpiStrip({
         </dialog>
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] sm:grid-cols-3 lg:grid-cols-6 max-md:hidden">
+      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] md:grid-cols-4 xl:grid-cols-8 max-md:hidden">
         {summaries.map((stat) => {
           const isTotal = stat.key === 'ALL';
           const isSelected = statusFilter === stat.key;
@@ -242,17 +248,18 @@ export default function KpiStrip({
               data-harvest-status={stat.key}
               aria-pressed={isSelected}
               disabled={!canSelectStatus}
+              title={stat.label}
               onClick={() => handleCardClick(stat.key)}
               {...(!isTotal && hoverProps(stat.key))}
               className={
-                'relative flex min-h-[88px] min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3 text-left motion-safe:transition-colors sm:px-4 ' +
+                'relative flex min-h-[76px] min-w-0 flex-col justify-between gap-2 px-3 py-2.5 text-left motion-safe:transition-colors ' +
                 'enabled:cursor-pointer disabled:cursor-default ' + FILTER_FOCUS + ' ' +
                 (isSelected
                   ? 'harvest-kpi-active'
                   : 'harvest-table-hover bg-[var(--harvest-surface)]')
               }
             >
-              <div className="flex items-center justify-between gap-2 text-xs leading-tight">
+              <div className="flex items-center justify-between gap-1.5 text-xs leading-tight">
                 <span className="flex min-w-0 items-center gap-1.5 font-semibold harvest-table-ink truncate">
                   <span
                     aria-hidden="true"
@@ -263,8 +270,8 @@ export default function KpiStrip({
                   />
                   {compactLabel ? (
                     <>
-                      <span aria-hidden="true" className="truncate sm:hidden lg:inline xl:hidden">{stat.shortLabel}</span>
-                      <span className="truncate sr-only sm:not-sr-only lg:sr-only xl:not-sr-only">{stat.label}</span>
+                      <span aria-hidden="true" className="truncate xl:inline 2xl:hidden md:hidden">{stat.shortLabel}</span>
+                      <span className="truncate md:not-sr-only xl:sr-only 2xl:not-sr-only">{stat.label}</span>
                     </>
                   ) : (
                     <span className="truncate">{stat.label}</span>
@@ -294,13 +301,13 @@ export default function KpiStrip({
                   </>
                 ) : (
                   <>
-                    <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-                      <span className="text-2xl font-bold leading-none tracking-tight harvest-table-ink">
+                    <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                      <span className="text-xl font-bold leading-none tracking-tight harvest-table-ink">
                         {isInitialLoading ? '—' : LOT_FORMAT.format(stat.count)}
                       </span>
                       <span className="text-[11px] font-medium harvest-table-muted">{stat.count === 1 ? 'lot' : 'lots'}</span>
                     </span>
-                    <span className="whitespace-nowrap text-xs font-medium harvest-table-muted">
+                    <span className="whitespace-nowrap text-[11px] font-medium harvest-table-muted">
                       {isInitialLoading ? '—' : AREA_FORMAT.format(stat.ha)} ha
                     </span>
                   </>
@@ -313,7 +320,7 @@ export default function KpiStrip({
 
       <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3.5 py-2.5 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(8rem,1fr)_auto] max-md:hidden">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="harvest-table-muted font-medium" title="The unfilled track represents lots outside the status filters shown.">
+          <span className="harvest-table-muted font-medium">
             Field area by status
           </span>
           <span className="whitespace-nowrap font-semibold harvest-table-ink tabular-nums">

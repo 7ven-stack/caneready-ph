@@ -569,7 +569,12 @@ export function getCanonicalStatusBucket(
 ) {
   if (lotOrStatus && typeof lotOrStatus === 'object') {
     const lot = lotOrStatus;
-    if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') return 'Fully Harvested';
+    if (
+      Number(lot.harvestProgress) >= 100 ||
+      lot.status === 'Fully Harvested' ||
+      lot.harvestTracker?.state === 'completed' ||
+      lot.harvestOngoing?.override === 'completed'
+    ) return 'Fully Harvested';
     if (lot.status === 'Harvest Ongoing' || isHarvestOngoing(lot)) return 'Harvest Ongoing';
     if (Number(lot.harvestProgress) > 0 || lot.status === 'Partially Harvested') return 'Partially Harvested';
     if (Number(lot.harvestProgress) >= 100 || lot.status === 'Fully Harvested') {
@@ -633,10 +638,32 @@ export function getCanonicalStatusBucket(
 
 export function isPartiallyHarvested(lot) {
   const progress = Number(lot.harvestProgress);
-  if (lot.status === 'Fully Harvested' || lot.harvestTracker?.state === 'completed' || progress >= 100) {
+  if (
+    lot.status === 'Fully Harvested' ||
+    lot.harvestTracker?.state === 'completed' ||
+    lot.harvestOngoing?.override === 'completed' ||
+    progress >= 100
+  ) {
     return false;
   }
   return progress > 0 || lot.status === 'Partially Harvested';
+}
+
+export const KPI_STATUS_BUCKETS = [
+  'Partially Harvested',
+  'Harvest Ongoing',
+  'Harvest Due',
+  'Upcoming',
+  'Planned Later',
+  'Fully Harvested',
+  'No Date Set',
+];
+
+export function getKpiStatusBucket(lot) {
+  if (!lot || typeof lot !== 'object') return 'No Date Set';
+  if (isPartiallyHarvested(lot)) return 'Partially Harvested';
+  const canonical = getCanonicalStatusBucket(lot);
+  return KPI_STATUS_BUCKETS.includes(canonical) ? canonical : 'No Date Set';
 }
 
 export function computeCentroidLatLng(lotOrCoords) {
