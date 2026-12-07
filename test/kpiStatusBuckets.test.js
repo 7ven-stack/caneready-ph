@@ -147,3 +147,26 @@ test('mixed fixture bucket counts and hectares sum strictly to total lots and to
   );
   assert.equal(bucketAreaSum, sumParcelAreaHa(fixture));
 });
+
+test('evaluateLotMetrics uses Asia/Manila calendar day consistent with getHarvestTracker', () => {
+  // 2026-12-07T16:30:00Z is 2026-12-08 00:30 Asia/Manila (still Dec 7 in UTC/US timezones)
+  const manilaAfterMidnight = new Date('2026-12-07T16:30:00Z');
+  const dueDec8 = evaluateLotMetrics({
+    id: 'TZ-1',
+    areaHa: 5,
+    plannedHarvestDate: '2026-12-08',
+    harvestEntries: [],
+  }, manilaAfterMidnight);
+  assert.equal(dueDec8.daysUntilHarvest, 0);
+  assert.equal(dueDec8.harvestTracker.state, 'ongoing');
+  assert.equal(getKpiStatusBucket(dueDec8), 'Harvest Ongoing');
+
+  const dueDec10 = evaluateLotMetrics({
+    id: 'TZ-2',
+    areaHa: 5,
+    plannedHarvestDate: '2026-12-10',
+    harvestEntries: [],
+  }, manilaAfterMidnight);
+  assert.equal(dueDec10.daysUntilHarvest, 2);
+  assert.equal(getKpiStatusBucket(dueDec10), 'Harvest Due');
+});

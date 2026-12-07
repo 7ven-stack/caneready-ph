@@ -1042,11 +1042,7 @@ export function evaluateLotMetrics(lot, referenceDate = new Date()) {
   let harvestWindowRange = null;
 
   if (rawDate) {
-    const todayMidnight = new Date(
-      referenceDate.getFullYear(),
-      referenceDate.getMonth(),
-      referenceDate.getDate()
-    );
+    const todayMidnight = parseIsoDay(getHarvestDay(referenceDate));
     const parts = rawDate.split('-').map(Number);
     const targetMidnight =
       parts.length === 3 && parts.every(Number.isFinite)
