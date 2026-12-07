@@ -22,22 +22,13 @@ const DUPLICATE_PROJECT_NAME_MESSAGE =
   'A planting project with this name already exists. Choose a different name.';
 const READ_ONLY_WRITE_ERROR = 'Read-only accounts cannot modify planting projects or fields.';
 
-async function defaultResolvePlantingSessionUser() {
-  if (!supabase?.auth?.getSession) return null;
-  const { data } = await supabase.auth.getSession();
-  return data?.session?.user ?? null;
-}
-
-let resolvePlantingSessionUser = defaultResolvePlantingSessionUser;
-
-export function __setPlantingSessionResolverForTest(resolver) {
-  resolvePlantingSessionUser = typeof resolver === 'function' ? resolver : defaultResolvePlantingSessionUser;
-}
-
 async function ensureCanWritePlanting() {
   try {
-    const user = await resolvePlantingSessionUser();
-    if (checkIsReadOnly(user)) {
+    if (!supabase?.auth?.getSession) {
+      return { ok: false, error: READ_ONLY_WRITE_ERROR };
+    }
+    const { data } = await supabase.auth.getSession();
+    if (checkIsReadOnly(data?.session?.user ?? null)) {
       return { ok: false, error: READ_ONLY_WRITE_ERROR };
     }
     return { ok: true };
