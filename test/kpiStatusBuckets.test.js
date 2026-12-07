@@ -6,6 +6,11 @@ import {
   getKpiStatusBucket,
   sumParcelAreaHa,
 } from '../src/utils/caneCalculations.js';
+import {
+  STATUS_LEGEND_ITEMS,
+  getStatusColors,
+  summarizeMapLegend,
+} from '../src/utils/statusColors.js';
 
 const REF_DATE = new Date('2026-12-07T12:00:00+08:00');
 
@@ -169,4 +174,37 @@ test('evaluateLotMetrics uses Asia/Manila calendar day consistent with getHarves
   }, manilaAfterMidnight);
   assert.equal(dueDec10.daysUntilHarvest, 2);
   assert.equal(getKpiStatusBucket(dueDec10), 'Harvest Due');
+});
+
+test('map status legend counts match KPI strip counts including unplotted lots and distinct Ongoing/Partial/No-date colors', () => {
+  const poly = [[10.81, 123.01], [10.82, 123.01], [10.82, 123.02]];
+  const fixture = [
+    makeLot({ id: 'M1', areaHa: 12, plannedHarvestDate: '2026-12-01', harvestEntries: [{ id: 'c1', date: '2026-12-02', areaHa: 4 }], coordinates: poly }), // Partial cut (plotted)
+    makeLot({ id: 'M2', areaHa: 9, plannedHarvestDate: '2026-12-01', coordinates: null }), // Ongoing 0% cut (NO polygon!)
+    makeLot({ id: 'M3', areaHa: 6, plannedHarvestDate: '2026-12-10', coordinates: poly }), // Harvest due
+    makeLot({ id: 'M4', areaHa: 8, plannedHarvestDate: '2026-12-22', coordinates: poly }), // Upcoming
+    makeLot({ id: 'M5', areaHa: 15, plannedHarvestDate: '2027-02-01', coordinates: poly }), // Planned later
+    makeLot({ id: 'M6', areaHa: 10, plannedHarvestDate: '2026-10-10', harvestEntries: [{ id: 'c2', date: '2026-10-15', areaHa: 10 }], coordinates: poly }), // Fully harvested
+    makeLot({ id: 'M7', areaHa: 5, plannedHarvestDate: null, coordinates: poly }), // No date set
+  ];
+
+  // Legend exposes all 7 buckets in the same order as KPI_STATUS_BUCKETS
+  assert.deepEqual(STATUS_LEGEND_ITEMS.map((item) => item.key), KPI_STATUS_BUCKETS);
+
+  const stripCounts = Object.fromEntries(KPI_STATUS_BUCKETS.map((k) => [k, 0]));
+  for (const lot of fixture) stripCounts[getKpiStatusBucket(lot)] += 1;
+
+  const legend = summarizeMapLegend(fixture);
+  assert.deepEqual(legend.counts, stripCounts);
+  assert.equal(Object.values(legend.counts).reduce((sum, n) => sum + n, 0), fixture.length);
+  assert.equal(legend.totalLots, fixture.length);
+  assert.equal(legend.unplottedCount, 1);
+
+  // Distinct polygon colors for Partial cut (orange), Ongoing (rose), and No date set (neutral slate)
+  const partialColor = getStatusColors(fixture[0]).map.fill;
+  const ongoingColor = getStatusColors(fixture[1]).map.fill;
+  const noDateColor = getStatusColors(fixture[6]).map.fill;
+  assert.notEqual(partialColor, ongoingColor);
+  assert.notEqual(ongoingColor, noDateColor);
+  assert.notEqual(partialColor, noDateColor);
 });
