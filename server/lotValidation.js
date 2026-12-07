@@ -1,5 +1,8 @@
 export class InvalidLotInput extends Error {}
 
+export const MAX_LKG_TC = 10;
+const LKG_TC_RANGE_ERROR = `LKG/TC must be between 0 and ${MAX_LKG_TC}.`;
+
 const string = (max, required = false) =>
   (value) => typeof value === 'string' && value.length <= max && (!required || value.trim().length > 0);
 const number = (min, max) => (value) => Number.isFinite(value) && value >= min && value <= max;
@@ -16,6 +19,7 @@ const coordinate = (value) => Array.isArray(value) && value.length === 2 && lat(
 const ring = (value) => list(coordinate, 20000)(value) && value.length >= 3;
 const area = (value) => number(0, 9999.99)(value) && value > 0;
 const measure = nullable(number(0, 1e8));
+const lkgTc = nullable(number(0, MAX_LKG_TC));
 const brix = nullable(number(0, 100));
 const precision = (value) => value === 'week' || value === 'exact';
 const week = nullable((value) => [1, 2, 3, 4].includes(value));
@@ -37,22 +41,52 @@ function parseShape(value, fields, required) {
 
 export const validLotId = string(32, true);
 const contactFields = { contactNumber: string(80), association: string(160), barangay: string(160), city: string(160) };
-const entries = list((value) => validShape(value, {
-  id: string(120, true), date, areaHa: nullable(area), tonsNetCane: measure, lkgTc: measure,
+function assertValidLkgTcValue(value, allowedExisting = undefined) {
+  if (value === null || value === undefined) return;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new InvalidLotInput(LKG_TC_RANGE_ERROR);
+  }
+  if (value > MAX_LKG_TC && value !== allowedExisting) {
+    throw new InvalidLotInput(LKG_TC_RANGE_ERROR);
+  }
+}
+
+function assertValidEntriesLkgTc(entryList, existingEntries = []) {
+  if (!Array.isArray(entryList)) return;
+  const existingById = new Map(
+    (Array.isArray(existingEntries) ? existingEntries : [])
+      .filter((entry) => entry && typeof entry === 'object' && entry.id)
+      .map((entry) => [entry.id, entry.lkgTc])
+  );
+  for (const entry of entryList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const allowedExisting = existingById.has(entry.id) ? existingById.get(entry.id) : undefined;
+    assertValidLkgTcValue(entry.lkgTc, allowedExisting);
+  }
+}
+
+const makeEntriesValidator = (rateValidator) => list((value) => validShape(value, {
+  id: string(120, true), date, areaHa: nullable(area), tonsNetCane: measure, lkgTc: rateValidator,
   notes: string(4000), coordinates: nullable(ring), recordedAt: timestamp, source: harvestSource,
 }, ['id', 'date', 'areaHa']) && (value.areaHa != null || value.tonsNetCane != null || value.lkgTc != null), 1000);
+const entries = makeEntriesValidator(lkgTc);
+const dispatchEntries = makeEntriesValidator(measure);
 const multiCoordinates = nullable(list(ring, 100));
 const harvestOngoing = nullable((value) => validShape(value, {
   startedDate: date, notes: string(4000), override: (mode) => mode === 'completed' || mode === 'scheduled',
   recordedAt: timestamp, scheduleDate: nullable(date),
 }, ['startedDate']) && (!value.override || timestamp(value.recordedAt)));
 const harvestActivity = list((value) => validShape(value, { source: harvestSource, recordedAt: timestamp }, ['source', 'recordedAt']), 1000);
-const dispatchFields = {
-  scheduledDate: nullable(date), precision, week, notes: string(4000),
-  ...contactFields, harvestEntries: entries, multiCoordinates, harvestOngoing, harvestActivity,
+const makeDispatchValidator = (entryValidator) => {
+  const fields = {
+    scheduledDate: nullable(date), precision, week, notes: string(4000),
+    ...contactFields, harvestEntries: entryValidator, multiCoordinates, harvestOngoing, harvestActivity,
+  };
+  return (value) => validShape(value, fields, ['scheduledDate']) &&
+    (value.precision === 'week' ? Boolean(value.scheduledDate) && [1, 2, 3, 4].includes(value.week) : value.week == null);
 };
-const dispatch = (value) => validShape(value, dispatchFields, ['scheduledDate']) &&
-  (value.precision === 'week' ? Boolean(value.scheduledDate) && [1, 2, 3, 4].includes(value.week) : value.week == null);
+const dispatch = makeDispatchValidator(entries);
+const existingLotDispatch = makeDispatchValidator(dispatchEntries);
 
 // Keep in sync with src/utils/millingDestination.js.
 const MILLING_DESTINATIONS = ['HPCO', 'VMC', 'First Farmers'];
@@ -70,15 +104,26 @@ function normalizeMillingDestination(value) {
 }
 
 const labelPos = nullable((value) => validShape(value, {
-  lat, lng, ...contactFields, tonsNetCane: measure, lkgTc: measure, harvestEntries: entries, multiCoordinates,
+  lat, lng, ...contactFields, tonsNetCane: measure, lkgTc, harvestEntries: entries, multiCoordinates,
   milling_destination: (value) => Boolean(normalizeMillingDestination(value)),
 }));
 
 export function parseNewLot(body) {
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    assertValidLkgTcValue(body.lkgTc);
+    if (body.labelPos && typeof body.labelPos === 'object') {
+      assertValidLkgTcValue(body.labelPos.lkgTc);
+      assertValidEntriesLkgTc(body.labelPos.harvestEntries);
+    }
+    assertValidEntriesLkgTc(body.harvestEntries);
+    if (body.dispatch && typeof body.dispatch === 'object') {
+      assertValidEntriesLkgTc(body.dispatch.harvestEntries);
+    }
+  }
   const lot = parseShape(body, {
     id: validLotId, planter: string(120, true), hacienda: string(120, true), sector: string(160, true),
     ...contactFields, variety: string(80), cropClass: string(40), cropType: string(40),
-    areaHa: area, expectedTcHa: measure, tonsNetCane: measure, lkgTc: measure,
+    areaHa: area, expectedTcHa: measure, tonsNetCane: measure, lkgTc,
     latitude: lat, longitude: lng, coordinates: ring, multiCoordinates, parcelCount: number(1, 100),
     plantingDate: nullable(date), cropAgeMonths: measure, plannedHarvestDate: nullable(date),
     harvestPrecision: precision, harvestWeek: week, harvestNotes: string(4000), harvestEntries: entries, harvestOngoing, harvestActivity,
@@ -99,6 +144,9 @@ export function parseBrix(body) {
     ['topBrix', 'bottomBrix', 'lastSampled']);
 }
 
-export function parseDispatch(body) {
-  return parseShape(body, { dispatch }, ['dispatch']);
+export function parseDispatch(body, existingEntries = []) {
+  if (body && typeof body === 'object' && body.dispatch && typeof body.dispatch === 'object') {
+    assertValidEntriesLkgTc(body.dispatch.harvestEntries, existingEntries);
+  }
+  return parseShape(body, { dispatch: existingLotDispatch }, ['dispatch']);
 }

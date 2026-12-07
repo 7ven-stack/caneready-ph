@@ -60,6 +60,45 @@ export function getTableLotProduction(lot) {
   };
 }
 
+export const MAX_LKG_TC = 10;
+export const HIGH_LKG_TC_WARNING = 3;
+
+export function validateLkgTcInput(value) {
+  if (value === null || value === undefined || value === '') {
+    return { ok: true, error: null, warning: null };
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) {
+    return {
+      ok: false,
+      error: `Enter a non-negative LKG/TC value between 0 and ${MAX_LKG_TC} (e.g. 1.60).`,
+      warning: null,
+    };
+  }
+  if (num > MAX_LKG_TC) {
+    return {
+      ok: false,
+      error: `LKG/TC cannot exceed ${MAX_LKG_TC}. Check for a missing decimal point or total LKG entered by mistake.`,
+      warning: null,
+    };
+  }
+  if (num > HIGH_LKG_TC_WARNING) {
+    return {
+      ok: true,
+      error: null,
+      warning: 'Unusually high LKG/TC (typical range is 1.0–2.5). Double-check before saving.',
+    };
+  }
+  return { ok: true, error: null, warning: null };
+}
+
+export function detectSwappedCaneValues(tonsNetCane, lkgTc) {
+  const tons = toOptionalNum(tonsNetCane);
+  const rate = toOptionalNum(lkgTc);
+  if (tons === null || rate === null || tons <= 0 || rate <= 0) return false;
+  return rate > tons || (rate > MAX_LKG_TC && tons < 5);
+}
+
 export function summarizeTableLotProduction(lots) {
   let totalTons = null;
   let lotsWithTons = 0;
@@ -67,14 +106,37 @@ export function summarizeTableLotProduction(lots) {
   let weightedLkg = 0;
 
   for (const lot of lots) {
-    const { tonsNetCane, lkgTc } = getTableLotProduction(lot);
-    if (tonsNetCane !== null) {
-      totalTons = (totalTons ?? 0) + tonsNetCane;
-      lotsWithTons += 1;
-    }
-    if (tonsNetCane > 0 && lkgTc !== null) {
-      tonsWithLkg += tonsNetCane;
-      weightedLkg += tonsNetCane * lkgTc;
+    if (!lot || typeof lot !== 'object') continue;
+    const entries = getLotHarvestEntries(lot);
+
+    if (entries.length > 0) {
+      let lotTons = null;
+      for (const entry of entries) {
+        const tons = toOptionalNum(entry.tonsNetCane);
+        const rate = toOptionalNum(entry.lkgTc);
+        if (tons !== null) {
+          lotTons = (lotTons ?? 0) + tons;
+        }
+        if (tons > 0 && rate !== null) {
+          tonsWithLkg += tons;
+          weightedLkg += tons * rate;
+        }
+      }
+      if (lotTons !== null) {
+        totalTons = (totalTons ?? 0) + lotTons;
+        lotsWithTons += 1;
+      }
+    } else {
+      const tons = toOptionalNum(lot.tonsNetCane ?? lot.tons_net_cane);
+      const rate = toOptionalNum(lot.lkgTc ?? lot.lkg_tc);
+      if (tons !== null) {
+        totalTons = (totalTons ?? 0) + tons;
+        lotsWithTons += 1;
+      }
+      if (tons > 0 && rate !== null) {
+        tonsWithLkg += tons;
+        weightedLkg += tons * rate;
+      }
     }
   }
 
@@ -88,22 +150,45 @@ export function summarizeTableLotProduction(lots) {
 
 export function calculateHarvestEntryProduction(tons, hectares, rateFields) {
   const rates = [];
+  const rawNumericRates = [];
+  let rateError = null;
   const invalidRateIndex = rateFields.findIndex((field) => {
     if (!field.trim()) return false;
     const parts = field.split(',').map((value) => value.trim());
     if (parts.length > 1 && parts.at(-1) === '') parts.pop();
     const readings = parts.map(Number);
-    if (parts.some((value, index) => !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || readings[index] > 1e8)) return true;
+    if (parts.some((value) => !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value))) {
+      rateError = `Enter non-negative numbers up to ${MAX_LKG_TC} (e.g. 1.60, 1.40).`;
+      return true;
+    }
+    rawNumericRates.push(...readings);
+    if (readings.some((reading) => reading > MAX_LKG_TC)) {
+      rateError = `LKG/TC cannot exceed ${MAX_LKG_TC}. Check for a missing decimal point or total LKG entered by mistake.`;
+      return true;
+    }
     rates.push(...readings);
     return false;
   });
   const averageRate = invalidRateIndex < 0 && rates.length
     ? rates.reduce((total, rate) => total + rate, 0) / rates.length : null;
+  const rawAverageRate = rawNumericRates.length
+    ? rawNumericRates.reduce((total, rate) => total + rate, 0) / rawNumericRates.length : null;
+  const highRateWarning =
+    invalidRateIndex < 0 && rates.some((rate) => rate > HIGH_LKG_TC_WARNING)
+      ? 'Unusually high LKG/TC (typical range is 1.0–2.5). Double-check before saving.'
+      : null;
+  const looksSwapped = detectSwappedCaneValues(tons, rawAverageRate);
   const hasTons = Number.isFinite(tons) && tons >= 0;
   const hasArea = Number.isFinite(hectares) && hectares > 0;
   const totalLkg = hasTons && averageRate !== null ? tons * averageRate : null;
   return {
-    invalidRateIndex, averageRate, rateCount: rates.length,
+    invalidRateIndex,
+    rateError,
+    highRateWarning,
+    looksSwapped,
+    rawAverageRate,
+    averageRate,
+    rateCount: rates.length,
     totalLkg,
     tcPerHa: hasTons && hasArea ? tons / hectares : null,
     lkgPerHa: totalLkg !== null && hasArea ? totalLkg / hectares : null,
