@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient.js';
+import { checkIsReadOnly } from '../utils/lotPermissions.js';
 import {
   computePlantingFieldAreaHa,
   computePlantingFieldCentroid,
@@ -19,6 +20,31 @@ export const PLANTING_FIELDS_CACHE_PREFIX = 'caneready_planting_fields_v1';
 
 const DUPLICATE_PROJECT_NAME_MESSAGE =
   'A planting project with this name already exists. Choose a different name.';
+const READ_ONLY_WRITE_ERROR = 'Read-only accounts cannot modify planting projects or fields.';
+
+async function defaultResolvePlantingSessionUser() {
+  if (!supabase?.auth?.getSession) return null;
+  const { data } = await supabase.auth.getSession();
+  return data?.session?.user ?? null;
+}
+
+let resolvePlantingSessionUser = defaultResolvePlantingSessionUser;
+
+export function __setPlantingSessionResolverForTest(resolver) {
+  resolvePlantingSessionUser = typeof resolver === 'function' ? resolver : defaultResolvePlantingSessionUser;
+}
+
+async function ensureCanWritePlanting() {
+  try {
+    const user = await resolvePlantingSessionUser();
+    if (checkIsReadOnly(user)) {
+      return { ok: false, error: READ_ONLY_WRITE_ERROR };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: READ_ONLY_WRITE_ERROR };
+  }
+}
 
 function buildPlantingScope(userId) {
   const projectUrl = import.meta.env?.VITE_SUPABASE_URL || 'local';
@@ -262,6 +288,8 @@ export async function listProjects({ includeArchived = false } = {}) {
 }
 
 export async function createProject({ name, description = '', settings = {} }) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, project: null, error: access.error };
   const cleanName = String(name || '').trim();
   if (!cleanName) {
     return { ok: false, project: null, error: 'Project name is required.' };
@@ -305,6 +333,8 @@ export async function createProject({ name, description = '', settings = {} }) {
 }
 
 export async function renameProject(projectId, { name, description } = {}) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, project: null, error: access.error };
   if (!projectId) {
     return { ok: false, project: null, error: 'Missing project id.' };
   }
@@ -351,6 +381,8 @@ export async function renameProject(projectId, { name, description } = {}) {
 }
 
 export async function archiveProject(projectId) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, project: null, error: access.error };
   if (!projectId) {
     return { ok: false, project: null, error: 'Missing project id.' };
   }
@@ -411,6 +443,8 @@ export async function listFields(projectId) {
 }
 
 export async function createField(projectId, fieldData = {}) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, field: null, error: access.error };
   if (!projectId) {
     return { ok: false, field: null, error: 'Select a planting project first.' };
   }
@@ -502,6 +536,8 @@ export async function createField(projectId, fieldData = {}) {
 }
 
 export async function updateField(fieldId, updates = {}) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, field: null, error: access.error };
   if (!fieldId) {
     return { ok: false, field: null, error: 'Missing planting field id.' };
   }
@@ -603,6 +639,8 @@ export async function updateField(fieldId, updates = {}) {
 }
 
 export async function deleteField(fieldId) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, error: access.error };
   if (!fieldId) {
     return { ok: false, error: 'Missing planting field id.' };
   }
@@ -659,6 +697,8 @@ function geoJsonPolygonToLeafletParts(geoJsonPolygon) {
 }
 
 export async function mergeFields(projectId, fieldsToMerge = []) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, mergedField: null, deletedIds: [], error: access.error };
   if (!projectId || !Array.isArray(fieldsToMerge) || fieldsToMerge.length < 2) {
     return { ok: false, mergedField: null, deletedIds: [], error: 'Select at least two planting fields to merge.' };
   }
@@ -695,6 +735,8 @@ export async function mergeFields(projectId, fieldsToMerge = []) {
 }
 
 export async function unmergeField(projectId, field) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, primaryField: null, createdFields: [], error: access.error };
   if (!projectId || !field) {
     return { ok: false, primaryField: null, createdFields: [], error: 'Select a merged planting field to unmerge.' };
   }
@@ -765,6 +807,10 @@ export async function unmergeField(projectId, field) {
 }
 
 export async function splitField(projectId, field, geoJsonPolygons = []) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) {
+    return { ok: false, updatedField: null, createdField: null, newId: null, error: access.error };
+  }
   if (!projectId || !field || !Array.isArray(geoJsonPolygons) || geoJsonPolygons.length !== 2) {
     return { ok: false, updatedField: null, createdField: null, newId: null, error: 'Split requires two resulting polygons.' };
   }
@@ -829,6 +875,8 @@ export async function splitField(projectId, field, geoJsonPolygons = []) {
 }
 
 export async function applyFieldCut(field, cutResult) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, field: null, error: access.error };
   if (!field || !cutResult?.ok) {
     return { ok: false, field: null, error: cutResult?.error || 'Invalid cut geometry.' };
   }
@@ -852,6 +900,8 @@ export async function applyFieldCut(field, cutResult) {
 }
 
 export async function resetFieldCut(field) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, field: null, error: access.error };
   if (!field) {
     return { ok: false, field: null, error: 'Missing planting field.' };
   }
@@ -871,6 +921,8 @@ export async function resetFieldCut(field) {
 }
 
 export async function createFieldsBatch(projectId, items = []) {
+  const access = await ensureCanWritePlanting();
+  if (!access.ok) return { ok: false, fields: [], error: access.error };
   if (!projectId || !Array.isArray(items) || items.length === 0) {
     return { ok: false, fields: [], error: 'No planting fields to import.' };
   }

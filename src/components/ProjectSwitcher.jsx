@@ -111,7 +111,7 @@ export default function ProjectSwitcher({
   };
 
   return (
-    <div ref={containerRef} className="relative min-w-0">
+    <div ref={containerRef} className="relative min-w-0 max-w-[138px] sm:max-w-[185px] md:max-w-[220px]">
       <button
         ref={triggerRef}
         type="button"
@@ -122,7 +122,7 @@ export default function ProjectSwitcher({
         title={activeLabel}
         onClick={() => setIsOpen((prev) => !prev)}
         className={
-          'inline-flex min-h-9 max-w-[138px] sm:max-w-[185px] md:max-w-[220px] items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-semibold transition-colors cursor-pointer ' +
+          'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-semibold transition-colors cursor-pointer ' +
           'border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] hover:bg-[var(--harvest-track)] ' +
           'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)]'
         }

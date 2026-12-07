@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useMemo, useRef, useEffect } from 'react';
 import {
   RefreshCw,
   Database,
@@ -24,7 +24,7 @@ import {
 } from '../utils/notificationState.js';
 import { getStatusColors } from '../utils/statusColors.js';
 import LiveStatusPill from './LiveStatusPill.jsx';
-import ProjectSwitcher from './ProjectSwitcher.jsx';
+const ProjectSwitcher = lazy(() => import('./ProjectSwitcher.jsx'));
 
 // Hidden for now: the "View Only" badge and the database/sync status pill.
 // Change to true to show them again (the pill is also the re-sync button).
@@ -273,7 +273,7 @@ const handleInstallClick = async () => {
   return (
     <>
     <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex shrink-0 items-center select-none">
-      <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
+      <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
         {/* Brand Identity & Project Switcher */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
           <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
@@ -327,10 +327,12 @@ const handleInstallClick = async () => {
             </p>
           </div>
           {projectSwitcher && (
-            <ProjectSwitcher
-              {...projectSwitcher}
-              isReadOnly={effectiveReadOnly}
-            />
+            <Suspense fallback={null}>
+              <ProjectSwitcher
+                {...projectSwitcher}
+                isReadOnly={effectiveReadOnly}
+              />
+            </Suspense>
           )}
         </div>
 
