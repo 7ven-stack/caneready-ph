@@ -204,9 +204,14 @@ html.dark .harvest-table-theme [data-harvest-status="Harvest Ongoing"] {
   --table-status-text: var(--cr-status-harvested-text);
 }
 .harvest-table-theme [data-harvest-status="No Date Set"] {
-  --table-status-accent: var(--cr-status-nodate);
-  --table-status-tint: var(--cr-status-nodate-tint);
-  --table-status-text: var(--cr-status-nodate-text);
+  --table-status-accent: #64748b;
+  --table-status-tint: color-mix(in oklab, #64748b 12%, var(--harvest-surface));
+  --table-status-text: #475569;
+}
+html.dark .harvest-table-theme [data-harvest-status="No Date Set"] {
+  --table-status-accent: #94a3b8;
+  --table-status-tint: color-mix(in oklab, #94a3b8 20%, var(--harvest-surface));
+  --table-status-text: #cbd5e1;
 }
 
 .harvest-table-status-mark { background-color: var(--table-status-accent); }

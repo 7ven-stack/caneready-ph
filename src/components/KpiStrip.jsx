@@ -27,6 +27,7 @@ const STATUS_CATEGORIES = [
   {
     key: 'Planned Later',
     label: 'Planned later (>30d)',
+    cardLabel: 'Planned later',
     shortLabel: 'Planned later',
   },
   {
@@ -268,7 +269,12 @@ export default function KpiStrip({
                       (isTotal ? 'bg-[var(--harvest-muted)]' : 'harvest-table-status-mark')
                     }
                   />
-                  {compactLabel ? (
+                  {stat.cardLabel ? (
+                    <>
+                      <span aria-hidden="true" className="truncate">{stat.cardLabel}</span>
+                      <span className="sr-only">{stat.label}</span>
+                    </>
+                  ) : compactLabel ? (
                     <>
                       <span aria-hidden="true" className="truncate xl:inline 2xl:hidden md:hidden">{stat.shortLabel}</span>
                       <span className="truncate md:not-sr-only xl:sr-only 2xl:not-sr-only">{stat.label}</span>
@@ -372,6 +378,7 @@ export default function KpiStrip({
               key={stat.key}
               type="button"
               data-harvest-status={stat.key}
+              aria-label={stat.label}
               aria-pressed={statusFilter === stat.key}
               disabled={!canSelectStatus}
               onClick={() => handleCardClick(stat.key)}
