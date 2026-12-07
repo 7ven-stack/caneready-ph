@@ -575,7 +575,7 @@ export default function LotInspectorDrawer({
       areaHa: null,
       tonsNetCane: row.netTons,
       lkgTc: row.lkgTc,
-      notes: `Mill ticket ${row.ticket} · Car ${row.car}`,
+      notes: row.ticket ? `Mill ticket ${row.ticket} · Car ${row.car}` : 'Mill delivery spreadsheet',
     }));
     deliveryImport.current = lotId;
     setImportingLotId(lotId);

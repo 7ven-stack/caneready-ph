@@ -5,6 +5,9 @@ const READING = /^\s*[:=|\s-]*\s*(?:\(?\s*(?:MT|ton(?:ne)?s?|[l1i]kg\s*\/\s*tc)\
 const REPORT_DATE = /^\|?\s*([0-9OIL]{1,2})\s*[/.-]\s*([0-9OIL]{1,2})\s*[/.-]\s*([0-9OIL]{4})(?![\p{L}\p{N}])/iu;
 const REPORT_IDS = /^[^\p{L}\p{N}]+([0-9OIL]{3,6})[^\p{L}\p{N}]+([0-9OIL]{5,9})[^\p{L}\p{N}]+[0-9OIL]{1,3}(?![\p{L}\p{N}])/iu;
 const REPORT_VALUE = /^[^\p{L}\p{N}+\-]*([0-9OILS]+(?:[.,][0-9OILS]+)?)(?![\p{L}\p{N}])/iu;
+const SPREADSHEET_HEADER = /\b[l1i]kg\s*\/\s*t[c0o]\b.*\bnet\s+cane\s*[^\p{L}\p{N}]*ton(?:ne)?s?\b.*\bdate\b/iu;
+const SPREADSHEET_DATE = /(?:^|[\s|])(\d{4}-\d{2}-\d{2})\s*\|?\s*$/;
+const SPREADSHEET_VALUES = /(?:^|[\s|])([0-9Oil]+[.,][0-9Oil]{1,3})[\s|]+([0-9Oil]+[.,][0-9Oil]{1,3})[\s|]*$/i;
 const DELIVERY_ID_PREFIX = 'mill-ticket-';
 
 function correctDigits(token) {
@@ -71,6 +74,40 @@ function readReportColumns(tail) {
   return values;
 }
 
+function isReportDate(date) {
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+export function parseMillReport(text, limits = LIMITS) {
+  const lines = cleanLines(text);
+  const header = lines.findIndex((line) => SPREADSHEET_HEADER.test(line));
+  if (header === -1) return parseWeeklyMillReport(text, limits);
+
+  const rows = [];
+  const occurrences = new Map();
+  let rowCount = 0;
+  for (const line of lines.slice(header + 1)) {
+    const dateMatch = SPREADSHEET_DATE.exec(line);
+    if (!dateMatch) continue;
+    rowCount += 1;
+    const [, date] = dateMatch;
+    const values = SPREADSHEET_VALUES.exec(line.slice(0, dateMatch.index));
+    if (!values || !isReportDate(date)) continue;
+    const lkgTc = readMeasurement(values[1], limits.lkgTc ?? LIMITS.lkgTc);
+    const netTons = readMeasurement(values[2], limits.netTons ?? LIMITS.netTons);
+    if (lkgTc === null || netTons === null) continue;
+
+    // Spreadsheet rows lack ticket numbers. Keep identical deliveries separate while recognizing repeat scans.
+    const key = `${DELIVERY_ID_PREFIX}spreadsheet-${date}-${netTons}-${lkgTc}`;
+    const occurrence = (occurrences.get(key) ?? 0) + 1;
+    occurrences.set(key, occurrence);
+    rows.push({ id: `${key}-${occurrence}`, date, netTons, lkgTc });
+  }
+
+  return { rows, rowCount, spreadsheet: true };
+}
+
 // Null identifies a single ticket. Keep the number of visible row starts for the scan review.
 export function parseWeeklyMillReport(text, limits = LIMITS) {
   const rows = [];
@@ -88,8 +125,7 @@ export function parseWeeklyMillReport(text, limits = LIMITS) {
     const [month, day, year] = dateMatch.slice(1).map(correctDigits);
     const [car, ticket] = idsMatch.slice(1).map(correctDigits);
     const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
-    const parsedDate = new Date(date);
-    if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) continue;
+    if (!isReportDate(date)) continue;
     const values = readReportColumns(line.slice(dateMatch[0].length + idsMatch[0].length));
     if (!values) continue;
     const [netTons, sugar, lkgTc] = values;
@@ -104,6 +140,19 @@ export function parseWeeklyMillReport(text, limits = LIMITS) {
 }
 
 export function combineMillReports(...reports) {
+  // A changed reading in a spreadsheet pass would produce a different ID for the same row.
+  // Use the most complete spreadsheet pass as a whole, preferring the detailed pass on ties.
+  let spreadsheet = null;
+  for (const report of reports) {
+    if (report?.spreadsheet && (!spreadsheet || report.rows.length >= spreadsheet.rows.length)) {
+      spreadsheet = report;
+    }
+  }
+  if (spreadsheet) {
+    const rowCount = Math.max(...reports.filter((report) => report?.spreadsheet).map((report) => report.rowCount));
+    return { rows: spreadsheet.rows, hasUnreadRows: rowCount > spreadsheet.rows.length };
+  }
+
   const rows = new Map();
   let rowCount = 0;
   for (const report of reports) {

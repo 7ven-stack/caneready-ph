@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, FileImage, LoaderCircle, Truck } from 'lucide-react';
-import { combineMillReports, parseMillTicket, parseWeeklyMillReport, removeMillReportRules } from '../utils/parseMillTicket.js';
+import { combineMillReports, parseMillReport, parseMillTicket, removeMillReportRules } from '../utils/parseMillTicket.js';
 
 const reportDateFormat = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'UTC' });
+const reportRateFormat = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const ACTION_CLASS = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-60';
 const SECONDARY_ACTION = ACTION_CLASS + ' border border-slate-300 text-slate-700 enabled:hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:enabled:hover:bg-slate-800';
 
@@ -23,7 +24,7 @@ async function loadTicketImage(file) {
 
 function prepareTicketImage(image, cleanTable = false) {
   const scale = Math.min(1, (cleanTable ? 2400 : 1600) / Math.max(image.naturalWidth, image.naturalHeight));
-  const canvas = document.createElement('canvas');
+  let canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   const ctx = canvas.getContext('2d');
@@ -35,6 +36,21 @@ function prepareTicketImage(image, cleanTable = false) {
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
     removeMillReportRules(pixels.data, pixels.width, pixels.height);
     ctx.putImageData(pixels, 0, 0);
+
+    // Enlarge small text after removing the grid and leave a margin around cropped tables.
+    const detailScale = Math.min(3, 2400 / Math.max(canvas.width, canvas.height));
+    const padding = 16;
+    const detail = document.createElement('canvas');
+    detail.width = Math.round(canvas.width * detailScale) + padding * 2;
+    detail.height = Math.round(canvas.height * detailScale) + padding * 2;
+    const detailContext = detail.getContext('2d');
+    if (!detailContext) throw new Error('The photo could not be prepared.');
+    detailContext.fillStyle = '#fff';
+    detailContext.fillRect(0, 0, detail.width, detail.height);
+    detailContext.drawImage(canvas, padding, padding, detail.width - padding * 2, detail.height - padding * 2);
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas = detail;
   }
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -85,7 +101,7 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
       if (currentScan.current !== scan) return;
       failureMessage = 'The scanner couldn’t start. Reload this page and try again, or enter the readings manually.';
       setNotice('Starting the scanner…');
-      const { createMillTicketWorker } = await import('../utils/millTicketOcr.js');
+      const { createMillTicketWorker, PSM } = await import('../utils/millTicketOcr.js');
       if (currentScan.current !== scan) return;
       scan.worker = await createMillTicketWorker();
       if (currentScan.current !== scan) return;
@@ -93,7 +109,7 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
       setNotice('Reading the photo for delivery dates, weights, and mill rates.');
       const { data } = await scan.worker.recognize(preparedImage);
       if (currentScan.current !== scan) return;
-      const firstReport = parseWeeklyMillReport(data.text);
+      const firstReport = parseMillReport(data.text);
       let secondReport = null;
       let detailedScanFailed = false;
       let values = firstReport ? null : parseMillTicket(data.text);
@@ -101,9 +117,11 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
         try {
           const detailedImage = await prepareTicketImage(image, true);
           if (currentScan.current !== scan) return;
+          await scan.worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+          if (currentScan.current !== scan) return;
           const { data: detailed } = await scan.worker.recognize(detailedImage);
           if (currentScan.current !== scan) return;
-          secondReport = parseWeeklyMillReport(detailed.text);
+          secondReport = parseMillReport(detailed.text);
           if (!firstReport && !secondReport) {
             const detailedValues = parseMillTicket(detailed.text);
             values = {
@@ -177,7 +195,7 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
         <div className="min-w-0">
           <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Scan mill ticket</h4>
           <p className="mt-1 break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            Scan one ticket or a weekly delivery report for <strong className="font-semibold">{lotId}</strong>.
+            Scan a ticket, weekly report, or delivery spreadsheet for <strong className="font-semibold">{lotId}</strong>.
           </p>
         </div>
       </div>
@@ -198,9 +216,9 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
       </p>
       {report?.rows.length > 0 && (
         <fieldset disabled={controlsDisabled} className="min-w-0 space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-700">
-          <legend className="sr-only">Review weekly deliveries</legend>
+          <legend className="sr-only">Review deliveries</legend>
           <div className="flex flex-wrap items-center justify-between gap-x-2">
-            <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Review weekly deliveries</h5>
+            <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Review deliveries</h5>
             {available.length > 1 && (
               <button type="button" onClick={() => setExcludedIds(new Set(selected.length === available.length ? available.map(({ id }) => id) : []))}
                 className={ACTION_CLASS + ' text-emerald-800 enabled:hover:bg-emerald-100 dark:text-emerald-300 dark:enabled:hover:bg-emerald-900'}>
@@ -234,10 +252,11 @@ export default function MillTicketScanner({ lotId, today, entries, onRead, onImp
                       className="h-4 w-4 shrink-0 accent-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" />
                     <span className="min-w-0 flex-1 space-y-0.5 break-words">
                       <span className="block font-semibold text-slate-900 dark:text-slate-100">
-                        <time dateTime={row.date}>{reportDateFormat.format(new Date(row.date))}</time> · Ticket {row.ticket}
+                        <time dateTime={row.date}>{reportDateFormat.format(new Date(row.date))}</time>
+                        {row.ticket && ` · Ticket ${row.ticket}`}
                       </span>
                       <span className="block tabular-nums text-slate-600 dark:text-slate-300">
-                        {status || `Car ${row.car} · ${row.netTons.toFixed(3)} MT · ${row.lkgTc.toFixed(2)} LKG/TC`}
+                        {status || `${row.car ? `Car ${row.car} · ` : ''}${row.netTons.toFixed(3)} MT · ${reportRateFormat.format(row.lkgTc)} LKG/TC`}
                       </span>
                     </span>
                   </label>

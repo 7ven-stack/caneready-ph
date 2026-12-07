@@ -6,6 +6,8 @@ import { simd } from 'wasm-feature-detect';
 // Same model as Tesseract.js's default English LSTM data, pinned to @tesseract.js-data/eng@1.0.0.
 import englishModelUrl from '../assets/ocr/eng.traineddata.gz?url';
 
+export { PSM } from 'tesseract.js';
+
 export async function createMillTicketWorker() {
   const langPath = englishModelUrl.slice(0, englishModelUrl.lastIndexOf('/'));
   const corePath = await simd() ? simdCoreUrl : coreUrl;
