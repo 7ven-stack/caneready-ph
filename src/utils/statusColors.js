@@ -1,20 +1,21 @@
-import { getCanonicalStatusBucket } from './caneCalculations.js';
+import { getCanonicalStatusBucket, getKpiStatusBucket } from './caneCalculations.js';
 
 /**
  * Single source of truth for harvest status colors across the app.
- * Reuses getCanonicalStatusBucket from caneCalculations.js (no second classification).
+ * Reuses getKpiStatusBucket / getCanonicalStatusBucket from caneCalculations.js.
  *
- * Restored palette (light/dark text shades adjusted where needed for WCAG AA contrast):
- * - Partial cut / Ongoing : Orange  (#f97316)
+ * Unified 7-bucket palette (light/dark text shades adjusted for WCAG AA contrast):
+ * - Partial cut           : Orange  (#f97316)
+ * - Ongoing (0% cut)      : Rose    (#e11d48 / #fb7185 dark)
  * - Harvest due (<=7d)    : Amber   (#eab308)
  * - Upcoming (8-30d)      : Blue    (#3b82f6)
  * - Planned later (>30d)  : Purple  (#a855f7)
  * - Fully harvested       : Green   (#10b981)
- * - No date / unknown     : Pink    (#fb7185)
+ * - No date set           : Slate   (#64748b / #94a3b8 dark)
  */
-const PARTIAL_OR_ONGOING = {
+const PARTIALLY_HARVESTED = {
   key: 'Partially Harvested',
-  label: 'Partial cut / Ongoing',
+  label: 'Partial cut',
   cssVar: '--cr-status-partial',
   light: {
     solid: '#f97316',
@@ -42,6 +43,38 @@ const PARTIAL_OR_ONGOING = {
   chip: 'bg-orange-100 text-orange-800 dark:bg-orange-900/70 dark:text-orange-200',
   cardTint:
     'border-orange-200 bg-gradient-to-r from-orange-50 to-slate-50 dark:border-orange-900 dark:from-orange-950/60 dark:to-slate-900',
+};
+
+const HARVEST_ONGOING = {
+  key: 'Harvest Ongoing',
+  label: 'Ongoing',
+  cssVar: '--cr-status-ongoing',
+  light: {
+    solid: '#e11d48',
+    softBg: '#fff1f2',
+    border: '#fda4af',
+    text: '#be123c',
+  },
+  dark: {
+    solid: '#fb7185',
+    softBg: 'rgba(159, 18, 57, 0.35)',
+    border: '#9f1239',
+    text: '#fda4af',
+  },
+  map: {
+    fill: '#e11d48',
+    stroke: '#ffe4e6',
+  },
+  bar: 'bg-rose-600 dark:bg-rose-400',
+  dot: 'bg-rose-600 dark:bg-rose-400',
+  bellBadge: 'bg-rose-600 text-slate-50 dark:bg-rose-400 dark:text-slate-950',
+  badge:
+    'bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800',
+  icon: 'text-rose-700 dark:text-rose-300',
+  text: 'text-rose-800 dark:text-rose-200',
+  chip: 'bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200',
+  cardTint:
+    'border-rose-200 bg-gradient-to-r from-rose-50 to-slate-50 dark:border-rose-900 dark:from-rose-950/60 dark:to-slate-900',
 };
 
 const HARVEST_DUE = {
@@ -177,36 +210,36 @@ const NO_DATE_SET = {
   label: 'No date set',
   cssVar: '--cr-status-nodate',
   light: {
-    solid: '#fb7185',
-    softBg: '#fff1f2',
-    border: '#fda4af',
-    text: '#9f1239',
+    solid: '#64748b',
+    softBg: '#f1f5f9',
+    border: '#cbd5e1',
+    text: '#475569',
   },
   dark: {
-    solid: '#fb7185',
-    softBg: 'rgba(159, 18, 57, 0.35)',
-    border: '#9f1239',
-    text: '#fecdd3',
+    solid: '#94a3b8',
+    softBg: 'rgba(100, 116, 139, 0.28)',
+    border: '#475569',
+    text: '#cbd5e1',
   },
   map: {
-    fill: '#fb7185',
-    stroke: '#ffe4e6',
+    fill: '#64748b',
+    stroke: '#f1f5f9',
   },
-  bar: 'bg-rose-400 dark:bg-rose-400',
-  dot: 'bg-rose-400 dark:bg-rose-400',
-  bellBadge: 'bg-rose-500 text-slate-50 dark:bg-rose-400 dark:text-slate-950',
+  bar: 'bg-slate-500 dark:bg-slate-400',
+  dot: 'bg-slate-500 dark:bg-slate-400',
+  bellBadge: 'bg-slate-600 text-slate-50 dark:bg-slate-400 dark:text-slate-950',
   badge:
-    'bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800',
-  icon: 'text-rose-700 dark:text-rose-300',
-  text: 'text-rose-800 dark:text-rose-200',
-  chip: 'bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200',
+    'bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700',
+  icon: 'text-slate-600 dark:text-slate-300',
+  text: 'text-slate-700 dark:text-slate-200',
+  chip: 'bg-slate-100 text-slate-700 dark:bg-slate-800/70 dark:text-slate-200',
   cardTint:
-    'border-rose-200 bg-gradient-to-r from-rose-50 to-slate-50 dark:border-rose-900 dark:from-rose-950/60 dark:to-slate-900',
+    'border-slate-200 bg-gradient-to-r from-slate-100 to-slate-50 dark:border-slate-800 dark:from-slate-900/70 dark:to-slate-900',
 };
 
 export const STATUS_COLORS = {
-  'Harvest Ongoing': PARTIAL_OR_ONGOING,
-  'Partially Harvested': PARTIAL_OR_ONGOING,
+  'Harvest Ongoing': HARVEST_ONGOING,
+  'Partially Harvested': PARTIALLY_HARVESTED,
   'Harvest Due': HARVEST_DUE,
   Upcoming: UPCOMING,
   'Planned Later': PLANNED_LATER,
@@ -215,7 +248,8 @@ export const STATUS_COLORS = {
 };
 
 export const STATUS_LEGEND_ITEMS = [
-  PARTIAL_OR_ONGOING,
+  PARTIALLY_HARVESTED,
+  HARVEST_ONGOING,
   HARVEST_DUE,
   UPCOMING,
   PLANNED_LATER,
@@ -253,19 +287,50 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && document
 }
 
 /**
- * Normalize a status string or lot object into its unified palette bucket key.
- * Collapses 'Harvest Ongoing' and 'Partially Harvested' to the shared orange bucket.
+ * Normalize a lot object or status string into one of the 7 unified KPI/map bucket keys.
  */
 export function getUnifiedStatusKey(statusOrLot) {
-  const canonical = getCanonicalStatusBucket(statusOrLot);
-  if (canonical === 'Harvest Ongoing') return 'Partially Harvested';
-  return STATUS_COLORS[canonical] ? canonical : 'No Date Set';
+  const bucket =
+    statusOrLot && typeof statusOrLot === 'object'
+      ? getKpiStatusBucket(statusOrLot)
+      : getCanonicalStatusBucket(statusOrLot);
+  return STATUS_COLORS[bucket] ? bucket : 'No Date Set';
 }
 
 /**
  * Return the unified color tokens and Tailwind utility classes for any lot or status string.
  */
 export function getStatusColors(statusOrLot) {
-  const canonical = getCanonicalStatusBucket(statusOrLot);
-  return STATUS_COLORS[canonical] || NO_DATE_SET;
+  const bucket = getUnifiedStatusKey(statusOrLot);
+  return STATUS_COLORS[bucket] || NO_DATE_SET;
+}
+
+export function hasPlottedBoundary(lot) {
+  if (!lot || typeof lot !== 'object') return false;
+  const isRing = (ring) => Array.isArray(ring) && ring.length >= 3;
+  if (Array.isArray(lot.multiCoordinates) && lot.multiCoordinates.some(isRing)) return true;
+  if (isRing(lot.coordinates) || isRing(lot.polygon)) return true;
+  if (typeof lot.storedBoundary === 'string' && lot.storedBoundary.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(lot.storedBoundary);
+      if (isRing(parsed)) return true;
+    } catch {}
+  }
+  return false;
+}
+
+export function summarizeMapLegend(lots = []) {
+  const counts = Object.fromEntries(STATUS_LEGEND_ITEMS.map((item) => [item.key, 0]));
+  let unplottedCount = 0;
+  for (let i = 0; i < lots.length; i += 1) {
+    const lot = lots[i];
+    const bucket = getKpiStatusBucket(lot);
+    counts[bucket] = (counts[bucket] || 0) + 1;
+    if (!hasPlottedBoundary(lot)) unplottedCount += 1;
+  }
+  return {
+    counts,
+    totalLots: lots.length,
+    unplottedCount,
+  };
 }

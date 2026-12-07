@@ -112,7 +112,7 @@ function lotNotFound(res) {
 }
 
 function sendApiError(res, error) {
-  if (error instanceof InvalidLotInput) return res.status(400).json({ error: 'Invalid lot data' });
+  if (error instanceof InvalidLotInput) return res.status(400).json({ error: error.message || 'Invalid lot data' });
   if (error?.code === 'ER_DUP_ENTRY' || error?.code === 11000) {
     return res.status(409).json({ error: 'Lot already exists' });
   }
@@ -278,7 +278,11 @@ app.patch('/api/lots/:id/dispatch', async (req, res) => {
   try {
     const { id } = req.params;
     if (!validLotId(id)) throw new InvalidLotInput();
-    const fields = parseDispatch(req.body);
+    const existingLot = DB_ENGINE !== 'mysql' && DB_ENGINE !== 'mongodb'
+      ? readJsonDb().find((lot) => lot.id === id)
+      : null;
+    const existingEntries = existingLot?.dispatch?.harvestEntries ?? existingLot?.harvestEntries ?? [];
+    const fields = parseDispatch(req.body, existingEntries);
     const { dispatch } = fields;
 
     if (DB_ENGINE === 'mysql' && mysqlPool) {

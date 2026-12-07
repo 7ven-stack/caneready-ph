@@ -53,7 +53,7 @@ import {
   getHarvestPlanSummary,
   getHarvestDay,
 } from '../utils/caneCalculations';
-import { STATUS_LEGEND_ITEMS, getStatusColors, getUnifiedStatusKey } from '../utils/statusColors.js';
+import { STATUS_LEGEND_ITEMS, getStatusColors, summarizeMapLegend } from '../utils/statusColors.js';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
@@ -554,7 +554,7 @@ function ringCentroid(ring) {
 }
 
 function getLotStyle(lot, sel) {
-  const statusMap = getStatusColors(lot.status).map;
+  const statusMap = getStatusColors(lot).map;
   const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet.has(lot.id));
   const isMultiSel = Boolean(sel.multiLotSet && sel.multiLotSet.has(lot.id));
   const isPopupSel = Boolean(sel.mapMode === 'view' && sel.popupId === lot.id);
@@ -1392,7 +1392,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                   const isSel = isMergeMode
                     ? mergeSet.has(lot.id)
                     : isMulti || activePopupLotId === lot.id;
-                  const mapPalette = getStatusColors(lot.status).map;
+                  const mapPalette = getStatusColors(lot).map;
                   const treePhotos = getPhotosForLot ? getPhotosForLot(lot) : null;
 
                   return (
@@ -3001,16 +3001,8 @@ export default React.memo(function ParcelMapView({
     return count;
   }, [visibleFilteredLots, visibleFilteredKmls, hiddenLotSet, hiddenKmlSet]);
 
-  const legendStatusCounts = useMemo(() => {
-    const counts = {};
-    for (let i = 0; i < visibleFilteredLots.length; i += 1) {
-      const lot = visibleFilteredLots[i];
-      if (hiddenLotSet.has(lot.id)) continue;
-      const bucket = getUnifiedStatusKey(lot.status);
-      counts[bucket] = (counts[bucket] || 0) + 1;
-    }
-    return counts;
-  }, [visibleFilteredLots, hiddenLotSet]);
+  const mapLegendSummary = useMemo(() => summarizeMapLegend(lots), [lots]);
+  const legendStatusCounts = mapLegendSummary.counts;
 
   // GeoJSON uses [lng, lat]; Leaflet fitBounds/latLngBounds expects [lat, lng].
   // getLotRings and feat.coordinates already store Leaflet [lat, lng] pairs converted at load time.
@@ -4275,7 +4267,7 @@ export default React.memo(function ParcelMapView({
         const lot = layerEntry?.lot || markerEntry?.lot;
         if (!lot) continue;
 
-        const statusFill = getStatusColors(lot.status).map.fill;
+        const statusFill = getStatusColors(lot).map.fill;
         let flashLayer = null;
 
         if (showPolygons && layerEntry?.layer) {
@@ -5682,37 +5674,45 @@ export default React.memo(function ParcelMapView({
           id="cane-map-status-legend"
           className="border-b border-[var(--cr-border)] px-3 py-2"
         >
-          {visibleFilteredLots.length === 0 ? (
+          {lots.length === 0 ? (
             <p className="text-[11px] text-[var(--harvest-muted)]">
-              No plotted fields match the current filter.
+              No planter lots available.
             </p>
           ) : (
-            <ul className="space-y-1">
-              {STATUS_LEGEND_ITEMS.map((item) => {
-                const count = legendStatusCounts[item.key] || 0;
-                return (
-                  <li
-                    key={item.key}
-                    className={
-                      'flex items-center justify-between gap-3 text-[11px] ' +
-                      (count === 0 ? 'opacity-50' : '')
-                    }
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: item.map.fill, borderColor: item.map.stroke }}
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
-                      />
-                      <span className="truncate font-medium">{item.label}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
-                      {count}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              <ul className="space-y-1">
+                {STATUS_LEGEND_ITEMS.map((item) => {
+                  const count = legendStatusCounts[item.key] || 0;
+                  return (
+                    <li
+                      key={item.key}
+                      className={
+                        'flex items-center justify-between gap-3 text-[11px] ' +
+                        (count === 0 ? 'opacity-50' : '')
+                      }
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: item.map.fill, borderColor: item.map.stroke }}
+                          className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
+                        />
+                        <span className="truncate font-medium">{item.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
+                        {count}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {mapLegendSummary.unplottedCount > 0 && (
+                <p className="mt-1.5 border-t border-[var(--cr-border)] pt-1.5 text-[10px] text-[var(--harvest-muted)]">
+                  {mapLegendSummary.unplottedCount}{' '}
+                  {mapLegendSummary.unplottedCount === 1 ? 'lot' : 'lots'} not plotted (no boundary)
+                </p>
+              )}
+            </>
           )}
         </div>
       )}
@@ -7125,7 +7125,7 @@ export default React.memo(function ParcelMapView({
                 </div>
               ) : <div
                 className={
-                  'h-1.5 w-full ' + getStatusColors(activePopupLot.status).bar
+                  'h-1.5 w-full ' + getStatusColors(activePopupLot).bar
                 }
               />}
 
@@ -7263,7 +7263,7 @@ export default React.memo(function ParcelMapView({
                         >
                           <div
                             style={{ width: progressPct + '%' }}
-                            className={'h-full rounded-full ' + getStatusColors(activePopupLot.status).bar}
+                            className={'h-full rounded-full ' + getStatusColors(activePopupLot).bar}
                           />
                         </div>
                         <div className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -7271,7 +7271,7 @@ export default React.memo(function ParcelMapView({
                         </div>
                       </div>
                     </div>
-                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusColors(activePopupLot.status).badge}>
+                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusColors(activePopupLot).badge}>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-80">
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{plan.label}</span>

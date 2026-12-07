@@ -28,6 +28,7 @@ import {
   formatWeekRange,
   normalizeHarvestEntries,
   calculateHarvestEntryProduction,
+  validateLkgTcInput,
   getHarvestPlanSummary,
   getHarvestDay,
   getHarvestTracker,
@@ -297,6 +298,8 @@ export default function LotInspectorDrawer({
 
   const [isCutFormOpen, setIsCutFormOpen] = useState(false);
   const [cutFormError, setCutFormError] = useState('');
+  const [confirmSwappedValues, setConfirmSwappedValues] = useState(false);
+  const [editLkgError, setEditLkgError] = useState('');
   const [cutForm, setCutForm] = useState({
     date: '',
     areaHa: '',
@@ -373,6 +376,8 @@ export default function LotInspectorDrawer({
     setIsEditingInfo(Boolean(lotId && initialEditMode && !isReadOnly));
     setActiveTab(initialTab === 'dispatch' ? 'dispatch' : 'overview');
     setConfirmDelete(false);
+    setConfirmSwappedValues(false);
+    setEditLkgError('');
     setIsCutFormOpen(false);
     setIsScheduleOpen(false);
     setSavedBanner('');
@@ -481,6 +486,15 @@ export default function LotInspectorDrawer({
   const parsedTons = parseOptionalNumber(cutForm.tonsNetCane);
   const tonsInput = parsedTons > 1e8 ? null : parsedTons;
   const production = calculateHarvestEntryProduction(tonsInput, validCutArea, cutForm.millRates);
+  const originalEditLkgTc = hasNumber(renderedLot.lkgTc) ? Number(renderedLot.lkgTc) : null;
+  const parsedEditLkgTc = parseOptionalNumber(editForm.lkgTc);
+  const editLkgRaw = String(editForm.lkgTc ?? '').trim();
+  const editLkgChanged = editLkgRaw === ''
+    ? originalEditLkgTc !== null
+    : parsedEditLkgTc === null || parsedEditLkgTc !== originalEditLkgTc;
+  const editLkgValidation = editLkgChanged
+    ? validateLkgTcInput(editLkgRaw)
+    : { ok: true, error: null, warning: parsedEditLkgTc !== null && parsedEditLkgTc > 3 && parsedEditLkgTc <= 10 ? validateLkgTcInput(parsedEditLkgTc).warning : null };
   const tracker = renderedLot.harvestTracker ?? getHarvestTracker(renderedLot);
   const ongoing = tracker.state === 'ongoing';
   const HarvestPlanCard = ongoing ? HarvestOngoingCard : 'section';
@@ -550,10 +564,11 @@ export default function LotInspectorDrawer({
       };
     });
     setCutFormError('');
+    setConfirmSwappedValues(false);
   };
 
-  const handleAddHarvestCut = (event) => {
-    event.preventDefault();
+  const handleAddHarvestCut = (event, { confirmedSwap = false } = {}) => {
+    event?.preventDefault?.();
     if (isReadOnly) return;
 
     if (canLogArea && cutForm.areaHa !== '' && !hasCutArea) {
@@ -565,6 +580,7 @@ export default function LotInspectorDrawer({
       return;
     }
     if (production.invalidRateIndex >= 0) {
+      setConfirmSwappedValues(false);
       document.getElementById(`cut-lkg-${production.invalidRateIndex}`)?.focus();
       return;
     }
@@ -573,6 +589,10 @@ export default function LotInspectorDrawer({
     const hasFigures = hasCutArea || tonsNetCane !== null || lkgTc !== null;
     if (!hasFigures) {
       setCutFormError('Enter hectares cut, net cane weight, or LKG/TC to save a harvest entry.');
+      return;
+    }
+    if (production.looksSwapped && !confirmedSwap && !confirmSwappedValues) {
+      setConfirmSwappedValues(true);
       return;
     }
 
@@ -590,6 +610,7 @@ export default function LotInspectorDrawer({
     const nextCutHa = nextEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
     const completesLot = totalAreaHa > 0 && nextCutHa >= totalAreaHa - 0.005;
 
+    setConfirmSwappedValues(false);
     setSelectedReportDate(newEntry.date);
     setIsCutFormOpen(false);
     persistHarvestEntries(
@@ -617,6 +638,12 @@ export default function LotInspectorDrawer({
   const handleSaveInfoSubmit = (e) => {
     e.preventDefault();
     if (isReadOnly) return;
+    if (editLkgChanged && !editLkgValidation.ok) {
+      setEditLkgError(editLkgValidation.error);
+      document.getElementById('lot-lkg-tc')?.focus();
+      return;
+    }
+    setEditLkgError('');
     const newLat = geometryLocked ? lat : parseFloat(editForm.latitude) || lat;
     const newLng = geometryLocked ? lng : parseFloat(editForm.longitude) || lng;
     const newArea = geometryLocked ? totalAreaHa : Math.max(0.1, parseFloat(editForm.areaHa) || totalAreaHa);
@@ -1069,7 +1096,10 @@ export default function LotInspectorDrawer({
                         max={1e8}
                         placeholder="e.g. 13.400"
                         value={cutForm.tonsNetCane}
-                        onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }))}
+                        onChange={(e) => {
+                          setConfirmSwappedValues(false);
+                          setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }));
+                        }}
                         className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
                       />
                       {cutForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
@@ -1082,7 +1112,13 @@ export default function LotInspectorDrawer({
                               <input
                                 id={`cut-lkg-${index}`}
                                 aria-label={index > 0 ? `LKG/TC reading ${index + 1}` : undefined}
-                                aria-describedby={production.invalidRateIndex === index ? 'cut-lkg-help cut-lkg-error' : 'cut-lkg-help'}
+                                aria-describedby={
+                                  production.invalidRateIndex === index
+                                    ? 'cut-lkg-help cut-lkg-error'
+                                    : production.highRateWarning
+                                    ? 'cut-lkg-help cut-lkg-warn'
+                                    : 'cut-lkg-help'
+                                }
                                 aria-invalid={production.invalidRateIndex === index}
                                 autoFocus={index > 0}
                                 type="text"
@@ -1092,6 +1128,7 @@ export default function LotInspectorDrawer({
                                 value={value}
                                 onChange={(event) => {
                                   const nextValue = event.target.value;
+                                  setConfirmSwappedValues(false);
                                   setCutForm((current) => ({ ...current, scannedRate: false, millRates: current.millRates.map((rate, position) =>
                                     position === index ? nextValue : rate) }));
                                 }}
@@ -1111,7 +1148,15 @@ export default function LotInspectorDrawer({
                       <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
                       {cutForm.scannedRate && <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
                       {production.invalidRateIndex >= 0 && (
-                        <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
+                        <p id="cut-lkg-error" role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                          {production.rateError || 'Enter non-negative numbers up to 10 (e.g. 1.60, 1.40).'}
+                          {production.looksSwapped ? ' Values look swapped between net cane tons and LKG/TC.' : ''}
+                        </p>
+                      )}
+                      {production.invalidRateIndex < 0 && production.highRateWarning && (
+                        <p id="cut-lkg-warn" className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                          {production.highRateWarning}
+                        </p>
                       )}
                       {production.averageRate !== null && production.rateCount > 1 && (
                         <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
@@ -1138,6 +1183,50 @@ export default function LotInspectorDrawer({
                       className={INPUT_CLASS + ' h-10 text-xs'}
                     />
                   </Field>
+
+                  {confirmSwappedValues && production.looksSwapped && (
+                    <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100 space-y-2">
+                      <p className="font-semibold">
+                        Values look swapped: net cane ({cutForm.tonsNetCane} MT) is lower than LKG/TC ({formatNumber(production.averageRate, 3)}). Confirm these are not swapped before saving.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {cutForm.millRates.length === 1 && !cutForm.millRates[0].includes(',') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prevTons = cutForm.tonsNetCane;
+                              const prevRate = cutForm.millRates[0];
+                              setConfirmSwappedValues(false);
+                              setCutForm((current) => ({
+                                ...current,
+                                tonsNetCane: prevRate.trim(),
+                                millRates: [prevTons.trim()],
+                                scannedTons: false,
+                                scannedRate: false,
+                              }));
+                            }}
+                            className="rounded-md border border-amber-400 bg-amber-100 px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-200 dark:border-amber-600 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
+                          >
+                            Swap values
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleAddHarvestCut(null, { confirmedSwap: true })}
+                          className="rounded-md bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500"
+                        >
+                          Save anyway
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSwappedValues(false)}
+                          className="px-2 py-1 font-medium text-amber-900 hover:underline dark:text-amber-200"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {cutFormError && (
                     <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
@@ -1402,12 +1491,33 @@ export default function LotInspectorDrawer({
                         step="any"
                         min="0"
                         placeholder="0.00"
+                        aria-invalid={Boolean(editLkgError)}
+                        aria-describedby={
+                          editLkgError
+                            ? 'lot-lkg-error'
+                            : editLkgValidation.warning
+                            ? 'lot-lkg-warning'
+                            : undefined
+                        }
                         value={editForm.lkgTc}
-                        onChange={setField('lkgTc')}
-                        className={INPUT_CLASS + ' tabular-nums'}
+                        onChange={(e) => {
+                          if (editLkgError) setEditLkgError('');
+                          setField('lkgTc')(e);
+                        }}
+                        className={INPUT_CLASS + ' tabular-nums aria-invalid:border-rose-500'}
                       />
                     </Field>
                   </div>
+                  {editLkgError && (
+                    <p id="lot-lkg-error" role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                      {editLkgError}
+                    </p>
+                  )}
+                  {!editLkgError && editLkgValidation.warning && (
+                    <p id="lot-lkg-warning" className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                      {editLkgValidation.warning}
+                    </p>
+                  )}
                   <p className="text-[11px] leading-snug text-slate-500">
                     Actual figures from the planter. Leave blank if not known yet.
                   </p>

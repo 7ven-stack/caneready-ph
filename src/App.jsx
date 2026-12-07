@@ -7,7 +7,7 @@ import {
   computeCentroidLatLng,
   describeHarvestPlan,
   getHarvestDay,
-  isPartiallyHarvested,
+  getKpiStatusBucket,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -486,8 +486,7 @@ export default function App({ session, user, isReadOnly = false }) {
     const q = searchQuery.toLowerCase();
     return lots
       .filter((lot) => {
-        const matchesStatus = statusFilter === 'ALL' ||
-          (statusFilter === 'Partially Harvested' ? isPartiallyHarvested(lot) : lot.status === statusFilter);
+        const matchesStatus = statusFilter === 'ALL' || getKpiStatusBucket(lot) === statusFilter;
         const matchesCity = cityFilter === 'ALL' || lot.city === cityFilter;
         const matchesAssoc =
           associationFilter === 'ALL' || lot.association === associationFilter;
