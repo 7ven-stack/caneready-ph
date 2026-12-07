@@ -1531,6 +1531,7 @@ export default React.memo(function ParcelMapView({
   locateLotRequest = null,
   newlyRegisteredLot = null,
   subscribeRemoteFlash,
+  mapViewGetterRef = null,
   isLoadingLots = false,
   loadError = false,
   onRetryLoad,
@@ -3607,6 +3608,15 @@ export default React.memo(function ParcelMapView({
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     editLayerGroupRef.current = L.featureGroup().addTo(map);
     mapInstanceRef.current = map;
+    if (mapViewGetterRef) {
+      mapViewGetterRef.current = () => {
+        const center = map.getCenter();
+        return {
+          center: [Number(center.lat.toFixed(6)), Number(center.lng.toFixed(6))],
+          zoom: map.getZoom(),
+        };
+      };
+    }
 
     const animateLabelsZoom = ({ center, zoom }) => {
       clearTimeout(labelTimerRef.current);
@@ -3728,6 +3738,7 @@ export default React.memo(function ParcelMapView({
       resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
+      if (mapViewGetterRef) mapViewGetterRef.current = null;
       lotLayersRef.current = new Map();
       haloLayersRef.current = new Map();
       centroidMarkersRef.current = new Map();

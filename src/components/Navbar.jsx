@@ -24,6 +24,7 @@ import {
 } from '../utils/notificationState.js';
 import { getStatusColors } from '../utils/statusColors.js';
 import LiveStatusPill from './LiveStatusPill.jsx';
+import ProjectSwitcher from './ProjectSwitcher.jsx';
 
 // Hidden for now: the "View Only" badge and the database/sync status pill.
 // Change to true to show them again (the pill is also the re-sync button).
@@ -54,9 +55,15 @@ export default function Navbar({
   isReadOnly = false,
   liveStatus = 'offline',
   onRetryLive,
+  projectSwitcher = null,
+  onExportPlanting = null,
+  plantingDue30Count = 0,
 }) {
   const effectiveReadOnly = isReadOnly || (user ? checkIsReadOnly(user) : false);
-  const canExport = !effectiveReadOnly && Boolean(onExport);
+  const activePlantingProject = projectSwitcher?.activeProject || null;
+  const isPlantingMode = Boolean(projectSwitcher?.activeProjectId && activePlantingProject);
+  const activeExportHandler = isPlantingMode ? onExportPlanting : onExport;
+  const canExport = !effectiveReadOnly && Boolean(activeExportHandler);
   const showExport = canExport && viewMode !== 'analytics';
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isBellPulsing, setIsBellPulsing] = useState(false);
@@ -128,8 +135,11 @@ const handleInstallClick = async () => {
 };
 
   const notificationData = useMemo(
-    () => buildNotificationData(lots, notifState.readKeys, notifState.hiddenKeys),
-    [lots, notifState.readKeys, notifState.hiddenKeys]
+    () =>
+      isPlantingMode
+        ? { items: [], unreadCount: 0, dueCount: 0, totalCount: 0, unscheduledCount: 0 }
+        : buildNotificationData(lots, notifState.readKeys, notifState.hiddenKeys),
+    [isPlantingMode, lots, notifState.readKeys, notifState.hiddenKeys]
   );
 
   const {
@@ -264,27 +274,31 @@ const handleInstallClick = async () => {
     <>
     <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex shrink-0 items-center select-none">
       <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
-        {/* Brand Identity */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
+        {/* Brand Identity & Project Switcher */}
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+          <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
             <img src="/hpco-logo.png" alt="HPCO logo" className="h-full w-full object-contain" draggable={false} />
           </div>
-          <span className="cane-mobile-screen-title truncate text-lg font-semibold md:hidden">
-            {MAIN_VIEWS.find(({ id }) => id === viewMode)?.label}
-          </span>
+          {!projectSwitcher && (
+            <span className="cane-mobile-screen-title truncate text-lg font-semibold md:hidden">
+              {MAIN_VIEWS.find(({ id }) => id === viewMode)?.label}
+            </span>
+          )}
           {SHOW_STATUS_BADGES && isReadOnly && (
             <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               View Only
             </span>
           )}
-          <div className="hidden md:block truncate">
+          <div className="hidden md:block min-w-0 truncate">
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                 HPCO Harvest Profile
               </h1>
-              <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
-                CY 2026-2027
-              </span>
+              {!isPlantingMode && (
+                <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
+                  CY 2026-2027
+                </span>
+              )}
               {SHOW_STATUS_BADGES && isReadOnly && (
                 <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                   View Only
@@ -307,9 +321,17 @@ const handleInstallClick = async () => {
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
-              Planter Harvest Schedule, Field Hectarage &amp; GIS Coordinate Monitor
+              {isPlantingMode
+                ? `Planting Project · ${activePlantingProject.name}`
+                : 'Planter Harvest Schedule, Field Hectarage & GIS Coordinate Monitor'}
             </p>
           </div>
+          {projectSwitcher && (
+            <ProjectSwitcher
+              {...projectSwitcher}
+              isReadOnly={effectiveReadOnly}
+            />
+          )}
         </div>
 
         {/* Right Controls: Live Status + Table/Map Switcher + Notification Bell + Theme + Export + Sign Out */}
@@ -398,9 +420,24 @@ const handleInstallClick = async () => {
               dueCount={dueCount}
               totalCount={totalCount}
               unscheduledCount={unscheduledCount}
-              isLoading={isLoading}
-              hasLoadError={hasLoadError}
+              isLoading={!isPlantingMode && isLoading}
+              hasLoadError={!isPlantingMode && hasLoadError}
               isReadOnly={effectiveReadOnly}
+              emptyStateOverride={
+                isPlantingMode
+                  ? plantingDue30Count > 0
+                    ? {
+                        title: `${plantingDue30Count} planting ${plantingDue30Count === 1 ? 'field' : 'fields'} due within 30 days`,
+                        message:
+                          'Expected harvests for this planting project are tracked separately from harvest lots. Review them in Table or Analytics.',
+                      }
+                    : {
+                        title: 'No planting reminders',
+                        message:
+                          'No planting fields in this project are due for expected harvest within 30 days.',
+                      }
+                  : null
+              }
               onRetry={onRefresh}
               onClose={closeNotifications}
               onMarkRead={handleMarkRead}
@@ -431,10 +468,14 @@ const handleInstallClick = async () => {
             {canExport && (
               <IconButton
                 icon={Download}
-                label="Export planter harvest schedule & coordinates"
+                label={
+                  isPlantingMode
+                    ? 'Export planting fields (CSV)'
+                    : 'Export planter harvest schedule & coordinates'
+                }
                 disabled={!showExport}
                 disabledReason="Switch to Table or Map view to export"
-                onClick={() => onExport()}
+                onClick={() => activeExportHandler?.()}
               />
             )}
 
@@ -479,7 +520,7 @@ const handleInstallClick = async () => {
                 disabled={!showExport}
                 onClick={() => {
                   closeMobileOverflow();
-                  onExport();
+                  activeExportHandler?.();
                 }}
                 className="cane-mobile-menu-row flex w-full items-center gap-3 rounded-lg px-3 text-left"
               >

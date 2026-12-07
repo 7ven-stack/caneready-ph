@@ -60,6 +60,7 @@ export default function NotificationPanel({
   onSelectLot,
   onRescheduleLot,
   onReviewUnscheduled,
+  emptyStateOverride = null,
 }) {
   const [activeTab, setActiveTab] = useState('ALL');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
@@ -317,10 +318,10 @@ export default function NotificationPanel({
                 <Check className="w-5 h-5" aria-hidden="true" />
               </div>
               <p className="text-sm font-bold text-[var(--harvest-ink)]">
-                You&apos;re all caught up
+                {emptyStateOverride?.title || "You're all caught up"}
               </p>
               <p className="text-xs text-[var(--harvest-muted)]">
-                {emptyMessage}
+                {emptyStateOverride?.message || emptyMessage}
               </p>
             </div>
           ) : (
