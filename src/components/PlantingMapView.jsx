@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import {
   computePlantingFieldAreaHa,
+  findMatchingPlantingField,
   getFieldLegendBand,
   getPlantingLegendConfig,
   groupPlantingFieldsForSidebar,
 } from '../utils/plantingCalculations.js';
+import { pointInRing } from '../utils/caneCalculations.js';
 import {
   computeCutGeometry,
   snapPointToLotBoundary,
@@ -335,6 +337,8 @@ export default React.memo(function PlantingMapView({
   const [hiddenKmlIds, setHiddenKmlIds] = useState([]);
   const [hoveredFieldId, setHoveredFieldId] = useState(null);
   const [treeHoveredIds, setTreeHoveredIds] = useState(null);
+  const [pulsedFieldIds, setPulsedFieldIds] = useState(null);
+  const pulseTimerRef = useRef(0);
   const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
   const [mappingHighlight, setMappingHighlight] = useState(null);
   const [isPickingReport, setIsPickingReport] = useState(false);
@@ -445,6 +449,8 @@ export default React.memo(function PlantingMapView({
     setHiddenKmlIds([]);
     setHoveredFieldId(null);
     setTreeHoveredIds(null);
+    setPulsedFieldIds(null);
+    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
     setIsTodayMappingOpen(false);
     setMappingHighlight(null);
     setIsPickingReport(false);
@@ -612,6 +618,25 @@ export default React.memo(function PlantingMapView({
     }
     setTreeHoveredIds(new Set(groupFields.map((f) => String(f.id))));
   }, []);
+
+  const pulseFieldIds = useCallback((fieldIds) => {
+    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    if (!Array.isArray(fieldIds) || fieldIds.length === 0) {
+      setPulsedFieldIds(null);
+      return;
+    }
+    setPulsedFieldIds(new Set(fieldIds.map((id) => String(id))));
+    pulseTimerRef.current = setTimeout(() => {
+      setPulsedFieldIds(null);
+    }, 850);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    },
+    []
+  );
 
   const collectProjectBounds = useCallback((targetFields) => {
     const bounds = L.latLngBounds([]);
@@ -956,6 +981,7 @@ export default React.memo(function PlantingMapView({
       const isReportSel = Boolean(sel.isPickingReport && sel.reportSelectedSet?.has(fieldId));
       const isHovered =
         String(sel.hoveredId) === fieldId || Boolean(sel.treeHoveredSet?.has(fieldId));
+      const isPulsed = Boolean(sel.pulsedSet?.has(fieldId));
       const selected = sel.isMergeMode
         ? isMergeSel
         : sel.isPickingReport
@@ -968,13 +994,24 @@ export default React.memo(function PlantingMapView({
             ? '#f5f3ff'
             : isReportSel
               ? '#e0f2fe'
-              : selected || isHovered
-                ? '#f8fafc'
-                : palette.stroke,
+              : isPulsed
+                ? '#ffffff'
+                : selected || isHovered
+                  ? '#f8fafc'
+                  : palette.stroke,
           fillColor: isMergeSel ? '#7c3aed' : isReportSel ? '#0284c7' : palette.fill,
-          weight: selected ? 3 : isHovered ? 2.5 : isHighZoom ? 2 : 1.5,
-          opacity: 0.95,
-          fillOpacity: isMergeSel || isReportSel ? 0.65 : selected ? 0.62 : isHovered ? 0.56 : 0.44,
+          weight: isPulsed ? 4 : selected ? 3 : isHovered ? 2.5 : isHighZoom ? 2 : 1.5,
+          opacity: isPulsed ? 1 : 0.95,
+          fillOpacity:
+            isMergeSel || isReportSel
+              ? 0.65
+              : isPulsed
+                ? 0.72
+                : selected
+                  ? 0.62
+                  : isHovered
+                    ? 0.56
+                    : 0.44,
         },
       };
     };
@@ -1011,6 +1048,7 @@ export default React.memo(function PlantingMapView({
         selectedId: selectedFieldId,
         hoveredId: hoveredFieldId,
         treeHoveredSet: treeHoveredIds,
+        pulsedSet: pulsedFieldIds,
         isMergeMode,
         mergeSet,
         isPickingReport,
@@ -1043,13 +1081,14 @@ export default React.memo(function PlantingMapView({
       const isHover =
         String(hoveredFieldId) === String(field.id) ||
         Boolean(treeHoveredIds?.has(String(field.id)));
+      const isPulsed = Boolean(pulsedFieldIds?.has(String(field.id)));
       const fieldHoles = holesMap[String(field.id)] || [];
       const haloLatLngs = ringsToLatLngsWithHoles(rings, fieldHoles);
 
       const hStyle = {
         color: haloColor,
-        weight: isSel ? 5 : isHover ? 4.5 : isHighZoom ? 3.5 : 2.5,
-        opacity: isSel ? 0.95 : isHover ? 0.9 : 0.72,
+        weight: isPulsed ? 6.5 : isSel ? 5 : isHover ? 4.5 : isHighZoom ? 3.5 : 2.5,
+        opacity: isPulsed ? 1 : isSel ? 0.95 : isHover ? 0.9 : 0.72,
         fill: false,
         interactive: false,
       };
@@ -1107,6 +1146,7 @@ export default React.memo(function PlantingMapView({
     selectedFieldId,
     hoveredFieldId,
     treeHoveredIds,
+    pulsedFieldIds,
     darkMode,
     basemapKey,
     hiddenFieldSet,
@@ -1893,6 +1933,53 @@ export default React.memo(function PlantingMapView({
     return () => window.removeEventListener('keydown', onEscape);
   }, [isMapToolActive, searchedPin, handleCancelMapMode, clearSearchPin]);
 
+  // Focus a field with viewport offset for the open sidebar / info card, and optional pulse
+  const flyToFieldWithoutZoomingOut = useCallback(
+    (field, { pulse = false } = {}) => {
+      const map = mapInstanceRef.current;
+      if (!map || !field) return;
+
+      if (hiddenFieldSet.has(String(field.id))) {
+        setHiddenFieldIds((prev) => prev.filter((id) => String(id) !== String(field.id)));
+      }
+      setSelectedFieldId(field.id);
+
+      const cached = fieldLayersRef.current.get(field.id);
+      const bounds = cached?.bounds || getRingsBounds(getFieldRings(field));
+      const currentZoom = map.getZoom();
+      const targetZoom = Math.min(18, Math.max(currentZoom, pulse ? 17 : 16));
+
+      let center = null;
+      if (bounds && bounds.isValid()) {
+        center = bounds.getCenter();
+      } else if (Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
+        center = L.latLng(field.latitude, field.longitude);
+      }
+
+      if (center) {
+        const viewportW = map.getSize()?.x || 0;
+        const leftInset = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
+        const rightInset = !isPhone && viewportW > 640 ? 372 : 0;
+        const screenDx = isPhone ? 0 : Math.round((rightInset - leftInset) / 2);
+        const screenDy = isPhone ? 85 : -20;
+        const rad = (-(bearingRef.current || 0) * Math.PI) / 180;
+        const offsetX = screenDx * Math.cos(rad) - screenDy * Math.sin(rad);
+        const offsetY = screenDx * Math.sin(rad) + screenDy * Math.cos(rad);
+        const targetPt = map.project(center, targetZoom);
+        const offsetLatLng = map.unproject(
+          L.point(targetPt.x + offsetX, targetPt.y + offsetY),
+          targetZoom
+        );
+        map.flyTo(offsetLatLng, targetZoom, { animate: true, duration: 0.45 });
+      }
+
+      if (pulse) {
+        pulseFieldIds([field.id]);
+      }
+    },
+    [hiddenFieldSet, isSidePanelOpen, isDesktop, shownPanelWidth, isPhone, pulseFieldIds]
+  );
+
   const handleSearchSubmit = (event) => {
     event.preventDefault();
     setCoordError('');
@@ -1902,64 +1989,60 @@ export default React.memo(function PlantingMapView({
 
     const parsed = parseCoordinateInput(q);
     if (parsed) {
-      setIsSearchPopupOpen(false);
+      // pointInRing and Leaflet flyTo expect [lat, lng] (GeoJSON uses [lng, lat]).
+      const pt = [parsed.lat, parsed.lng];
+      const containingField =
+        fields.find((f) => {
+          const rings = getFieldRings(f);
+          if (!rings.some((ring) => pointInRing(pt, ring))) return false;
+          const fieldHoles = holesMap[String(f.id)] || [];
+          return !fieldHoles.some((hole) => pointInRing(pt, hole));
+        }) || null;
+
+      setSelectedFieldId(null);
+      setCopiedSearchPin(false);
+      setIsSearchPopupOpen(Boolean(containingField));
       setSearchedPin({
         lat: parsed.lat,
         lng: parsed.lng,
         coordDisplay: q,
         label: null,
+        isCoordSearch: true,
+        containingField,
       });
-      map?.flyTo([parsed.lat, parsed.lng], Math.max(map.getZoom(), 17), {
+      map?.flyTo(pt, 18, {
         animate: true,
-        duration: 0.55,
+        duration: 0.6,
       });
       return;
     }
 
-    const lower = q.toLowerCase();
-    const matched = fields.find(
-      (f) =>
-        (f.planterName || '').toLowerCase().includes(lower) ||
-        (f.hacienda || '').toLowerCase().includes(lower) ||
-        (f.variety || '').toLowerCase().includes(lower)
-    );
-    if (matched && Number.isFinite(matched.latitude) && Number.isFinite(matched.longitude)) {
-      setSelectedFieldId(matched.id);
+    const matched = findMatchingPlantingField(fields, q);
+    if (matched) {
+      const rings = getFieldRings(matched);
+      const bounds = getRingsBounds(rings);
+      const center = bounds?.isValid() ? bounds.getCenter() : null;
+      const lat = Number.isFinite(matched.latitude) ? matched.latitude : center?.lat;
+      const lng = Number.isFinite(matched.longitude) ? matched.longitude : center?.lng;
+
       setIsSearchPopupOpen(false);
-      setSearchedPin({
-        lat: matched.latitude,
-        lng: matched.longitude,
-        coordDisplay: `${matched.latitude.toFixed(5)}, ${matched.longitude.toFixed(5)}`,
-        label: matched.planterName || matched.hacienda || matched.variety || 'Planting field',
-      });
-      flyToFieldWithoutZoomingOut(matched);
+      setCopiedSearchPin(false);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        setSearchedPin({
+          lat,
+          lng,
+          coordDisplay: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          label: matched.planterName || matched.hacienda || matched.variety || 'Planting field',
+          isCoordSearch: false,
+          containingField: matched,
+        });
+      }
+      flyToFieldWithoutZoomingOut(matched, { pulse: true });
       return;
     }
 
     setCoordError('No matching coordinate or planting field found.');
   };
-
-  // Click sidebar row: fly to field WITHOUT zooming out
-  const flyToFieldWithoutZoomingOut = useCallback((field) => {
-    const map = mapInstanceRef.current;
-    if (!map || !field) return;
-    setSelectedFieldId(field.id);
-
-    const cached = fieldLayersRef.current.get(field.id);
-    const bounds = cached?.bounds || getRingsBounds(getFieldRings(field));
-    const currentZoom = map.getZoom();
-
-    if (bounds && bounds.isValid()) {
-      const center = bounds.getCenter();
-      const targetZoom = Math.max(currentZoom, 16);
-      map.flyTo(center, Math.min(18, targetZoom), { animate: true, duration: 0.45 });
-    } else if (Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
-      map.flyTo([field.latitude, field.longitude], Math.min(18, Math.max(currentZoom, 16)), {
-        animate: true,
-        duration: 0.45,
-      });
-    }
-  }, []);
 
   // External locate request (e.g., from Planting Table row action)
   useEffect(() => {
@@ -2865,9 +2948,16 @@ export default React.memo(function PlantingMapView({
               onClick={() => setIsSearchPopupOpen(true)}
               className="cane-search-label-pill absolute z-[415] flex max-w-[min(20rem,calc(100%-1.5rem))] -translate-x-1/2 -translate-y-full items-center gap-1 rounded-md px-2 py-1 text-left text-[10.5px] font-semibold leading-tight data-[below=true]:translate-y-0 cursor-pointer"
             >
-              {searchedPin.label && (
+              {(searchedPin.label || searchedPin.containingField) && (
                 <>
-                  <span className="max-w-[10rem] truncate">{searchedPin.label}</span>
+                  <span className="max-w-[10rem] truncate">
+                    {searchedPin.label ||
+                      `Inside ${
+                        searchedPin.containingField.planterName ||
+                        searchedPin.containingField.variety ||
+                        'field'
+                      }`}
+                  </span>
                   <span aria-hidden="true" className="opacity-55">·</span>
                 </>
               )}
@@ -2882,7 +2972,7 @@ export default React.memo(function PlantingMapView({
               role="dialog"
               aria-label="Search pin details"
               style={{ visibility: 'hidden' }}
-              className="group absolute z-[420] w-max max-w-[min(20rem,calc(100%-1rem))] -translate-x-1/2 -translate-y-full rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] px-3 py-2.5 text-xs text-[var(--harvest-ink)] shadow-xl data-[below=true]:translate-y-0"
+              className="group absolute z-[420] w-max max-w-[min(21rem,calc(100%-1rem))] -translate-x-1/2 -translate-y-full rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] px-3 py-2.5 text-xs text-[var(--harvest-ink)] shadow-xl data-[below=true]:translate-y-0"
             >
               <div className="flex items-center gap-2.5">
                 <div className="min-w-0 flex-1">
@@ -2925,6 +3015,31 @@ export default React.memo(function PlantingMapView({
                   </Tooltip>
                 </div>
               </div>
+              {searchedPin.containingField && (
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--cr-border)] pt-1.5">
+                  <span className="min-w-0 truncate text-[11px] text-[var(--harvest-muted)]">
+                    Inside:{' '}
+                    <strong className="font-semibold text-[var(--harvest-ink)]">
+                      {searchedPin.containingField.planterName ||
+                        searchedPin.containingField.variety ||
+                        'Planting field'}
+                    </strong>
+                    {Number(searchedPin.containingField.areaHa) > 0
+                      ? ` (${Number(searchedPin.containingField.areaHa).toFixed(2)} ha)`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSearchPopupOpen(false);
+                      flyToFieldWithoutZoomingOut(searchedPin.containingField, { pulse: true });
+                    }}
+                    className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold text-[var(--harvest-teal)] hover:bg-[var(--harvest-track)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
+                  >
+                    View field
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

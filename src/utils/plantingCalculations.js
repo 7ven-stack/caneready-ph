@@ -447,3 +447,21 @@ export function groupPlantingFieldsForSidebar(fields = []) {
     });
 }
 
+export function findMatchingPlantingField(fields = [], rawQuery = '') {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return null;
+  return (
+    (fields || []).find((field) => {
+      if (!field) return false;
+      return (
+        String(field.id || '').toLowerCase().includes(q) ||
+        String(field.planterName || '').toLowerCase().includes(q) ||
+        String(field.hacienda || '').toLowerCase().includes(q) ||
+        String(field.variety || '').toLowerCase().includes(q) ||
+        String(field.barangay || '').toLowerCase().includes(q) ||
+        String(field.city || '').toLowerCase().includes(q)
+      );
+    }) || null
+  );
+}
+
