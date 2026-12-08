@@ -8,7 +8,6 @@ import {
   Eraser,
   Pencil,
   RefreshCw,
-  Sprout,
   Undo2,
   X,
 } from 'lucide-react';
@@ -2851,30 +2850,6 @@ export default React.memo(function PlantingMapView({
           {!isSidePanelOpen && loadError && (
             <div className="absolute top-3 left-1/2 z-[410] w-max max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] shadow-lg">
               <PlantingFieldsError error={loadError} onRetry={onRetry} />
-            </div>
-          )}
-
-          {/* Empty project overlay */}
-          {!isLoading && !loadError && fields.length === 0 && !isDrawing && (
-            <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center p-4">
-              <div className="pointer-events-auto max-w-sm rounded-2xl border border-[var(--cr-border)] bg-[var(--harvest-surface)]/95 px-5 py-4 text-center shadow-xl backdrop-blur-xs space-y-2.5">
-                <div className="mx-auto grid size-10 place-items-center rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300">
-                  <Sprout className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <p className="text-sm font-bold text-[var(--harvest-ink)]">
-                  {isReadOnly ? 'No planting fields yet.' : 'No planting fields yet. Draw a field to start.'}
-                </p>
-                {!isReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => setMapMode('draw')}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--harvest-primary-solid)] px-3.5 text-xs font-semibold text-[var(--harvest-on-primary)] hover:bg-[var(--harvest-primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--harvest-focus)] cursor-pointer"
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Draw field</span>
-                  </button>
-                )}
-              </div>
             </div>
           )}
 
