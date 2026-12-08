@@ -2470,9 +2470,6 @@ export default React.memo(function PlantingMapView({
   const isSelectedMerged = selectedRings.length > 1;
   const canSplitSelected = Boolean(selectedField && isSelectedSingleRing && !isMergeMode && mapMode === 'view');
   const canUnmergeSelected = Boolean(selectedField && isSelectedMerged && !isMergeMode && mapMode === 'view');
-  const canReshapeSelected = Boolean(
-    isReshaping || (selectedField && isSelectedSingleRing && !isMergeMode && mapMode === 'view')
-  );
   const canCutHoleSelected = Boolean(
     isCuttingHole || (selectedField && selectedRings.length > 0 && !isMergeMode && mapMode === 'view')
   );
@@ -2522,6 +2519,7 @@ export default React.memo(function PlantingMapView({
         onClearSearch={handleClearSearch}
         basemapKey={basemapKey}
         onChangeBasemap={setBasemapKey}
+        canFitAll={visibleFilteredFields.length > 0}
         onFitAll={handleZoomToAllFields}
         isDrawing={isDrawing}
         canDraw={!isLoading && !loadError}
@@ -2562,9 +2560,7 @@ export default React.memo(function PlantingMapView({
         onStartSplit={handleStartSplit}
         canUnmerge={canUnmergeSelected}
         onUnmerge={handleUnmergeSelected}
-        canReshape={canReshapeSelected}
         isReshaping={isReshaping}
-        onStartReshape={handleStartReshape}
         canCutHole={canCutHoleSelected}
         isCuttingHole={isCuttingHole}
         onStartCutHole={handleStartCutHole}
@@ -2577,7 +2573,7 @@ export default React.memo(function PlantingMapView({
             : 'Delete field'
         }
         onDeleteField={handleDeleteSelectedField}
-        canImportKml={!toolBusy && !isLoading}
+        canImportKml={!toolBusy && !isLoading && !isMapToolActive}
         onImportKmlFile={handleImportKmlFile}
         canExportKml={
           !isMergeMode &&
@@ -2977,7 +2973,8 @@ export default React.memo(function PlantingMapView({
               compassButton={compassButton}
               onRotateLeft={() => rotateByStep(-15)}
               onRotateRight={() => rotateByStep(15)}
-              onFitAll={handleZoomToAllFields}
+              canFitAll={visibleFilteredFields.length > 0}
+        onFitAll={handleZoomToAllFields}
               canFitAll={visibleFilteredFields.length > 0}
               onZoomOut={() => mapInstanceRef.current?.zoomOut()}
               onZoomIn={() => mapInstanceRef.current?.zoomIn()}

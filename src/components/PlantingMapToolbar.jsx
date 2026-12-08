@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Scissors,
   Search,
-  Spline,
   Trash2,
   Unlink,
   Upload,
@@ -44,6 +43,7 @@ export default function PlantingMapToolbar({
   onClearSearch,
   basemapKey = 'googleSat',
   onChangeBasemap,
+  canFitAll = false,
   onFitAll,
   isDrawing = false,
   canDraw = true,
@@ -70,9 +70,7 @@ export default function PlantingMapToolbar({
   onStartSplit,
   canUnmerge = false,
   onUnmerge,
-  canReshape = false,
   isReshaping = false,
-  onStartReshape,
   canCutHole = false,
   isCuttingHole = false,
   onStartCutHole,
@@ -384,6 +382,8 @@ export default function PlantingMapToolbar({
           <IconButton
             icon={Maximize2}
             label="Fit all polygons in view"
+            disabled={!canFitAll}
+            disabledReason="No visible planting fields to fit"
             onClick={onFitAll}
           />
         </ButtonGroup>
@@ -493,22 +493,6 @@ export default function PlantingMapToolbar({
                 <button
                   type="button"
                   data-map-overflow-action
-                  disabled={isToolBusy || !canReshape}
-                  onClick={onStartReshape}
-                  aria-pressed={isReshaping}
-                  aria-label="Reshape field"
-                  title={canReshape ? 'Drag boundary corners to reshape' : 'Select an unmerged field to reshape'}
-                  className={
-                    'harvest-table-control flex min-h-12 items-center font-semibold ' +
-                    (isReshaping ? 'harvest-table-selected' : '')
-                  }
-                >
-                  <Spline className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Reshape Area</span>
-                </button>
-                <button
-                  type="button"
-                  data-map-overflow-action
                   disabled={isToolBusy || !canCutHole}
                   onClick={onStartCutHole}
                   aria-pressed={isCuttingHole}
@@ -572,15 +556,6 @@ export default function PlantingMapToolbar({
                   disabled={isToolBusy || !canUnmerge}
                   disabledReason="Select a merged planting field to unmerge"
                   onClick={onUnmerge}
-                />
-                <IconButton
-                  icon={Spline}
-                  label="Reshape Area"
-                  isToggle
-                  active={isReshaping}
-                  disabled={isToolBusy || !canReshape}
-                  disabledReason="Select a single unmerged planting field to reshape"
-                  onClick={onStartReshape}
                 />
                 <IconButton
                   icon={CircleMinus}
