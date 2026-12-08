@@ -324,7 +324,7 @@ export default function MapActionBar({
         {/* Top on <640px / Left+Center on >=640px: Mode Pill + Info Icon | Status/Steps */}
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {/* Slot 1: Mode Pill (+ Info Tooltip trigger right beside it) */}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 shrink items-center gap-1">
             <span
               title={title}
               style={{
@@ -332,7 +332,7 @@ export default function MapActionBar({
                 color: theme.fgVar,
                 borderColor: theme.borderVar,
               }}
-              className="inline-flex h-9 max-w-[11.5rem] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[13px] font-semibold tracking-tight transition-colors duration-150 motion-reduce:transition-none"
+              className="inline-flex h-9 max-w-[9.5rem] min-w-0 items-center gap-1.5 rounded-xl border px-2.5 text-[13px] font-semibold tracking-tight transition-colors duration-150 motion-reduce:transition-none"
             >
               <span
                 aria-hidden="true"
@@ -377,7 +377,11 @@ export default function MapActionBar({
 
             {hint && (
               <span
-                className="min-w-0 flex-1 truncate text-[13px] font-medium text-slate-600 dark:text-slate-300"
+                className={`${
+                  typeof hint === 'string' && hint.length <= 28
+                    ? 'shrink-0 whitespace-nowrap'
+                    : 'min-w-0 flex-1 truncate'
+                } text-[13px] font-medium text-slate-600 dark:text-slate-300`}
                 title={hint}
               >
                 {hint}

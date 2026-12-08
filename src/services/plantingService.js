@@ -880,11 +880,25 @@ export async function applyFieldCut(field, cutResult) {
       ? field.multiCoordinates
       : null);
 
+  const nextCoords =
+    Array.isArray(cutResult.coordinates) && cutResult.coordinates.length >= 3
+      ? cutResult.coordinates
+      : cutResult.outerRings?.[0] || field.coordinates;
+  const nextMulti = Array.isArray(cutResult.multiCoordinates)
+    ? cutResult.multiCoordinates
+    : cutResult.outerRings?.length > 1
+      ? cutResult.outerRings
+      : null;
+  const rawNextArea = cutResult.nextAreaHa ?? cutResult.remainingAreaHa ?? cutResult.areaHa;
+  const nextAreaHa = Number.isFinite(Number(rawNextArea)) ? Number(rawNextArea) : field.areaHa;
+
   return updateField(field.id, {
-    coordinates: cutResult.outerRings?.[0] || field.coordinates,
-    multiCoordinates: cutResult.outerRings?.length > 1 ? cutResult.outerRings : null,
+    coordinates: nextCoords,
+    multiCoordinates: nextMulti,
     holes: cutResult.holes || [],
-    areaHa: cutResult.remainingAreaHa,
+    areaHa: nextAreaHa,
+    ...(Number.isFinite(Number(cutResult.latitude)) ? { latitude: Number(cutResult.latitude) } : {}),
+    ...(Number.isFinite(Number(cutResult.longitude)) ? { longitude: Number(cutResult.longitude) } : {}),
     originalCoordinates: origCoords,
     originalMultiCoordinates: origMulti,
   });

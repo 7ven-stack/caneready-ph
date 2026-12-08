@@ -4,8 +4,10 @@ import 'leaflet/dist/leaflet.css';
 import { booleanValid, kinks, polygon } from '@turf/turf';
 import {
   Check,
+  CircleMinus,
   Copy,
   Eraser,
+  Magnet,
   Pencil,
   RefreshCw,
   Undo2,
@@ -329,6 +331,7 @@ export default React.memo(function PlantingMapView({
   const [reshapeTargetId, setReshapeTargetId] = useState(null);
   const [reshapeHistory, setReshapeHistory] = useState([]);
   const [cutTargetId, setCutTargetId] = useState(null);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [isMergeMode, setIsMergeMode] = useState(false);
   const [mergeSelectedIds, setMergeSelectedIds] = useState([]);
   const [splitState, setSplitState] = useState(null);
@@ -398,6 +401,8 @@ export default React.memo(function PlantingMapView({
   const isPickingReportRef = useRef(isPickingReport);
   isPickingReportRef.current = isPickingReport;
   const cutTargetRef = useRef(null);
+  const snapEnabledRef = useRef(snapEnabled);
+  snapEnabledRef.current = snapEnabled;
   const draftCoordsRef = useRef(draftCoords);
   draftCoordsRef.current = draftCoords;
   const leftInsetRef = useRef(isSidePanelOpen && isDesktop ? shownPanelWidth : 0);
@@ -773,6 +778,62 @@ export default React.memo(function PlantingMapView({
         : DEFAULT_CENTER;
     const initialZoom = Number.isFinite(startView?.zoom) ? startView.zoom : DEFAULT_ZOOM;
 
+    const guardCanvasRenderer = (renderer) => {
+      if (!renderer || renderer.__caneSafeGuard) return renderer;
+      renderer.__caneSafeGuard = true;
+      const origClear = renderer._clear;
+      const origRedraw = renderer._redraw;
+      const origRequestRedraw = renderer._requestRedraw;
+      const origOnRemove = renderer.onRemove;
+
+      if (typeof origClear === 'function') {
+        renderer._clear = function (...args) {
+          if (!this._ctx || !this._map) {
+            if (this._redrawRequest) {
+              L.Util.cancelAnimFrame(this._redrawRequest);
+              this._redrawRequest = null;
+            }
+            return;
+          }
+          return origClear.apply(this, args);
+        };
+      }
+      if (typeof origRedraw === 'function') {
+        renderer._redraw = function (...args) {
+          if (!this._ctx || !this._map) {
+            if (this._redrawRequest) {
+              L.Util.cancelAnimFrame(this._redrawRequest);
+              this._redrawRequest = null;
+            }
+            return;
+          }
+          return origRedraw.apply(this, args);
+        };
+      }
+      if (typeof origRequestRedraw === 'function') {
+        renderer._requestRedraw = function (...args) {
+          if (!this._ctx || !this._map) return;
+          return origRequestRedraw.apply(this, args);
+        };
+      }
+      if (typeof origOnRemove === 'function') {
+        renderer.onRemove = function (...args) {
+          if (this._redrawRequest) {
+            L.Util.cancelAnimFrame(this._redrawRequest);
+            this._redrawRequest = null;
+          }
+          const res = origOnRemove.apply(this, args);
+          if (this._redrawRequest) {
+            L.Util.cancelAnimFrame(this._redrawRequest);
+            this._redrawRequest = null;
+          }
+          return res;
+        };
+      }
+      return renderer;
+    };
+
+    const canvasRenderer = guardCanvasRenderer(L.canvas({ padding: 0.5, tolerance: 4 }));
     const map = L.map(container, {
       center: initialCenter,
       zoom: initialZoom,
@@ -787,8 +848,14 @@ export default React.memo(function PlantingMapView({
       wheelDebounceTime: 60,
       trackResize: false, // The ResizeObserver manages the map size.
       preferCanvas: true,
-      renderer: L.canvas({ padding: 0.5, tolerance: 4 }),
+      renderer: canvasRenderer,
     });
+    if (typeof map._createRenderer === 'function') {
+      const origCreateRenderer = map._createRenderer;
+      map._createRenderer = function (...args) {
+        return guardCanvasRenderer(origCreateRenderer.apply(this, args));
+      };
+    }
 
     patchDraggableForRotation(map.dragging._draggable, bearingRef);
 
@@ -862,8 +929,9 @@ export default React.memo(function PlantingMapView({
       const point = event.latlng.wrap();
       let lat = Number(point.lat.toFixed(6));
       let lng = Number(point.lng.toFixed(6));
-      if (mode === 'cut' && cutTargetRef.current) {
-        const snapped = snapPointToLotBoundary([lat, lng], cutTargetRef.current);
+      if (mode === 'cut' && snapEnabledRef.current && cutTargetRef.current) {
+        const outerRings = getFieldRings(cutTargetRef.current);
+        const snapped = snapPointToLotBoundary([lat, lng], outerRings, map);
         if (snapped?.snapped && Array.isArray(snapped.point)) {
           lat = Number(snapped.point[0].toFixed(6));
           lng = Number(snapped.point[1].toFixed(6));
@@ -886,17 +954,52 @@ export default React.memo(function PlantingMapView({
     resizeObserver.observe(container);
 
     return () => {
+      mapInstanceRef.current = null;
       resizeObserver.disconnect();
       stopZoomTracking();
       map.off('zoomstart', startZoomTracking);
       map.off('zoomend', handleZoomChange);
       map.off('move zoom viewreset', syncSearchPopupPosition);
       map.off('click', handleMapClick);
+
+      const cancelAllCanvasRedraws = () => {
+        const renderers = [
+          canvasRenderer,
+          map._renderer,
+          ...(map._paneRenderers ? Object.values(map._paneRenderers) : []),
+        ];
+        for (const r of renderers) {
+          if (r?._redrawRequest) {
+            L.Util.cancelAnimFrame(r._redrawRequest);
+            r._redrawRequest = null;
+          }
+        }
+      };
+
+      const groupRefs = [
+        haloGroupRef,
+        polygonsGroupRef,
+        markersGroupRef,
+        labelsGroupRef,
+        todayHighlightGroupRef,
+        drawGroupRef,
+        kmlGroupRef,
+        searchPinGroupRef,
+      ];
+      for (const ref of groupRefs) {
+        try {
+          ref.current?.clearLayers?.();
+        } catch {}
+        ref.current = null;
+      }
+
+      cancelAllCanvasRedraws();
       map.stop();
       // Settle any active zoom before Leaflet removes its panes.
       map._onZoomTransitionEnd?.();
+      cancelAllCanvasRedraws();
       map.remove();
-      mapInstanceRef.current = null;
+      cancelAllCanvasRedraws();
       backdropTileLayerRef.current = null;
       tileLayerRef.current = null;
       overlayLayerRef.current = null;
@@ -1049,8 +1152,8 @@ export default React.memo(function PlantingMapView({
       lots: fields,
       group: polyGroup,
       layerMap: fieldLayersRef.current,
-      isEditingMapMode: isReshaping,
-      editingLotId: reshapeTargetId,
+      isEditingMapMode: isReshaping || isCuttingHole,
+      editingLotId: isReshaping ? reshapeTargetId : isCuttingHole ? cutTargetId : null,
       holesMap,
       hiddenLotSet: hiddenFieldSet,
       selection: {
@@ -1078,7 +1181,12 @@ export default React.memo(function PlantingMapView({
     const activeIds = new Set();
     for (const field of fields) {
       if (hiddenFieldSet.has(String(field.id))) continue;
-      if (isReshaping && String(field.id) === String(reshapeTargetId)) continue;
+      if (
+        (isReshaping && String(field.id) === String(reshapeTargetId)) ||
+        (isCuttingHole && String(field.id) === String(cutTargetId))
+      ) {
+        continue;
+      }
       const rings = getFieldRings(field);
       if (rings.length === 0) continue;
       activeIds.add(field.id);
@@ -1167,6 +1275,8 @@ export default React.memo(function PlantingMapView({
     reportSelectedSet,
     isReshaping,
     reshapeTargetId,
+    isCuttingHole,
+    cutTargetId,
   ]);
 
   // Keep labels mounted across zooms and transient polygon styling changes.
@@ -1176,7 +1286,12 @@ export default React.memo(function PlantingMapView({
     labelGroup.clearLayers();
     for (const field of fields) {
       if (hiddenFieldSet.has(String(field.id))) continue;
-      if (isReshaping && String(field.id) === String(reshapeTargetId)) continue;
+      if (
+        (isReshaping && String(field.id) === String(reshapeTargetId)) ||
+        (isCuttingHole && String(field.id) === String(cutTargetId))
+      ) {
+        continue;
+      }
       if (!Number.isFinite(field.latitude) || !Number.isFinite(field.longitude)) continue;
       const title = escapeLabelHtml(
         String(field.planterName || field.variety || 'Unnamed field').toUpperCase()
@@ -1199,7 +1314,7 @@ export default React.memo(function PlantingMapView({
         }),
       }).addTo(labelGroup);
     }
-  }, [fields, hiddenFieldSet, isReshaping, reshapeTargetId]);
+  }, [fields, hiddenFieldSet, isReshaping, reshapeTargetId, isCuttingHole, cutTargetId]);
 
   // Render Today's Mapping highlight polygons
   useEffect(() => {
@@ -1710,7 +1825,7 @@ export default React.memo(function PlantingMapView({
         mapMode === 'draw' || mapMode === 'cut' ? 'crosshair' : '';
     }
 
-    if (mapMode === 'view' || draftCoords.length === 0) return;
+    if (mapMode === 'view' || mapMode === 'cut' || draftCoords.length === 0) return;
 
     if (mapMode === 'reshape') {
       if (draftCoords.length >= 3) {
@@ -1782,10 +1897,9 @@ export default React.memo(function PlantingMapView({
       return;
     }
 
-    const isCut = mapMode === 'cut';
-    const strokeColor = isCut ? '#e11d48' : '#0d9488';
-    const fillColor = isCut ? '#fb7185' : '#14b8a6';
-    const firstFill = isCut ? '#be123c' : '#0f766e';
+    const strokeColor = '#0d9488';
+    const fillColor = '#14b8a6';
+    const firstFill = '#0f766e';
 
     if (draftCoords.length >= 3) {
       L.polygon(draftCoords, {
@@ -1818,12 +1932,280 @@ export default React.memo(function PlantingMapView({
       if (isFirst && draftCoords.length >= 3) {
         marker.on('click', (e) => {
           L.DomEvent.stopPropagation(e);
-          if (isCut) void handleSaveCutHole();
-          else handleFinishDraw();
+          handleFinishDraw();
         });
       }
     });
-  }, [mapMode, draftCoords, handleFinishDraw, handleSaveCutHole]);
+  }, [mapMode, draftCoords, handleFinishDraw]);
+
+  // Cut Hole target outline (dashed yellow over white)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isCuttingHole || !cutTargetField) return undefined;
+
+    const outerRings = getFieldRings(cutTargetField);
+    if (outerRings.length === 0) return undefined;
+
+    const group = L.layerGroup().addTo(map);
+    for (const ring of outerRings) {
+      L.polygon(ring, {
+        color: '#ffffff',
+        weight: 6,
+        fill: false,
+        opacity: 0.9,
+        interactive: false,
+      }).addTo(group);
+      L.polygon(ring, {
+        color: '#facc15',
+        weight: 3,
+        dashArray: '8, 6',
+        fill: false,
+        interactive: false,
+      }).addTo(group);
+    }
+
+    return () => {
+      if (mapInstanceRef.current === map) {
+        try {
+          map.removeLayer(group);
+        } catch {}
+      }
+    };
+  }, [isCuttingHole, cutTargetField]);
+
+  // Cut Hole cut-zone polygon, live remaining preview, draggable/midpoint handles, and snap indicator
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isCuttingHole || !cutTargetField) return undefined;
+
+    const outerRings = getFieldRings(cutTargetField);
+    if (outerRings.length === 0) return undefined;
+
+    const group = L.layerGroup().addTo(map);
+
+    if (liveCutPreview?.ok) {
+      const remainingOuterRings =
+        liveCutPreview.previewOuterRings?.length > 0
+          ? liveCutPreview.previewOuterRings
+          : liveCutPreview.multiCoordinates ||
+            (liveCutPreview.coordinates ? [liveCutPreview.coordinates] : []);
+      if (remainingOuterRings.length > 0) {
+        L.polygon(
+          ringsToLatLngsWithHoles(remainingOuterRings, liveCutPreview.holes || []),
+          {
+            color: '#10b981',
+            weight: 3.5,
+            fillColor: '#10b981',
+            fillOpacity: 0.18,
+            interactive: false,
+          }
+        ).addTo(group);
+      }
+    }
+
+    let shapeLayer = null;
+    if (draftCoords.length >= 3) {
+      shapeLayer = L.polygon(draftCoords, {
+        color: '#f43f5e',
+        weight: 2.5,
+        dashArray: '6, 4',
+        fillColor: '#f43f5e',
+        fillOpacity: 0.3,
+        interactive: false,
+      }).addTo(group);
+    } else if (draftCoords.length === 2) {
+      shapeLayer = L.polyline(draftCoords, {
+        color: '#f43f5e',
+        weight: 2.5,
+        dashArray: '6, 4',
+        interactive: false,
+      }).addTo(group);
+    }
+
+    const rubber = L.polyline([], {
+      color: '#f43f5e',
+      weight: 2,
+      dashArray: '3, 6',
+      interactive: false,
+    }).addTo(group);
+
+    const snapIndicator = L.circleMarker([0, 0], {
+      radius: 7,
+      color: '#10b981',
+      weight: 3,
+      fillColor: '#ffffff',
+      fillOpacity: 0,
+      opacity: 0,
+      interactive: false,
+    }).addTo(group);
+
+    const resolveSnap = (rawPos) => {
+      if (!snapEnabledRef.current) {
+        return {
+          point: [Number(rawPos.lat.toFixed(6)), Number(rawPos.lng.toFixed(6))],
+          snapped: false,
+        };
+      }
+      const res = snapPointToLotBoundary(rawPos, outerRings, map);
+      if (res?.snapped && Array.isArray(res.point)) {
+        return {
+          point: [Number(res.point[0].toFixed(6)), Number(res.point[1].toFixed(6))],
+          snapped: true,
+        };
+      }
+      return {
+        point: [Number(rawPos.lat.toFixed(6)), Number(rawPos.lng.toFixed(6))],
+        snapped: false,
+      };
+    };
+
+    const syncSnapRing = (snapRes) => {
+      if (snapRes.snapped) {
+        snapIndicator.setLatLng(snapRes.point);
+        snapIndicator.setStyle({ opacity: 1, fillOpacity: 0.95 });
+      } else {
+        snapIndicator.setStyle({ opacity: 0, fillOpacity: 0 });
+      }
+    };
+
+    const livePts = draftCoords.map((pt) => [pt[0], pt[1]]);
+
+    livePts.forEach((pt, idx) => {
+      const isFirst = idx === 0 && livePts.length >= 3;
+      const sizePx = isFirst ? 16 : 13;
+      const halfPx = isFirst ? 8 : 6.5;
+      const bgCol = isFirst ? '#10b981' : '#ffffff';
+      const borderCol = isFirst ? '#ffffff' : '#e11d48';
+      const tipText = isFirst
+        ? 'Click first corner to finish & apply • Drag to adjust • Right-click to delete'
+        : 'Drag corner to adjust • Right-click to delete';
+
+      const vertexIcon = L.divIcon({
+        className: 'cane-hole-vertex-handle',
+        html:
+          '<div title="' +
+          tipText +
+          '" style="width:' +
+          sizePx +
+          'px;height:' +
+          sizePx +
+          'px;border-radius:9999px;background:' +
+          bgCol +
+          ';border:3px solid ' +
+          borderCol +
+          ';box-shadow:0 1px 5px rgba(0,0,0,0.65);cursor:pointer;"></div>',
+        iconSize: [sizePx, sizePx],
+        iconAnchor: [halfPx, halfPx],
+      });
+
+      const marker = L.marker(pt, { icon: vertexIcon, draggable: true }).addTo(group);
+      if (marker.dragging?._draggable) {
+        patchDraggableForRotation(marker.dragging._draggable, bearingRef);
+      }
+
+      marker.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        if (isFirst) void handleSaveCutHole();
+      });
+
+      marker.on('drag', (e) => {
+        const snapRes = resolveSnap(e.target.getLatLng().wrap());
+        syncSnapRing(snapRes);
+        livePts[idx] = snapRes.point;
+        if (shapeLayer) shapeLayer.setLatLngs(livePts);
+      });
+
+      marker.on('dragend', (e) => {
+        const snapRes = resolveSnap(e.target.getLatLng().wrap());
+        snapIndicator.setStyle({ opacity: 0, fillOpacity: 0 });
+        livePts[idx] = snapRes.point;
+        setDraftCoords(livePts.map((c) => [c[0], c[1]]));
+      });
+
+      marker.on('contextmenu', (e) => {
+        L.DomEvent.stopPropagation(e);
+        L.DomEvent.preventDefault(e);
+        setDraftCoords((prev) => prev.filter((_, i) => i !== idx));
+      });
+
+      if (livePts.length >= 2 && (idx < livePts.length - 1 || livePts.length >= 3)) {
+        const nextPt = livePts[(idx + 1) % livePts.length];
+        const midPt = [
+          Number(((pt[0] + nextPt[0]) / 2).toFixed(6)),
+          Number(((pt[1] + nextPt[1]) / 2).toFixed(6)),
+        ];
+
+        const midIcon = L.divIcon({
+          className: 'cane-hole-midpoint-handle',
+          html:
+            '<div title="Drag or click to insert a new corner" style="' +
+            'width:10px;height:10px;border-radius:9999px;background:rgba(244,63,94,0.92);' +
+            'border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.5);cursor:pointer;"></div>',
+          iconSize: [10, 10],
+          iconAnchor: [5, 5],
+        });
+
+        const midMarker = L.marker(midPt, { icon: midIcon, draggable: true }).addTo(group);
+        if (midMarker.dragging?._draggable) {
+          patchDraggableForRotation(midMarker.dragging._draggable, bearingRef);
+        }
+
+        midMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          setDraftCoords((prev) => {
+            const copy = [...prev];
+            copy.splice(idx + 1, 0, midPt);
+            return copy;
+          });
+        });
+
+        midMarker.on('drag', (e) => {
+          const snapRes = resolveSnap(e.target.getLatLng().wrap());
+          syncSnapRing(snapRes);
+        });
+
+        midMarker.on('dragend', (e) => {
+          const snapRes = resolveSnap(e.target.getLatLng().wrap());
+          snapIndicator.setStyle({ opacity: 0, fillOpacity: 0 });
+          setDraftCoords((prev) => {
+            const copy = [...prev];
+            copy.splice(idx + 1, 0, snapRes.point);
+            return copy;
+          });
+        });
+      }
+    });
+
+    const hideIndicator = () => {
+      snapIndicator.setStyle({ opacity: 0, fillOpacity: 0 });
+      rubber.setLatLngs([]);
+    };
+
+    const last = livePts[livePts.length - 1];
+    const first = livePts[0];
+
+    const onMove = (ev) => {
+      const snapRes = resolveSnap(ev.latlng.wrap());
+      syncSnapRing(snapRes);
+      if (!last) return;
+      const nextLine = [last, snapRes.point];
+      if (livePts.length >= 2) nextLine.push(first);
+      rubber.setLatLngs(nextLine);
+    };
+
+    map.on('mousemove', onMove);
+    map.on('mouseout', hideIndicator);
+
+    return () => {
+      map.off('mousemove', onMove);
+      map.off('mouseout', hideIndicator);
+      if (mapInstanceRef.current === map) {
+        try {
+          map.removeLayer(group);
+        } catch {}
+      }
+    };
+  }, [isCuttingHole, cutTargetField, draftCoords, liveCutPreview, snapEnabled, handleSaveCutHole]);
 
   // Render imported KML / GeoJSON preview layer
   useEffect(() => {
@@ -1913,7 +2295,11 @@ export default React.memo(function PlantingMapView({
 
     return () => {
       map.off('preclick', closeCard);
-      pinGroup.removeLayer(marker);
+      if (mapInstanceRef.current === map) {
+        try {
+          pinGroup.removeLayer(marker);
+        } catch {}
+      }
       searchAnchorRef.current = null;
     };
   }, [searchedPin, isMapToolActive, syncSearchPopupPosition]);
@@ -2689,11 +3075,12 @@ export default React.memo(function PlantingMapView({
       {!isReadOnly && mapMode !== 'view' && (
         <MapActionBar
           mode={isCuttingHole ? 'cutHole' : 'draw'}
+          icon={isCuttingHole ? CircleMinus : undefined}
           title={
             isReshaping
               ? `Reshaping ${reshapeTargetField?.planterName || 'Planting Field'}`
               : isCuttingHole
-                ? `Cut Hole — ${cutTargetField?.planterName || 'Planting Field'}`
+                ? `Cut Hole in ${cutTargetField?.planterName || 'Planting Field'}`
                 : 'Drawing Planting Field'
           }
           status={
@@ -2701,22 +3088,30 @@ export default React.memo(function PlantingMapView({
               count={draftCoords.length}
               label="pts"
               detail={
-                isCuttingHole && liveCutPreview?.ok
-                  ? `${liveCutPreview.remainingAreaHa.toFixed(2)} ha left`
-                  : `${draftAreaHa.toFixed(2)} ha`
+                isCuttingHole
+                  ? draftCoords.length >= 3 && liveCutPreview?.ok
+                    ? `-${(Number.isFinite(Number(liveCutPreview.holeAreaHa)) ? Number(liveCutPreview.holeAreaHa) : 0).toFixed(2)} ha`
+                    : ''
+                  : `${(Number.isFinite(Number(draftAreaHa)) ? Number(draftAreaHa) : 0).toFixed(2)} ha`
               }
-              ready={isCuttingHole ? Boolean(liveCutPreview?.ok) : draftCoords.length >= 3}
+              ready={
+                isCuttingHole
+                  ? draftCoords.length >= 3 && Boolean(liveCutPreview?.ok)
+                  : draftCoords.length >= 3
+              }
             />
           }
           hint={
             isReshaping
               ? 'Drag corners to move • Click midpoints to add • Right-click corner to remove'
               : isCuttingHole
-                ? draftCoords.length < 3
-                  ? `Click map to draw cut area (${draftCoords.length}/3+)`
-                  : liveCutPreview?.ok
-                    ? `Removes ${liveCutPreview.holeAreaHa.toFixed(2)} ha • Ready to save cut`
-                    : liveCutPreview?.error || 'Adjust cut vertices inside the field'
+                ? draftCoords.length === 0
+                  ? 'Click or tap to add a corner'
+                  : draftCoords.length < 3
+                    ? `Add ${3 - draftCoords.length} more point${3 - draftCoords.length === 1 ? '' : 's'}`
+                    : liveCutPreview?.ok
+                      ? `${(Number.isFinite(Number(liveCutPreview.nextAreaHa)) ? Number(liveCutPreview.nextAreaHa) : 0).toFixed(2)} ha remaining`
+                      : undefined
                 : draftCoords.length === 0
                   ? 'Click or tap the map to add corners'
                   : draftCoords.length < 3
@@ -2738,6 +3133,18 @@ export default React.memo(function PlantingMapView({
                   },
                 ]
               : [
+                  ...(isCuttingHole
+                    ? [
+                        {
+                          key: 'snap',
+                          icon: Magnet,
+                          label: `Snap to edges: ${snapEnabled ? 'On' : 'Off'}`,
+                          isToggle: true,
+                          active: snapEnabled,
+                          onClick: () => setSnapEnabled((s) => !s),
+                        },
+                      ]
+                    : []),
                   {
                     key: 'undo',
                     icon: Undo2,
@@ -2770,12 +3177,16 @@ export default React.memo(function PlantingMapView({
               : isCuttingHole
                 ? {
                     label:
-                      liveCutPreview?.ok
-                        ? `Save Cut (${liveCutPreview.holeAreaHa.toFixed(2)} ha)`
-                        : 'Save Cut',
+                      draftCoords.length >= 3 && liveCutPreview?.ok
+                        ? `Apply (-${(Number.isFinite(Number(liveCutPreview.holeAreaHa)) ? Number(liveCutPreview.holeAreaHa) : 0).toFixed(2)} ha)`
+                        : 'Apply Cut',
+                    loadingLabel: 'Saving…',
                     onClick: handleSaveCutHole,
-                    disabled: !liveCutPreview?.ok || toolBusy,
-                    disabledReason: liveCutPreview?.error || 'Draw a valid cut area first',
+                    disabled: draftCoords.length < 3 || !liveCutPreview?.ok || toolBusy,
+                    disabledReason:
+                      draftCoords.length < 3
+                        ? 'Add at least 3 points'
+                        : liveCutPreview?.error || 'Adjust corners so the cut is valid',
                     loading: toolBusy,
                   }
                 : {
@@ -2789,7 +3200,12 @@ export default React.memo(function PlantingMapView({
                   }
           }
           onCancel={handleCancelMapMode}
-          error={draftError}
+          error={
+            draftError ||
+            (isCuttingHole && draftCoords.length >= 3 && liveCutPreview && !liveCutPreview.ok
+              ? liveCutPreview.error || 'Adjust corners so the cut intersects the parcel'
+              : '')
+          }
           onDismissError={() => setDraftError('')}
           busy={toolBusy}
           overlayProps={overlayEvents}
@@ -3107,8 +3523,7 @@ export default React.memo(function PlantingMapView({
               onRotateLeft={() => rotateByStep(-15)}
               onRotateRight={() => rotateByStep(15)}
               canFitAll={visibleFilteredFields.length > 0}
-        onFitAll={handleZoomToAllFields}
-              canFitAll={visibleFilteredFields.length > 0}
+              onFitAll={handleZoomToAllFields}
               onZoomOut={() => mapInstanceRef.current?.zoomOut()}
               onZoomIn={() => mapInstanceRef.current?.zoomIn()}
               overlayEvents={overlayEvents}
