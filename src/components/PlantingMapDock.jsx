@@ -58,8 +58,10 @@ export function PlantingStatusLegend({
   onToggle,
   isLoading = false,
   visibleCount = 0,
+  unplottedCount = 0,
   bandCounts = {},
   legendMode = 'age',
+  onChangeLegendMode,
   darkMode = false,
   overlayEvents,
 }) {
@@ -70,7 +72,7 @@ export function PlantingStatusLegend({
   return (
     <div
       {...overlayEvents}
-      className="pointer-events-auto w-max max-w-[min(15.5rem,calc(100vw_-_2rem))] rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-xl"
+      className="pointer-events-auto w-max max-w-[min(16.5rem,calc(100vw_-_2rem))] rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-xl"
     >
       {showBody && (
         <div
@@ -79,6 +81,28 @@ export function PlantingStatusLegend({
           aria-label={`${config.label} (${config.subtitle})`}
           className="border-b border-[var(--cr-border)] px-3 py-2"
         >
+          {onChangeLegendMode && (
+            <div
+              role="group"
+              aria-label="Color planting fields by"
+              className="mb-2 grid grid-cols-2 gap-1 rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-track)] p-0.5"
+            >
+              {[
+                { key: 'age', label: 'Crop Age' },
+                { key: 'expectedHarvest', label: 'Harvest Horizon' },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-pressed={legendMode === opt.key}
+                  onClick={() => onChangeLegendMode(opt.key)}
+                  className="min-h-7 rounded-md px-2 py-1 text-[10.5px] font-medium whitespace-nowrap text-[var(--harvest-muted)] transition-colors hover:text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--harvest-focus)] cursor-pointer [&[aria-pressed=true]]:bg-[var(--harvest-surface)] [&[aria-pressed=true]]:font-bold [&[aria-pressed=true]]:text-[var(--harvest-ink)] [&[aria-pressed=true]]:shadow-2xs [&[aria-pressed=true]]:ring-1 [&[aria-pressed=true]]:ring-[var(--cr-border)]"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
             {config.subtitle}
           </p>
@@ -87,36 +111,44 @@ export function PlantingStatusLegend({
               No plotted fields match the current filter.
             </p>
           ) : (
-            <ul className="space-y-1">
-              {config.bands.map((band) => {
-                const count = bandCounts[band.key] || 0;
-                const palette = band[themeKey] || band;
-                return (
-                  <li
-                    key={band.key}
-                    className={
-                      'flex items-center justify-between gap-3 text-[11px] ' +
-                      (count === 0 ? 'opacity-50' : '')
-                    }
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          backgroundColor: palette.fill,
-                          borderColor: palette.stroke,
-                        }}
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
-                      />
-                      <span className="truncate font-medium">{band.label}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
-                      {count}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              <ul className="space-y-1">
+                {config.bands.map((band) => {
+                  const count = bandCounts[band.key] || 0;
+                  const palette = band[themeKey] || band;
+                  return (
+                    <li
+                      key={band.key}
+                      className={
+                        'flex items-center justify-between gap-3 text-[11px] ' +
+                        (count === 0 ? 'opacity-50' : '')
+                      }
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            backgroundColor: palette.fill,
+                            borderColor: palette.stroke,
+                          }}
+                          className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
+                        />
+                        <span className="truncate font-medium">{band.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
+                        {count}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {unplottedCount > 0 && (
+                <p className="mt-1.5 border-t border-[var(--cr-border)] pt-1.5 text-[10px] text-[var(--harvest-muted)]">
+                  {unplottedCount}{' '}
+                  {unplottedCount === 1 ? 'field' : 'fields'} not plotted (no boundary)
+                </p>
+              )}
+            </>
           )}
         </div>
       )}

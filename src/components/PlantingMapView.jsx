@@ -307,8 +307,9 @@ export default React.memo(function PlantingMapView({
   const [isRotatingMap, setIsRotatingMap] = useState(false);
   const [canvasBox, setCanvasBox] = useState(null);
 
-  const legendMode =
-    project?.settings?.legendMode === 'expectedHarvest' ? 'expectedHarvest' : 'age';
+  const [legendMode, setLegendMode] = useState(() =>
+    project?.settings?.legendMode === 'expectedHarvest' ? 'expectedHarvest' : 'age'
+  );
 
   const shownPanelWidth = isDesktop
     ? Math.max(240, Math.min(panelWidth, Math.max(240, viewportW - 360)))
@@ -460,7 +461,10 @@ export default React.memo(function PlantingMapView({
     setSearchedPin(null);
     setIsSearchPopupOpen(false);
     setHiddenFieldIds([]);
-  }, [project?.id]);
+    setLegendMode(
+      project?.settings?.legendMode === 'expectedHarvest' ? 'expectedHarvest' : 'age'
+    );
+  }, [project?.id, project?.settings?.legendMode]);
 
   // Measure split workspace height for tablet/phone bottom sheet snaps
   useEffect(() => {
@@ -487,6 +491,9 @@ export default React.memo(function PlantingMapView({
       return drivePhotos.getPhotosForLot({
         id: field.id,
         planter: field.planterName || '',
+        hacienda: field.hacienda || '',
+        barangay: field.barangay || '',
+        city: field.city || '',
       });
     },
     [drivePhotos]
@@ -590,16 +597,18 @@ export default React.memo(function PlantingMapView({
     [filteredFields, hiddenFieldSet]
   );
 
-  // Legend band counts for visible filtered fields (age or expected-harvest mode)
-  const legendBandCounts = useMemo(() => {
+  // Legend band counts and unplotted count for visible filtered fields (age or expected-harvest mode)
+  const { legendBandCounts, unplottedVisibleCount } = useMemo(() => {
     const config = getPlantingLegendConfig(legendMode);
     const counts = Object.fromEntries(config.bands.map((b) => [b.key, 0]));
+    let unplotted = 0;
     for (const field of visibleFilteredFields) {
       const band = getFieldLegendBand(field, legendMode);
       const key = band?.key || config.bands[0]?.key;
       if (key in counts) counts[key] += 1;
+      if (getFieldRings(field).length === 0) unplotted += 1;
     }
-    return counts;
+    return { legendBandCounts: counts, unplottedVisibleCount: unplotted };
   }, [visibleFilteredFields, legendMode]);
 
   const groupedByHacienda = useMemo(
@@ -778,7 +787,7 @@ export default React.memo(function PlantingMapView({
       wheelDebounceTime: 60,
       trackResize: false, // The ResizeObserver manages the map size.
       preferCanvas: true,
-      renderer: L.canvas({ padding: 0.1, tolerance: 4 }),
+      renderer: L.canvas({ padding: 0.5, tolerance: 4 }),
     });
 
     patchDraggableForRotation(map.dragging._draggable, bearingRef);
@@ -2529,8 +2538,10 @@ export default React.memo(function PlantingMapView({
       onToggle={() => setIsLegendOpen((prev) => !prev)}
       isLoading={isLoading && fields.length === 0}
       visibleCount={visibleFilteredFields.length}
+      unplottedCount={unplottedVisibleCount}
       bandCounts={legendBandCounts}
       legendMode={legendMode}
+      onChangeLegendMode={setLegendMode}
       darkMode={darkMode}
       overlayEvents={overlayEvents}
     />

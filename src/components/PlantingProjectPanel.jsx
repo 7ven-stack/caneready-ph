@@ -35,6 +35,9 @@ export default function PlantingProjectPanel({
       return drivePhotos.getPhotosForLot({
         id: field.id,
         planter: field.planterName || '',
+        hacienda: field.hacienda || '',
+        barangay: field.barangay || '',
+        city: field.city || '',
       });
     },
     [drivePhotos]

@@ -9,6 +9,8 @@ import {
   daysUntilExpectedHarvest,
   evaluatePlantingField,
   expectedHarvestDate,
+  findMatchingPlantingField,
+  groupPlantingFieldsForSidebar,
   harvestHorizonBand,
 } from '../src/utils/plantingCalculations.js';
 import {
@@ -170,4 +172,55 @@ test('plantingService read-only guard blocks every write function without touchi
     }
     assert.equal(dbMutationCalls, 0);
   }
+});
+
+test('groupPlantingFieldsForSidebar normalizes City (Brgy.) case-insensitively and falls back to Hacienda then Unassigned', () => {
+  const fields = [
+    { id: 'f1', city: 'Silay City', barangay: 'Brgy. Guinhalaran', hacienda: 'Hda. A', areaHa: 2.5 },
+    { id: 'f2', city: '  silay   city ', barangay: 'GUINHALARAN', hacienda: 'Hda. B', areaHa: 1.5 },
+    { id: 'f3', city: 'SILAY CITY', barangay: 'brgy, guinhalaran', areaHa: 1.0 },
+    { id: 'f4', city: 'Talisay City', barangay: '', areaHa: 3.0 },
+    { id: 'f5', city: '', barangay: '', hacienda: 'Hda. Carmen', areaHa: 4.0 },
+    { id: 'f6', city: ' ', barangay: '', hacienda: '  hda. carmen ', areaHa: 2.0 },
+    { id: 'f7', city: '', barangay: '', hacienda: '', areaHa: 1.25 },
+  ];
+
+  const groups = groupPlantingFieldsForSidebar(fields);
+  assert.deepEqual(
+    groups.map((g) => ({ name: g.name, count: g.fields.length, totalHa: g.totalHa })),
+    [
+      { name: 'Hda. Carmen', count: 2, totalHa: 6 },
+      { name: 'Silay City (Brgy. Guinhalaran)', count: 3, totalHa: 5 },
+      { name: 'Talisay City (All Brgy.)', count: 1, totalHa: 3 },
+      { name: 'Unassigned', count: 1, totalHa: 1.25 },
+    ]
+  );
+});
+
+test('findMatchingPlantingField matches city, barangay, and id in addition to planter, hacienda, and variety', () => {
+  const fields = [
+    {
+      id: 'PF-2026-0042',
+      planterName: 'Juan Dela Cruz',
+      hacienda: 'Hda. Esperanza',
+      variety: 'VMC 84-524',
+      barangay: 'Brgy. E. Lopez',
+      city: 'Silay City',
+    },
+    {
+      id: 'PF-2026-0099',
+      planterName: 'Maria Santos',
+      hacienda: 'Hda. Paz',
+      variety: 'Phil 99-1793',
+      barangay: 'Brgy. Matab-ang',
+      city: 'Talisay City',
+    },
+  ];
+
+  assert.equal(findMatchingPlantingField(fields, '0099')?.id, 'PF-2026-0099');
+  assert.equal(findMatchingPlantingField(fields, 'matab-ang')?.id, 'PF-2026-0099');
+  assert.equal(findMatchingPlantingField(fields, 'TALISAY')?.id, 'PF-2026-0099');
+  assert.equal(findMatchingPlantingField(fields, 'e. lopez')?.id, 'PF-2026-0042');
+  assert.equal(findMatchingPlantingField(fields, '84-524')?.id, 'PF-2026-0042');
+  assert.equal(findMatchingPlantingField(fields, 'nonexistent'), null);
 });
