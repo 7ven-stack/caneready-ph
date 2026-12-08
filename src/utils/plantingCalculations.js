@@ -374,3 +374,76 @@ export function evaluatePlantingField(field, today = new Date()) {
   };
 }
 
+function normalizePlaceToken(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ');
+}
+
+function formatPlaceDisplay(raw) {
+  const cleaned = normalizePlaceToken(raw);
+  if (!cleaned) return '';
+  if (cleaned === cleaned.toLowerCase() || cleaned === cleaned.toUpperCase()) {
+    return cleaned
+      .toLowerCase()
+      .replace(/(^|[\s.-])([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+  }
+  return cleaned;
+}
+
+function normalizeBarangayForGrouping(rawBarangay) {
+  const cleaned = normalizePlaceToken(rawBarangay);
+  if (!cleaned) {
+    return { key: 'all brgy.', display: 'All Brgy.' };
+  }
+  const body = normalizePlaceToken(cleaned.replace(/^(?:brgy\.?|barangay)[,\s]*/i, ''));
+  if (!body) {
+    return { key: 'all brgy.', display: 'All Brgy.' };
+  }
+  return {
+    key: `brgy. ${body.toLowerCase()}`,
+    display: `Brgy. ${formatPlaceDisplay(body)}`,
+  };
+}
+
+export function groupPlantingFieldsForSidebar(fields = []) {
+  const map = new Map();
+  for (const field of fields || []) {
+    if (!field) continue;
+    const rawCity = normalizePlaceToken(field.city);
+    const rawHacienda = normalizePlaceToken(field.hacienda);
+    let groupKey;
+    let displayName;
+
+    if (rawCity) {
+      const brgy = normalizeBarangayForGrouping(field.barangay);
+      groupKey = `city:${rawCity.toLowerCase()}|${brgy.key}`;
+      displayName = `${formatPlaceDisplay(rawCity)} (${brgy.display})`;
+    } else if (rawHacienda) {
+      groupKey = `hda:${rawHacienda.toLowerCase()}`;
+      displayName = formatPlaceDisplay(rawHacienda);
+    } else {
+      groupKey = 'unassigned';
+      displayName = 'Unassigned';
+    }
+
+    if (!map.has(groupKey)) {
+      map.set(groupKey, { key: groupKey, name: displayName, fields: [] });
+    }
+    map.get(groupKey).fields.push(field);
+  }
+
+  return Array.from(map.values())
+    .map((entry) => ({
+      key: entry.key,
+      name: entry.name,
+      fields: entry.fields,
+      totalHa: Number(
+        entry.fields.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2)
+      ),
+    }))
+    .sort((a, b) => {
+      if (a.key === 'unassigned') return 1;
+      if (b.key === 'unassigned') return -1;
+      return a.name.localeCompare(b.name);
+    });
+}
+

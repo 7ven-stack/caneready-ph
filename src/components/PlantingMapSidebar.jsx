@@ -56,6 +56,7 @@ export function PlantingTreePanelBody({
   sidebarSearch = '',
   onSidebarSearchChange,
   selectedFieldId = null,
+  hoveredFieldId = null,
   isMergeMode = false,
   mergeSet = null,
   hiddenFieldSet,
@@ -65,6 +66,8 @@ export function PlantingTreePanelBody({
   onToggleHideFolder,
   onSelectField,
   onFocusFolder,
+  onHoverField,
+  onHoverFolder,
   darkMode = false,
   legendMode = 'age',
   isLoading = false,
@@ -111,7 +114,7 @@ export function PlantingTreePanelBody({
             type="text"
             value={sidebarSearch}
             onChange={(e) => onSidebarSearchChange?.(e.target.value)}
-            placeholder="Filter planters, hacienda, variety, or KML folders..."
+            placeholder="Filter planters, city, barangay, hacienda, variety..."
             aria-label="Filter planting fields"
             className="cane-map-search w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] placeholder:text-[var(--harvest-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
           />
@@ -227,8 +230,12 @@ export function PlantingTreePanelBody({
                 group.fields.every((f) => hiddenFieldSet?.has(String(f.id)));
 
               return (
-                <div key={group.name} className="mb-0.5">
-                  <div className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--harvest-track)] font-bold text-[var(--harvest-ink)] text-left group">
+                <div key={group.key || group.name} className="mb-0.5">
+                  <div
+                    onMouseEnter={() => onHoverFolder?.(group.fields)}
+                    onMouseLeave={() => onHoverFolder?.(null)}
+                    className="cane-map-tree-row w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--harvest-track)] font-bold text-[var(--harvest-ink)] text-left group"
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -300,6 +307,8 @@ export function PlantingTreePanelBody({
                         const fieldId = String(field.id);
                         const isMergeSel = Boolean(isMergeMode && mergeSet?.has(fieldId));
                         const isSel = isMergeMode ? isMergeSel : String(selectedFieldId) === fieldId;
+                        const isMapHovered =
+                          hoveredFieldId != null && String(hoveredFieldId) === fieldId;
                         const isHidden = Boolean(hiddenFieldSet?.has(fieldId));
                         const band = getFieldLegendBand(field, legendMode);
                         const palette = band?.[themeKey] || band || { fill: '#14b8a6' };
@@ -311,6 +320,8 @@ export function PlantingTreePanelBody({
                         return (
                           <div
                             key={field.id}
+                            onMouseEnter={() => onHoverField?.(field.id)}
+                            onMouseLeave={() => onHoverField?.(null)}
                             className={
                               'cane-map-tree-row group w-full px-2.5 py-2 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ' +
                               (isSel
@@ -318,7 +329,9 @@ export function PlantingTreePanelBody({
                                     ? 'bg-violet-700 text-white'
                                     : 'bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)]') +
                                   ' font-bold shadow-2xs'
-                                : 'hover:bg-[var(--harvest-track)] text-[var(--harvest-ink)]')
+                                : isMapHovered
+                                  ? 'bg-[var(--harvest-track)] ring-1 ring-[var(--harvest-primary-border)] text-[var(--harvest-ink)]'
+                                  : 'hover:bg-[var(--harvest-track)] text-[var(--harvest-ink)]')
                             }
                           >
                             <button

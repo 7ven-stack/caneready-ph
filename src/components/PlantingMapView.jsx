@@ -15,6 +15,7 @@ import {
   computePlantingFieldAreaHa,
   getFieldLegendBand,
   getPlantingLegendConfig,
+  groupPlantingFieldsForSidebar,
 } from '../utils/plantingCalculations.js';
 import {
   computeCutGeometry,
@@ -333,6 +334,7 @@ export default React.memo(function PlantingMapView({
   const [activeKmlId, setActiveKmlId] = useState(null);
   const [hiddenKmlIds, setHiddenKmlIds] = useState([]);
   const [hoveredFieldId, setHoveredFieldId] = useState(null);
+  const [treeHoveredIds, setTreeHoveredIds] = useState(null);
   const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
   const [mappingHighlight, setMappingHighlight] = useState(null);
   const [isPickingReport, setIsPickingReport] = useState(false);
@@ -442,6 +444,7 @@ export default React.memo(function PlantingMapView({
     setActiveKmlId(null);
     setHiddenKmlIds([]);
     setHoveredFieldId(null);
+    setTreeHoveredIds(null);
     setIsTodayMappingOpen(false);
     setMappingHighlight(null);
     setIsPickingReport(false);
@@ -593,27 +596,22 @@ export default React.memo(function PlantingMapView({
     return counts;
   }, [visibleFilteredFields, legendMode]);
 
-  const groupedByHacienda = useMemo(() => {
-    const map = new Map();
-    for (const field of filteredFields) {
-      const key = String(field.hacienda || '').trim() || 'No hacienda';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(field);
+  const groupedByHacienda = useMemo(
+    () => groupPlantingFieldsForSidebar(filteredFields),
+    [filteredFields]
+  );
+
+  const handleTreeHoverField = useCallback((fieldId) => {
+    setTreeHoveredIds(fieldId != null ? new Set([String(fieldId)]) : null);
+  }, []);
+
+  const handleTreeHoverFolder = useCallback((groupFields) => {
+    if (!Array.isArray(groupFields) || groupFields.length === 0) {
+      setTreeHoveredIds(null);
+      return;
     }
-    return Array.from(map.entries())
-      .map(([haciendaName, groupFields]) => ({
-        name: haciendaName,
-        fields: groupFields,
-        totalHa: Number(
-          groupFields.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2)
-        ),
-      }))
-      .sort((a, b) => {
-        if (a.name === 'No hacienda') return 1;
-        if (b.name === 'No hacienda') return -1;
-        return a.name.localeCompare(b.name);
-      });
-  }, [filteredFields]);
+    setTreeHoveredIds(new Set(groupFields.map((f) => String(f.id))));
+  }, []);
 
   const collectProjectBounds = useCallback((targetFields) => {
     const bounds = L.latLngBounds([]);
@@ -956,7 +954,8 @@ export default React.memo(function PlantingMapView({
       const fieldId = String(field.id);
       const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet?.has(fieldId));
       const isReportSel = Boolean(sel.isPickingReport && sel.reportSelectedSet?.has(fieldId));
-      const isHovered = String(sel.hoveredId) === fieldId;
+      const isHovered =
+        String(sel.hoveredId) === fieldId || Boolean(sel.treeHoveredSet?.has(fieldId));
       const selected = sel.isMergeMode
         ? isMergeSel
         : sel.isPickingReport
@@ -1011,6 +1010,7 @@ export default React.memo(function PlantingMapView({
       selection: {
         selectedId: selectedFieldId,
         hoveredId: hoveredFieldId,
+        treeHoveredSet: treeHoveredIds,
         isMergeMode,
         mergeSet,
         isPickingReport,
@@ -1040,13 +1040,16 @@ export default React.memo(function PlantingMapView({
       const palette = band?.[themeKey] || band || { fill: '#14b8a6', stroke: '#0f766e' };
       const isMergeSel = Boolean(isMergeMode && mergeSet.has(String(field.id)));
       const isSel = isMergeMode ? isMergeSel : String(selectedFieldId) === String(field.id);
+      const isHover =
+        String(hoveredFieldId) === String(field.id) ||
+        Boolean(treeHoveredIds?.has(String(field.id)));
       const fieldHoles = holesMap[String(field.id)] || [];
       const haloLatLngs = ringsToLatLngsWithHoles(rings, fieldHoles);
 
       const hStyle = {
         color: haloColor,
-        weight: isSel ? 5 : isHighZoom ? 3.5 : 2.5,
-        opacity: isSel ? 0.95 : 0.72,
+        weight: isSel ? 5 : isHover ? 4.5 : isHighZoom ? 3.5 : 2.5,
+        opacity: isSel ? 0.95 : isHover ? 0.9 : 0.72,
         fill: false,
         interactive: false,
       };
@@ -1103,6 +1106,7 @@ export default React.memo(function PlantingMapView({
     fields,
     selectedFieldId,
     hoveredFieldId,
+    treeHoveredIds,
     darkMode,
     basemapKey,
     hiddenFieldSet,
@@ -2384,6 +2388,7 @@ export default React.memo(function PlantingMapView({
       sidebarSearch={sidebarSearch}
       onSidebarSearchChange={setSidebarSearch}
       selectedFieldId={selectedFieldId}
+      hoveredFieldId={hoveredFieldId}
       isMergeMode={isMergeMode}
       mergeSet={mergeSet}
       hiddenFieldSet={hiddenFieldSet}
@@ -2393,6 +2398,8 @@ export default React.memo(function PlantingMapView({
       onToggleHideFolder={handleToggleHideFolder}
       onSelectField={handleSelectSidebarField}
       onFocusFolder={handleFocusFolder}
+      onHoverField={handleTreeHoverField}
+      onHoverFolder={handleTreeHoverFolder}
       darkMode={darkMode}
       legendMode={legendMode}
       isLoading={isLoading}
