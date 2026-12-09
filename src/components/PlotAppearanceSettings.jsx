@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Copy } from 'lucide-react';
 import { DEFAULT_PLOT_APPEARANCE } from '../utils/parcelMapReport.js';
 
-const OUTLINE_WIDTHS = [2, 4, 6];
+const OUTLINE_WIDTHS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
 const FILL_OPACITIES = [0.25, 0.5, 0.55, 0.75, 1];
 const STATUS_SWATCH = 'linear-gradient(135deg, #38a582 33%, #e6b250 33% 66%, #8793a4 66%)';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600';

@@ -13,7 +13,72 @@ const MAX_VIEW_ZOOM = 19;
 export const REPORT_SIZE = { width: WIDTH, height: HEIGHT };
 export const MAP_REPORT_SCALE = { min: 0.5, max: 2 };
 export const MAP_REPORT_ZOOM = { min: 25, fit: 100, max: 200 };
-export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 4, fillColor: null, fillOpacity: 0.62 };
+export const DEFAULT_PLOT_APPEARANCE = { outlineColor: null, outlineWidth: 0.5, fillColor: null, fillOpacity: 0.62 };
+
+function darkenStatusHex(color, factor = 0.58) {
+  const match = typeof color === 'string' && color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!match) return 'rgba(255, 255, 255, 0.6)';
+  const raw = match[1].length === 3 ? match[1].split('').map((c) => c + c).join('') : match[1];
+  const toHex = (channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, '0');
+  const r = parseInt(raw.slice(0, 2), 16) * factor;
+  const g = parseInt(raw.slice(2, 4), 16) * factor;
+  const b = parseInt(raw.slice(4, 6), 16) * factor;
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+export function isSatelliteContrastOutline(outlineColor) {
+  if (typeof outlineColor !== 'string') return false;
+  const normalized = outlineColor.trim().toLowerCase();
+  return normalized === 'satellite-contrast' ||
+    normalized === '#f8fafc' ||
+    normalized === '#ffffff' ||
+    normalized === '#fff' ||
+    normalized === 'rgba(255, 255, 255, 0.6)' ||
+    normalized === 'rgba(255,255,255,0.6)';
+}
+
+export function reportPolygonStyle(zoom, exportScale = 1, options = {}) {
+  const { fitZoom, statusFill, fillColor, outlineColor, outlineWidth, fillOpacity, bboxWidth, bboxHeight } = options;
+  const rawZoom = Number.isFinite(zoom) ? zoom : 15.5;
+  // Do not let outline weight grow when Map zoom exceeds 100% (zoom > fitZoom).
+  const effectiveZoom = Number.isFinite(fitZoom) ? Math.min(rawZoom, fitZoom) : rawZoom;
+  const zoomFactor = effectiveZoom <= 13 ? 0.85 : effectiveZoom >= 18 ? 1 : 0.85 + ((effectiveZoom - 13) / 5) * 0.15;
+  const userWidth = Number.isFinite(outlineWidth) && outlineWidth > 0
+    ? Math.min(3, Math.max(0.25, outlineWidth))
+    : DEFAULT_PLOT_APPEARANCE.outlineWidth;
+  // Final stroke width in OUTPUT pixels: userWidth * 0.5 (thinner when zoomed out), divided by exportScale for ctx.lineWidth.
+  let outputWeight = userWidth * 0.5 * (Number.isFinite(outlineWidth) ? 1 : zoomFactor);
+  const satelliteContrast = isSatelliteContrastOutline(outlineColor);
+  if (satelliteContrast) {
+    outputWeight = Math.min(outputWeight, 0.75);
+  }
+  if (Number.isFinite(bboxWidth) && Number.isFinite(bboxHeight)) {
+    const minDim = Math.min(bboxWidth, bboxHeight);
+    const maxDim = Math.max(bboxWidth, bboxHeight);
+    if (minDim < 6 || maxDim < 10) {
+      outputWeight = 0;
+    } else if (minDim < 11) {
+      outputWeight = Math.min(outputWeight, 0.25);
+    }
+  }
+  const safeScale = Number.isFinite(exportScale) && exportScale > 0 ? exportScale : 1;
+  const resolvedFill = fillColor ?? statusFill ?? '#fb7185';
+  const resolvedOpacity = Number.isFinite(fillOpacity)
+    ? Math.min(0.95, Math.max(0.1, fillOpacity))
+    : DEFAULT_PLOT_APPEARANCE.fillOpacity;
+  const resolvedColor = satelliteContrast
+    ? 'rgba(255, 255, 255, 0.6)'
+    : (outlineColor ?? darkenStatusHex(resolvedFill));
+  return {
+    weight: outputWeight / safeScale,
+    outputWeight: Math.round(outputWeight * 1000) / 1000,
+    baseWeight: userWidth,
+    satelliteContrast,
+    color: resolvedColor,
+    fillColor: resolvedFill,
+    fillOpacity: resolvedOpacity,
+  };
+}
 
 export function cleanReportSubtitle(value) {
   return String(value ?? '')
@@ -142,7 +207,7 @@ function fitParcel(polygons, imagery, outputScale, headerOffset, mapZoom) {
   const avgLat = allPoints.reduce((sum, pt) => sum + (Number(Array.isArray(pt) ? pt[0] : pt?.lat) || 10.8), 0) / Math.max(1, allPoints.length);
   const metersPerPixel = (40075016.686 * Math.cos((avgLat * Math.PI) / 180)) / (256 * (2 ** zoom));
   return { origin, tileZoom, scale, project, centerY, halfSize: size.multiplyBy(2 ** zoom / 2), metersPerPixel,
-    zoomFactor, zoomRange: { min: minZoom, max } };
+    zoom, fitZoom, zoomFactor, zoomRange: { min: minZoom, max } };
 }
 
 async function drawImagery(ctx, view, imagery, signal, outputScale) {
@@ -271,29 +336,34 @@ function drawTransformed(ctx, box, transform, draw) {
   ctx.restore();
 }
 
-function drawPlots(ctx, plots) {
+function drawPlots(ctx, plots, view, canvasScale = 1, mapScale = 1) {
   for (const { path, style, cutPaths, appearance, box, transform } of plots) drawTransformed(ctx, box, transform, () => {
-    const { outlineColor, outlineWidth, fillColor, fillOpacity } = appearance;
+    const plotScale = transform?.scale ?? 1;
+    const exportScale = canvasScale * plotScale;
+    const onScreenScale = mapScale * plotScale;
+    const polyStyle = reportPolygonStyle(view?.zoom, exportScale, {
+      fitZoom: view?.fitZoom,
+      statusFill: style.polygonFill,
+      fillColor: appearance.fillColor,
+      outlineColor: appearance.outlineColor,
+      outlineWidth: appearance.outlineWidth,
+      fillOpacity: appearance.fillOpacity,
+      bboxWidth: box.width * onScreenScale,
+      bboxHeight: box.height * onScreenScale,
+    });
     ctx.save();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.globalAlpha = fillOpacity;
-    ctx.fillStyle = fillColor ?? style.polygonFill;
+    ctx.globalAlpha = polyStyle.fillOpacity;
+    ctx.fillStyle = polyStyle.fillColor;
     ctx.fill(path, 'evenodd');
     ctx.globalAlpha = 1;
     for (const cut of cutPaths) drawHatch(ctx, cut, path);
-    // Thin dark halo so outlines stand out clearly against both bright roads and dark satellite trees.
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
-    ctx.lineWidth = outlineWidth + 4.5;
-    ctx.stroke(path);
-    if (!outlineColor) {
-      ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = outlineWidth + 1.5;
+    if (polyStyle.weight > 0) {
+      ctx.strokeStyle = polyStyle.color;
+      ctx.lineWidth = polyStyle.weight;
       ctx.stroke(path);
     }
-    ctx.strokeStyle = outlineColor ?? style.polygonStroke;
-    ctx.lineWidth = outlineWidth;
-    ctx.stroke(path);
     ctx.restore();
   });
 }
@@ -922,30 +992,44 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
     }
 
     let mapWithPlots;
-    let cachedAppearance;
-    let cachedLayers;
+    let cachedStyleKey;
     // Preview and PNG composite the same artwork at the selected output resolution.
     const draw = (target, layout) => {
       if (target.width !== base.width) target.width = base.width;
       if (target.height !== base.height) target.height = base.height;
       const out = target.getContext('2d');
       if (!out) throw new Error('This browser cannot create a map image.');
-      out.setTransform(target.width / WIDTH, 0, 0, target.height / HEIGHT, 0, 0);
+      const pixelRatio = target.width / WIDTH;
+      out.setTransform(pixelRatio, 0, 0, target.height / HEIGHT, 0, 0);
       out.imageSmoothingQuality = 'high';
       const { mapBox, mapScale } = layout;
-      if (mapScale === 1 && (cachedAppearance !== layout.appearance ||
-        cachedLayers?.length !== layout.plotLayers.length || layout.plotLayers.some((plot, index) => {
-          const cached = cachedLayers[index];
-          return plot.id !== cached.id || plot.override !== cached.override || plot.transform !== cached.transform;
-        }))) {
-        mapWithPlots ??= makeCanvas();
-        const mapContext = mapWithPlots.context;
-        mapContext.setTransform(outputScale, 0, 0, outputScale, 0, 0);
-        mapContext.imageSmoothingQuality = 'high';
-        mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
-        drawPlots(mapContext, layout.plotLayers);
-        cachedAppearance = layout.appearance;
-        cachedLayers = layout.plotLayers;
+      if (mapScale === 1) {
+        const nextStyleKey = JSON.stringify([
+          layout.appearance?.outlineColor ?? null,
+          layout.appearance?.outlineWidth ?? null,
+          layout.appearance?.fillColor ?? null,
+          layout.appearance?.fillOpacity ?? null,
+          layout.plotLayers.map((plot) => [
+            plot.id,
+            plot.appearance?.outlineColor ?? null,
+            plot.appearance?.outlineWidth ?? null,
+            plot.appearance?.fillColor ?? null,
+            plot.appearance?.fillOpacity ?? null,
+            plot.transform?.scale ?? 1,
+            plot.transform?.angle ?? 0,
+            plot.transform?.dx ?? 0,
+            plot.transform?.dy ?? 0,
+          ]),
+        ]);
+        if (cachedStyleKey !== nextStyleKey) {
+          mapWithPlots ??= makeCanvas();
+          const mapContext = mapWithPlots.context;
+          mapContext.setTransform(outputScale, 0, 0, outputScale, 0, 0);
+          mapContext.imageSmoothingQuality = 'high';
+          mapContext.drawImage(base, 0, 0, WIDTH, HEIGHT);
+          drawPlots(mapContext, layout.plotLayers, view, outputScale, 1);
+          cachedStyleKey = nextStyleKey;
+        }
       }
       if (mapScale < 1) {
         out.fillStyle = '#e2e8f0';
@@ -958,7 +1042,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       out.rect(0, 0, WIDTH, HEIGHT);
       out.clip();
       out.drawImage(mapScale === 1 ? mapWithPlots.canvas : base, 0, 0, WIDTH, HEIGHT);
-      if (mapScale !== 1) drawPlots(out, layout.plotLayers);
+      if (mapScale !== 1) drawPlots(out, layout.plotLayers, view, pixelRatio * mapScale, mapScale);
       out.restore();
       layout.arrows.forEach((arrow) => drawArrow(out, arrow));
       images.forEach((image, index) =>
@@ -975,7 +1059,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       });
       return setPngDpi(png, exportDpi);
     };
-    return { arrows: defaultArrows, zoomRange: view.zoomRange, toFitMapPoint, getLayout, hitPlot, draw, render, dispose };
+    return { arrows: defaultArrows, zoom: view.zoom, fitZoom: view.fitZoom, zoomRange: view.zoomRange, toFitMapPoint, getLayout, hitPlot, draw, render, dispose };
   } catch (error) {
     dispose();
     throw error;

@@ -5,7 +5,7 @@ import {
   Plus, RefreshCw, RotateCcw, Search, Sparkles, X, Undo2, Redo2, MessageSquare, Share2,
   SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2,
 } from 'lucide-react';
-import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, getUniqueReportParcels, MAP_REPORT_RESOLUTIONS, MAP_REPORT_ZOOM, prepareParcelMapReport } from '../utils/parcelMapReport.js';
+import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, getUniqueReportParcels, MAP_REPORT_RESOLUTIONS, MAP_REPORT_ZOOM, prepareParcelMapReport, reportPolygonStyle } from '../utils/parcelMapReport.js';
 import { sumParcelAreaHa } from '../utils/caneCalculations.js';
 import { ReportMapZoomControl, ReportPreviewCanvas } from './ParcelMapReportEditing.jsx';
 import DriveReportPanel from './DriveReportPanel.jsx';
@@ -446,7 +446,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
       }
       reportRef.current?.dispose();
       reportRef.current = prepared;
-      setPreview({ prepared, ...settings });
+      setPreview({ prepared, renderer: prepareParcelMapReport, ...settings });
     } catch (err) {
       prepared?.dispose();
       if (!request.signal.aborted) setPreviewError(err.message || 'Could not generate the map report.');
@@ -615,10 +615,11 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   }
 
   function renderPlotTools() {
+    const currentOutlineWidth = selectedPlotStyle.outlineWidth ?? DEFAULT_PLOT_APPEARANCE.outlineWidth;
     return <div role="group" aria-label="Selected plot styling" className="flex flex-wrap items-center justify-center gap-1 text-xs">
       {['outlineColor', 'fillColor'].map((field) => {
         const label = field === 'outlineColor' ? 'Outline' : 'Fill';
-        const color = selectedPlotStyle[field] ?? (field === 'fillColor' ? '#8793a4' : '#ffffff');
+        const color = selectedPlotStyle[field] ?? (field === 'fillColor' ? '#8793a4' : defaultReportPolyStyle.color);
         return <button type="button" key={field} aria-haspopup="dialog" aria-label={`Selected plot ${label.toLowerCase()} color`}
           onClick={() => setSelectedPlotColor({ field, label, color })} className={`flex min-h-8 items-center gap-1 rounded bg-slate-800 px-1.5 hover:bg-slate-700 ${focusRing}`}>
           <span aria-hidden="true" className="h-4 w-4 rounded border border-slate-400" style={{ background: color }} />
@@ -626,9 +627,9 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
         </button>;
       })}
       <div className="flex items-center">
-        <button type="button" aria-label="Decrease outline thickness" disabled={selectedPlotStyle.outlineWidth <= 1} onClick={() => updatePlotStyle({ outlineWidth: selectedPlotStyle.outlineWidth - 1 })} className={plotToolButton}><Minus className="h-3.5 w-3.5" /></button>
-        <span className="min-w-7 text-center tabular-nums">{selectedPlotStyle.outlineWidth}px</span>
-        <button type="button" aria-label="Increase outline thickness" disabled={selectedPlotStyle.outlineWidth >= 12} onClick={() => updatePlotStyle({ outlineWidth: selectedPlotStyle.outlineWidth + 1 })} className={plotToolButton}><Plus className="h-3.5 w-3.5" /></button>
+        <button type="button" aria-label="Decrease outline thickness" disabled={currentOutlineWidth <= 0.25} onClick={() => updatePlotStyle({ outlineWidth: Math.round(Math.max(0.25, currentOutlineWidth - 0.25) * 100) / 100 })} className={plotToolButton}><Minus className="h-3.5 w-3.5" /></button>
+        <span className="min-w-9 text-center tabular-nums">{Number(currentOutlineWidth.toFixed(2))}px</span>
+        <button type="button" aria-label="Increase outline thickness" disabled={currentOutlineWidth >= 3} onClick={() => updatePlotStyle({ outlineWidth: Math.round(Math.min(3, currentOutlineWidth + 0.25) * 100) / 100 })} className={plotToolButton}><Plus className="h-3.5 w-3.5" /></button>
       </div>
       <button type="button" aria-label="Bring to front" title="Bring to front" onClick={() => update((current) => ({
         plotOrder: [...current.plotOrder.filter((id) => !plotSelection.includes(id)), ...plotSelection],
@@ -682,6 +683,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   const plotSelection = selection.filter((id) => id.startsWith('plot:') && plotIds.includes(id.slice(5))).map((id) => id.slice(5));
   const isMapZoomDirty = Boolean(preview && preview.mapZoom !== mapZoom);
   const isPreviewAssetDirty = Boolean(preview && (
+    preview.renderer !== prepareParcelMapReport ||
     preview.width !== width || preview.photos !== photos ||
     plotIds.some((id) => !preview.plotIds.includes(id))
   ));
@@ -693,7 +695,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
     if (!ready || saving || !selectedParcels.length || (preview && !isPreviewDirty)) return;
     const timer = setTimeout(() => { void generatePreview(); }, 120);
     return () => clearTimeout(timer);
-  }, [ready, width, photos, selectedParcels, saving, mapZoom, imagery]);
+  }, [ready, width, photos, selectedParcels, saving, mapZoom, imagery, isPreviewAssetDirty]);
 
   const textDefaults = useMemo(() => getReportTextDefaults(selectedParcels, plotAppearance), [selectedParcels, plotAppearance]);
   const reportCustomText = useMemo(() => ({
@@ -803,6 +805,13 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   const toggleFullscreen = () => setIsFullscreen((current) => !current);
   const SidebarIcon = isSidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
   const sidebarLabel = isSidebarCollapsed ? 'Show report settings' : 'Hide report settings to focus the canvas';
+  const defaultReportPolyStyle = reportPolygonStyle(preview?.prepared?.zoom, 1, {
+    fitZoom: preview?.prepared?.fitZoom,
+    fillColor: plotAppearance.fillColor ?? '#fb7185',
+    outlineColor: plotAppearance.outlineColor,
+    outlineWidth: plotAppearance.outlineWidth,
+    fillOpacity: plotAppearance.fillOpacity,
+  });
   const selectedPlotStyle = { ...plotAppearance, ...plotStyles[plotSelection.at(-1)] };
   const plotToolButton = `grid h-8 w-7 place-items-center rounded enabled:hover:bg-slate-700 disabled:opacity-35 ${focusRing}`;
   const selectedResolution = MAP_REPORT_RESOLUTIONS.find((size) => size.width === width) ?? dimensions;
@@ -1609,15 +1618,16 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         <svg viewBox="0 0 180 72" className="h-full w-full max-w-[180px] overflow-visible" aria-label="Sample parcel style preview">
                           <polygon
                             points="22,56 48,14 118,10 156,36 132,62 66,60"
-                            fill={plotAppearance.fillColor ?? '#fb7185'}
-                            fillOpacity={plotAppearance.fillOpacity ?? 0.55}
-                            stroke={plotAppearance.outlineColor ?? '#f8fafc'}
-                            strokeWidth={Math.min(8, Math.max(1.5, plotAppearance.outlineWidth ?? 4))}
+                            fill={defaultReportPolyStyle.fillColor}
+                            fillOpacity={defaultReportPolyStyle.fillOpacity}
+                            stroke={defaultReportPolyStyle.color}
+                            strokeWidth={defaultReportPolyStyle.weight}
+                            vectorEffect="non-scaling-stroke"
                             strokeLinejoin="round"
                           />
                         </svg>
                         <span className="absolute bottom-1.5 right-2 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-200">
-                          {Math.round((plotAppearance.fillOpacity ?? 0.55) * 100)}% fill · {plotAppearance.outlineWidth ?? 4}px border
+                          {Math.round(defaultReportPolyStyle.fillOpacity * 100)}% fill · {Number(defaultReportPolyStyle.outputWeight.toFixed(2))}px out
                         </span>
                       </div>
                     </div>
@@ -1679,7 +1689,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           Fill opacity
                         </label>
                         <span className="font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                          {Math.round((plotAppearance.fillOpacity ?? 0.55) * 100)}%
+                          {Math.round(defaultReportPolyStyle.fillOpacity * 100)}%
                         </span>
                       </div>
                       <input
@@ -1688,7 +1698,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         min="0.1"
                         max="0.95"
                         step="0.05"
-                        value={plotAppearance.fillOpacity ?? 0.55}
+                        value={defaultReportPolyStyle.fillOpacity}
                         onChange={(event) =>
                           update({ plotAppearance: { ...plotAppearance, fillOpacity: Number(event.target.value) } })
                         }
@@ -1707,7 +1717,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               scope: 'appearance',
                               field: 'outlineColor',
                               label: 'All plots outline',
-                              color: plotAppearance.outlineColor ?? '#f8fafc',
+                              color: plotAppearance.outlineColor ?? defaultReportPolyStyle.color,
                             })
                           }
                           className={`text-[11px] font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
@@ -1753,16 +1763,16 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           Outline width
                         </label>
                         <span className="font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                          {plotAppearance.outlineWidth ?? 4} px
+                          {Number((plotAppearance.outlineWidth ?? DEFAULT_PLOT_APPEARANCE.outlineWidth).toFixed(2))} px
                         </span>
                       </div>
                       <input
                         id="report-outline-width"
                         type="range"
-                        min="1"
-                        max="10"
-                        step="1"
-                        value={plotAppearance.outlineWidth ?? 4}
+                        min="0.25"
+                        max="3"
+                        step="0.25"
+                        value={plotAppearance.outlineWidth ?? DEFAULT_PLOT_APPEARANCE.outlineWidth}
                         onChange={(event) =>
                           update({ plotAppearance: { ...plotAppearance, outlineWidth: Number(event.target.value) } })
                         }
@@ -1776,7 +1786,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Map legend note
                         </span>
-                        {(plotAppearance.fillColor || plotAppearance.outlineColor || hasCustomPlotStyles) && (
+                        {(plotAppearance.fillColor || plotAppearance.outlineColor || (plotAppearance.outlineWidth != null && plotAppearance.outlineWidth !== DEFAULT_PLOT_APPEARANCE.outlineWidth) || hasCustomPlotStyles) && (
                           <button
                             type="button"
                             onClick={() => update({ plotAppearance: DEFAULT_PLOT_APPEARANCE, plotStyles: {} })}
@@ -1992,8 +2002,13 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           const checked = !excludedPlots.has(index);
                           const lotId = String(lot.id);
                           const customStyle = plotStyles[lotId];
-                          const swatchFill = customStyle?.fillColor ?? plotAppearance.fillColor ?? '#fb7185';
-                          const swatchOutline = customStyle?.outlineColor ?? plotAppearance.outlineColor ?? '#f8fafc';
+                          const swatchStyle = reportPolygonStyle(preview?.prepared?.zoom, 1, {
+                            fitZoom: preview?.prepared?.fitZoom,
+                            fillColor: customStyle?.fillColor ?? plotAppearance.fillColor ?? '#fb7185',
+                            outlineColor: customStyle?.outlineColor ?? plotAppearance.outlineColor,
+                          });
+                          const swatchFill = swatchStyle.fillColor;
+                          const swatchOutline = swatchStyle.color;
                           return (
                             <li key={lot.id} className="flex items-center gap-1.5 px-2 py-1.5">
                               <input

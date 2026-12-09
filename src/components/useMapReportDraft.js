@@ -1,12 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLotStorageScope } from '../services/lotStorage.js';
-import { MAP_REPORT_ZOOM } from '../utils/parcelMapReport.js';
+import { DEFAULT_PLOT_APPEARANCE, MAP_REPORT_ZOOM } from '../utils/parcelMapReport.js';
+
+const DRAFT_STYLE_VERSION = 2;
 
 const EMPTY_DRAFT = {
   photos: [], excludedPlots: new Set(), dirtyTextFields: {}, photoPlacements: new Map(), drivePhotoFiles: new Map(),
   plotAppearance: null, legendCenter: null, legendSize: null, headerSize: null, width: 3200, dpi: 300,
   mapScale: 1, mapZoom: MAP_REPORT_ZOOM.fit, arrows: {}, transforms: {}, plotStyles: {}, plotOrder: [], comment: '', snapping: true,
+  draftStyleVersion: DRAFT_STYLE_VERSION,
 };
+
+function migrateSavedDraft(value) {
+  const next = { ...EMPTY_DRAFT, ...value };
+  if (value?.draftStyleVersion !== DRAFT_STYLE_VERSION) {
+    if (next.plotAppearance && (next.plotAppearance.outlineWidth == null || next.plotAppearance.outlineWidth >= 1)) {
+      next.plotAppearance = { ...next.plotAppearance, outlineWidth: DEFAULT_PLOT_APPEARANCE.outlineWidth };
+    }
+    if (next.plotStyles && typeof next.plotStyles === 'object') {
+      next.plotStyles = Object.fromEntries(
+        Object.entries(next.plotStyles).map(([id, style]) => [
+          id,
+          style && style.outlineWidth >= 1
+            ? { ...style, outlineWidth: DEFAULT_PLOT_APPEARANCE.outlineWidth }
+            : style,
+        ])
+      );
+    }
+    next.draftStyleVersion = DRAFT_STYLE_VERSION;
+  }
+  return next;
+}
 
 function openDraftDatabase() {
   return new Promise((resolve, reject) => {
@@ -50,7 +74,9 @@ export function useMapReportDraft(report) {
     let active = true;
     draftStorage(key).then((value) => {
       if (!active) return;
-      if (value) setHistory((current) => ({ ...current, present: { ...EMPTY_DRAFT, ...value } }));
+      if (value) {
+        setHistory((current) => ({ ...current, present: migrateSavedDraft(value) }));
+      }
       setStatus('Draft saved');
     }).catch(() => { if (active) setStatus('Session draft'); })
       .finally(() => { if (active) setReady(true); });
