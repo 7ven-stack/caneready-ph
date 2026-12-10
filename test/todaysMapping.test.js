@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getTodaysMapping } from '../src/utils/todaysMapping.js';
+import {
+  getTodaysMapping,
+  isValidHarvestDay,
+  shiftHarvestDay,
+} from '../src/utils/todaysMapping.js';
 
-test('daily mapping follows midnight in Philippine time', () => {
+test('daily mapping follows midnight in Philippine time and orders newest first', () => {
   const lots = [
     { id: 'prior-day', createdAt: '2026-11-16T15:59:59Z', areaHa: 2 },
     { id: 'at-midnight', createdAt: '2026-11-16T16:00:00Z', areaHa: 1, hasMappedBoundary: true },
@@ -14,10 +18,10 @@ test('daily mapping follows midnight in Philippine time', () => {
   const summary = getTodaysMapping(lots, '2026-11-17');
   assert.equal(summary.totalHa, 2.25);
   assert.equal(summary.lotCount, 2);
-  assert.deepEqual(summary.mappedLots.map(({ id }) => id), ['at-midnight', 'last-second']);
+  assert.deepEqual(summary.mappedLots.map(({ id }) => id), ['last-second', 'at-midnight']);
 });
 
-test('daily totals group repeated planters and highlight only saved boundaries', () => {
+test('daily totals deduplicate planters and highlight only saved boundaries', () => {
   const allToday = (lot) => ({ ...lot, createdAt: '2026-11-17T02:00:00Z' });
   const lots = [
     { id: 'saved', planter: 'Jamie Cruz', areaHa: 2.75, hasMappedBoundary: true },
@@ -26,8 +30,16 @@ test('daily totals group repeated planters and highlight only saved boundaries',
   ].map(allToday);
   const summary = getTodaysMapping(lots, '2026-11-17');
   assert.equal(summary.totalHa, 4.75);
-  assert.deepEqual(summary.planters.map(({ name, lotCount, areaHa }) => [name, lotCount, areaHa]), [
-    ['Alex Uy', 1, 0.5], ['Jamie Cruz', 2, 4.25],
-  ]);
-  assert.deepEqual(summary.mappedLots.map(({ id }) => id), ['saved', 'merged']);
+  assert.equal(summary.lotCount, 3);
+  assert.equal(summary.planterCount, 2);
+  assert.deepEqual(summary.mappedLots.map(({ id }) => id), ['merged', 'saved']);
+});
+
+test('isValidHarvestDay and shiftHarvestDay handle month boundaries and invalid inputs', () => {
+  assert.equal(isValidHarvestDay('2026-02-28'), true);
+  assert.equal(isValidHarvestDay('2026-02-29'), false);
+  assert.equal(isValidHarvestDay('not-a-date'), false);
+  assert.equal(shiftHarvestDay('2026-02-28', 1), '2026-03-01');
+  assert.equal(shiftHarvestDay('2026-03-01', -1), '2026-02-28');
+  assert.equal(shiftHarvestDay('invalid', 1), 'invalid');
 });

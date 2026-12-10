@@ -1,5 +1,28 @@
 import { getHarvestDay, sumParcelAreaHa } from './caneCalculations.js';
 
+const HARVEST_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isValidHarvestDay(day) {
+  if (typeof day !== 'string' || !HARVEST_DAY_RE.test(day)) return false;
+  const [year, month, date] = day.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, date));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === date
+  );
+}
+
+export function shiftHarvestDay(day, offsetDays) {
+  if (!isValidHarvestDay(day) || !Number.isFinite(offsetDays)) return day;
+  const [year, month, date] = day.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, date + Math.trunc(offsetDays)));
+  const y = String(shifted.getUTCFullYear()).padStart(4, '0');
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 const manilaHourFormat = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
   hourCycle: 'h23',

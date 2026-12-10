@@ -64,7 +64,7 @@ import LotHeaderBadges from './LotHeaderBadges.jsx';
 import TodaysMappingPanel from './TodaysMappingPanel.jsx';
 import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 import { IconButton, ButtonGroup, Tooltip } from './IconButton.jsx';
-import { getTodaysMapping } from '../utils/todaysMapping.js';
+import { getTodaysMapping, isValidHarvestDay } from '../utils/todaysMapping.js';
 import {
   DESKTOP_MEDIA_QUERY,
   matchesMediaQuery,
@@ -1609,9 +1609,6 @@ export default React.memo(function ParcelMapView({
     sheetSnap === 'full' ? sheetFullH : sheetSnap === 'half' ? sheetHalfH : sheetPeekH;
   const sheetHeight = Math.min(sheetDragH ?? sheetSnapPx, sheetFullH);
   const showSheetBody = sheetHeight > sheetPeekH;
-  useEffect(() => {
-    bottomInsetRef.current = isDesktop ? 0 : sheetSnapPx;
-  }, [isDesktop, sheetSnapPx]);
   const [isResizing, setIsResizing] = useState(false);
   const [panelSearch, setPanelSearch] = useState('');
   const [openFolders, setOpenFolders] = useState({});
@@ -1761,6 +1758,15 @@ export default React.memo(function ParcelMapView({
 
   const [mapMode, setMapMode] = useState('view');
   const [isTodayMappingOpen, setIsTodayMappingOpen] = useState(false);
+  const [selectedMappingDay, setSelectedMappingDay] = useState(mappingDay);
+  const prevMappingDayRef = useRef(mappingDay);
+  useEffect(() => {
+    const prev = prevMappingDayRef.current;
+    prevMappingDayRef.current = mappingDay;
+    setSelectedMappingDay((current) => (current === prev || current > mappingDay ? mappingDay : current));
+  }, [mappingDay]);
+  const [todaySheetSnap, setTodaySheetSnap] = useState('half');
+  const [todaySheetDragH, setTodaySheetDragH] = useState(null);
   const [mappingHighlight, setMappingHighlight] = useState(null);
   const todayMappingButtonRef = useRef(null);
   const todayMappingPanelRef = useRef(null);
@@ -2271,8 +2277,8 @@ export default React.memo(function ParcelMapView({
   hiddenKmlSetRef.current = hiddenKmlSet;
 
   const selectionRef = useRef(null);
-  const todaysMapping = useMemo(() => getTodaysMapping(lots, mappingDay), [lots, mappingDay]);
-  const todayHighlight = mappingHighlight?.day === mappingDay ? mappingHighlight : null;
+  const todaysMapping = useMemo(() => getTodaysMapping(lots, selectedMappingDay), [lots, selectedMappingDay]);
+  const todayHighlight = mappingHighlight?.day === selectedMappingDay ? mappingHighlight : null;
   const highlightedLots = useMemo(() => {
     if (!todayHighlight) return null;
     if (todayHighlight.lotId === null) return todaysMapping.mappedLots;
@@ -2280,6 +2286,13 @@ export default React.memo(function ParcelMapView({
     return lot ? [lot] : null;
   }, [todayHighlight, todaysMapping]);
   const canUseTodayMapping = isActive && !boundaryStatus && !isMergeMode && !isSplittingPlot && !isPickingReportPlots && mapMode === 'view';
+  const showPhoneTodayMapping = isPhone && canUseTodayMapping && isTodayMappingOpen;
+  const todaySheetHalfH = Math.min(sheetFullH, Math.max(sheetHalfH, Math.round(workH * 0.54)));
+  const todaySheetSnapPx = todaySheetSnap === 'full' ? sheetFullH : todaySheetHalfH;
+  const todaySheetHeight = Math.min(todaySheetDragH ?? todaySheetSnapPx, sheetFullH);
+  useEffect(() => {
+    bottomInsetRef.current = isDesktop ? 0 : (showPhoneTodayMapping ? todaySheetSnapPx : sheetSnapPx);
+  }, [isDesktop, showPhoneTodayMapping, todaySheetSnapPx, sheetSnapPx]);
   selectionRef.current = {
     popupId: activePopupLotId,
     mergeSet,
@@ -5331,12 +5344,27 @@ export default React.memo(function ParcelMapView({
 
   const closeTodayMapping = () => {
     setIsTodayMappingOpen(false);
+    setTodaySheetDragH(null);
     todayMappingButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  const handleChangeMappingDay = (nextDay) => {
+    if (!isValidHarvestDay(nextDay) || nextDay > mappingDay) return;
+    setSelectedMappingDay(nextDay);
   };
 
   const highlightTodayMapping = (lotId, mappedLots) => {
     if (!mappedLots.length) return;
-    setMappingHighlight({ day: mappingDay, lotId });
+    setMappingHighlight({ day: selectedMappingDay, lotId });
+    if (isPhone) {
+      setTodaySheetSnap('half');
+      setTodaySheetDragH(null);
+      bottomInsetRef.current = todaySheetHalfH;
+      flyToVisiblePoints(mappedLots.flatMap((lot) => getLotRings(lot, 0).flat()), {
+        padding: 40, maxZoom: 18, rightInset: 0,
+      });
+      return;
+    }
     const panelWidth = todayMappingPanelRef.current?.offsetWidth ?? 0;
     const availableWidth = (mapViewportRef.current?.clientWidth ?? 0) - (leftInsetRef.current || 0) - panelWidth;
     const keepPanelOpen = isDesktop && availableWidth >= 270;
@@ -5584,7 +5612,7 @@ export default React.memo(function ParcelMapView({
       {...overlayEvents}
       role={isPhone ? 'dialog' : undefined}
       aria-label={isPhone ? 'Field polygons' : undefined}
-      hidden={showMobileLot || (isPhone && mapMode !== 'view')}
+      hidden={showMobileLot || showPhoneTodayMapping || (isPhone && mapMode !== 'view')}
       style={{
         height: sheetHeight + 'px',
         transition: isPhone ? undefined
@@ -5808,14 +5836,18 @@ export default React.memo(function ParcelMapView({
     </button>
   );
 
+  const activePhoneSheetH = showPhoneTodayMapping ? todaySheetHeight : sheetHeight;
+  const activePhoneSheetDragging = showPhoneTodayMapping ? todaySheetDragH != null : sheetDragH != null;
+  const activePhoneSheetExpanded = showPhoneTodayMapping ? true : showSheetBody;
+
   return (
     <div
       className="cane-map-view flex-1 w-full h-full flex flex-col bg-white dark:bg-slate-900 overflow-hidden"
-      style={isPhone ? { '--cane-sheet-height': showMobileLot ? '152px' : `${sheetHeight}px`, '--cane-sheet-duration': sheetDragH != null ? '0ms' : '200ms' } : undefined}
-      data-sheet-crowded={isPhone && !showMobileLot && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined}
+      style={isPhone ? { '--cane-sheet-height': showMobileLot ? '152px' : `${activePhoneSheetH}px`, '--cane-sheet-duration': activePhoneSheetDragging ? '0ms' : '200ms' } : undefined}
+      data-sheet-crowded={isPhone && !showMobileLot && activePhoneSheetExpanded && workH - activePhoneSheetH < 176 ? 'true' : undefined}
       data-dock-covered={isPhone && !showMobileLot && (
         (canUseTodayMapping && isTodayMappingOpen) ||
-        (showSheetBody && workH > 0 && workH - sheetHeight < 280)
+        (showSheetBody && workH > 0 && workH - activePhoneSheetH < 280)
       ) ? 'true' : undefined}
       data-has-map-tool={isPhone && activeMapTool ? 'true' : undefined}
       data-lot-selected={showMobileLot ? (mobileLotExpanded ? 'expanded' : 'collapsed') : undefined}
@@ -5928,7 +5960,17 @@ export default React.memo(function ParcelMapView({
               disabled={!canUseTodayMapping}
               disabledReason="Finish or cancel the active map tool first"
               active={Boolean(canUseTodayMapping && (isTodayMappingOpen || highlightedLots?.length))}
-              onClick={() => setIsTodayMappingOpen((open) => !open)}
+              onClick={() => {
+                setIsTodayMappingOpen((open) => {
+                  const next = !open;
+                  if (next && isPhone) {
+                    setActivePopupLotId(null);
+                    setTodaySheetSnap('half');
+                    setTodaySheetDragH(null);
+                  }
+                  return next;
+                });
+              }}
               aria-expanded={Boolean(canUseTodayMapping && isTodayMappingOpen)}
               aria-controls={canUseTodayMapping && isTodayMappingOpen ? 'todays-mapping' : undefined}
             />
@@ -6359,8 +6401,9 @@ export default React.memo(function ParcelMapView({
           />
 
           <div ref={screenLabelsRef} className="pointer-events-none absolute inset-0 z-10" />
-          {canUseTodayMapping && isTodayMappingOpen && <TodaysMappingPanel panelRef={todayMappingPanelRef}
-            day={mappingDay} summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
+          {canUseTodayMapping && isTodayMappingOpen && !isPhone && <TodaysMappingPanel panelRef={todayMappingPanelRef}
+            day={selectedMappingDay} todayDay={mappingDay} onChangeDay={handleChangeMappingDay}
+            summary={todaysMapping} highlight={highlightedLots?.length ? todayHighlight : null}
             onHighlight={highlightTodayMapping} onClear={() => setMappingHighlight(null)} onClose={closeTodayMapping}
             isLoading={isLoadingLots} loadError={loadError} onRetry={onRetryLoad} />}
           {searchedPin &&
@@ -7086,6 +7129,30 @@ export default React.memo(function ParcelMapView({
             </div>
           )}
           {isPhone && fieldPolygonSheet}
+          {showPhoneTodayMapping && (
+            <TodaysMappingPanel
+              panelRef={todayMappingPanelRef}
+              day={selectedMappingDay}
+              todayDay={mappingDay}
+              onChangeDay={handleChangeMappingDay}
+              summary={todaysMapping}
+              highlight={highlightedLots?.length ? todayHighlight : null}
+              onHighlight={highlightTodayMapping}
+              onClear={() => setMappingHighlight(null)}
+              onClose={closeTodayMapping}
+              isLoading={isLoadingLots}
+              loadError={loadError}
+              onRetry={onRetryLoad}
+              isMobileSheet
+              hidden={showMobileLot}
+              sheetSnap={todaySheetSnap}
+              sheetHeight={todaySheetHeight}
+              sheetHalfH={todaySheetHalfH}
+              sheetFullH={sheetFullH}
+              onSheetSnapChange={setTodaySheetSnap}
+              onSheetDragChange={setTodaySheetDragH}
+            />
+          )}
           {showLotPopup && (
             <div
               ref={isPhone ? mobileLotSheetRef : popupCardRef}
