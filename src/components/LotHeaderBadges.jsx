@@ -17,7 +17,7 @@ export default function LotHeaderBadges({ lot }) {
         >
           <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full motion-safe:animate-pulse ${styles.dot}`} />
           <span className="font-semibold">Ongoing</span>
-          <span className={`rounded-full px-1.5 text-[10px] font-normal ${styles.chip}`}>Auto</span>
+          <span className={`rounded-full px-1.5 text-xs font-normal ${styles.chip}`}>Auto</span>
         </span>
       ) : (
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${styles.badge}`}>

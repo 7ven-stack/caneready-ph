@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
+import { MOBILE_SCROLL_MEDIA_QUERY } from './viewport.js';
 
-const MOBILE_SCROLL_QUERY = '(pointer: coarse) and (max-width: 767px)';
+const MOBILE_SCROLL_QUERY = MOBILE_SCROLL_MEDIA_QUERY;
 
 function evaluateMobileScrollMode() {
   if (typeof window === 'undefined') return false;

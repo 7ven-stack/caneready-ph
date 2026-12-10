@@ -7,7 +7,7 @@ import {
   computeCentroidLatLng,
   describeHarvestPlan,
   getHarvestDay,
-  isPartiallyHarvested,
+  getKpiStatusBucket,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -43,12 +43,47 @@ import { sendToTerminal } from './utils/terminalLogger.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
 import MapActionBar, { CountChip } from './components/MapActionBar.jsx';
 import DrivePhotosModal from './components/DrivePhotosModal.jsx';
+import { useConfirm } from './components/ConfirmDialog.jsx';
 import useDrivePhotos from './hooks/useDrivePhotos.js';
 import { useLotsRealtime } from './hooks/useLotsRealtime.js';
+import { usePlantingRealtime } from './hooks/usePlantingRealtime.js';
+import { canAccessPlantingProjects } from './utils/plantingAccess.js';
+import {
+  HARVEST_PROJECT_ID,
+  listProjects as listPlantingProjects,
+  createProject as createPlantingProject,
+  renameProject as renamePlantingProject,
+  archiveProject as archivePlantingProject,
+  listFields as listPlantingFields,
+  createField as createPlantingField,
+  updateField as updatePlantingField,
+  deleteField as deletePlantingField,
+  mergeFields as mergePlantingFields,
+  unmergeField as unmergePlantingField,
+  splitField as splitPlantingField,
+  applyFieldCut as applyPlantingFieldCut,
+  resetFieldCut as resetPlantingFieldCut,
+  createFieldsBatch as createPlantingFieldsBatch,
+  loadSavedActiveProjectId,
+  saveActiveProjectId,
+  loadCachedPlantingProjects,
+  saveCachedPlantingProjects,
+  loadCachedPlantingFields,
+  saveCachedPlantingFields,
+} from './services/plantingService.js';
+import { evaluatePlantingField } from './utils/plantingCalculations.js';
 import useMobileScroll from './utils/useMobileScroll.js';
 const loadParcelMap = () => import('./components/ParcelMapView.jsx');
+const loadPlantingMap = () => import('./components/PlantingMapView.jsx');
+const loadPlantingPanel = () => import('./components/PlantingProjectPanel.jsx');
+const loadNewMapProjectDialog = () => import('./components/NewMapProjectDialog.jsx');
+const loadPlantingFieldRegisterDialog = () => import('./components/PlantingFieldRegisterDialog.jsx');
 const loadGisTools = () => import('./components/GisAdvancedTools.jsx');
 const ParcelMapView = lazy(loadParcelMap);
+const PlantingMapView = lazy(loadPlantingMap);
+const PlantingProjectPanel = lazy(loadPlantingPanel);
+const NewMapProjectDialog = lazy(loadNewMapProjectDialog);
+const PlantingFieldRegisterDialog = lazy(loadPlantingFieldRegisterDialog);
 const GisAdvancedTools = lazy(loadGisTools);
 const EMPTY_MAP_LOTS = [];
 
@@ -168,7 +203,8 @@ export default function App({ session, user, isReadOnly = false }) {
   const [cityFilter, setCityFilter] = useState('ALL');
   const [associationFilter, setAssociationFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('harvestDate');
-  const [viewMode, setViewMode] = useState('table');
+  const [harvestViewMode, setHarvestViewMode] = useState('table');
+  const [plantingViewMode, setPlantingViewMode] = useState('map');
   const [density, setDensity] = useState('compact');
   const [pageSize, setPageSize] = useState(null);
   const [isMergeMode, setIsMergeMode] = useState(false);
@@ -486,8 +522,7 @@ export default function App({ session, user, isReadOnly = false }) {
     const q = searchQuery.toLowerCase();
     return lots
       .filter((lot) => {
-        const matchesStatus = statusFilter === 'ALL' ||
-          (statusFilter === 'Partially Harvested' ? isPartiallyHarvested(lot) : lot.status === statusFilter);
+        const matchesStatus = statusFilter === 'ALL' || getKpiStatusBucket(lot) === statusFilter;
         const matchesCity = cityFilter === 'ALL' || lot.city === cityFilter;
         const matchesAssoc =
           associationFilter === 'ALL' || lot.association === associationFilter;
@@ -568,6 +603,749 @@ export default function App({ session, user, isReadOnly = false }) {
     onRetrySync: syncLots,
   });
   markLocalWriteRef.current = markLocalWrite;
+
+  // ---- Planting Projects data layer (isolated from harvest lots) ----------------
+  const canUsePlantingProjects = canAccessPlantingProjects({ isReadOnly });
+  const currentUserId = session?.user?.id ?? user?.id ?? null;
+  const [plantingProjects, setPlantingProjects] = useState(() =>
+    canUsePlantingProjects ? loadCachedPlantingProjects(currentUserId) : []
+  );
+  const [isLoadingPlantingProjects, setIsLoadingPlantingProjects] = useState(false);
+  const [plantingProjectsError, setPlantingProjectsError] = useState('');
+  const [activeProjectId, setActiveProjectIdState] = useState(() =>
+    canUsePlantingProjects ? loadSavedActiveProjectId(currentUserId) : HARVEST_PROJECT_ID
+  );
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const [plantingFieldState, setPlantingFieldState] = useState(null);
+  const currentFieldState = plantingFieldState?.projectId === activeProjectId ? plantingFieldState : null;
+  const plantingFields = useMemo(() => currentFieldState?.fields ?? [], [currentFieldState?.fields]);
+  const isLoadingPlantingFields = Boolean(activeProjectId && (currentFieldState?.isLoading ?? true));
+  const plantingFieldsError = currentFieldState?.error || '';
+  const setPlantingFields = useCallback((update) => {
+    setPlantingFieldState((prev) => {
+      if (!prev || prev.projectId !== activeProjectId) return prev;
+      const fields = update(prev.fields);
+      return fields === prev.fields ? prev : { ...prev, fields };
+    });
+  }, [activeProjectId]);
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+  const showArchivedProjectsRef = useRef(showArchivedProjects);
+  showArchivedProjectsRef.current = showArchivedProjects;
+  const [projectDialogState, setProjectDialogState] = useState(null);
+  const mapViewGetterRef = useRef(null);
+  const plantingMapViewGetterRef = useRef(null);
+  const { confirm: confirmProjectAction, confirmDialog: projectConfirmDialog } = useConfirm();
+  const plantingFieldsRef = useRef(plantingFields);
+  plantingFieldsRef.current = plantingFields;
+  const plantingFieldsLoadSeqRef = useRef(0);
+  const plantingProjectsLoadSeqRef = useRef(0);
+  const plantingDraftRef = useRef(false);
+  const savingPlantingFieldRef = useRef(false);
+  const handlePlantingDraftChange = useCallback((hasDraft) => {
+    plantingDraftRef.current = hasDraft;
+  }, []);
+  const editingPlantingFieldIdRef = useRef(null);
+  const getEditingPlantingFieldIds = useCallback(() => {
+    const ids = new Set();
+    if (editingPlantingFieldIdRef.current) ids.add(String(editingPlantingFieldIdRef.current));
+    return ids;
+  }, []);
+
+  const setActiveProjectId = useCallback(
+    (nextProjectId) => {
+      const normalized = nextProjectId ? String(nextProjectId) : HARVEST_PROJECT_ID;
+      activeProjectIdRef.current = normalized;
+      setActiveProjectIdState(normalized);
+      saveActiveProjectId(currentUserId, normalized);
+    },
+    [currentUserId]
+  );
+
+  const loadPlantingProjects = useCallback(
+    async (includeArchived = false) => {
+      if (!currentUserId || !canUsePlantingProjects) return;
+      const seq = ++plantingProjectsLoadSeqRef.current;
+      setIsLoadingPlantingProjects(true);
+      setPlantingProjectsError('');
+      const result = await listPlantingProjects({ includeArchived });
+      if (seq !== plantingProjectsLoadSeqRef.current) return;
+      if (!result.ok) {
+        setPlantingProjectsError(result.error || 'Could not load planting projects.');
+        setIsLoadingPlantingProjects(false);
+        return;
+      }
+      setPlantingProjects(result.projects);
+      const activeOnly = result.projects.filter((project) => !project.archivedAt);
+      saveCachedPlantingProjects(currentUserId, activeOnly);
+      setActiveProjectIdState((prev) => {
+        if (!prev) return HARVEST_PROJECT_ID;
+        const stillActive = activeOnly.some((project) => String(project.id) === String(prev));
+        if (stillActive) return prev;
+        saveActiveProjectId(currentUserId, HARVEST_PROJECT_ID);
+        return HARVEST_PROJECT_ID;
+      });
+      setIsLoadingPlantingProjects(false);
+    },
+    [currentUserId, canUsePlantingProjects]
+  );
+
+  useEffect(() => {
+    if (!canUsePlantingProjects) return;
+    void loadPlantingProjects(showArchivedProjects);
+  }, [canUsePlantingProjects, loadPlantingProjects, showArchivedProjects]);
+
+  const reloadPlantingFields = useCallback(async () => {
+    const seq = ++plantingFieldsLoadSeqRef.current;
+    if (!currentUserId || !canUsePlantingProjects || !activeProjectId) {
+      setPlantingFieldState(null);
+      return;
+    }
+    const targetProjectId = activeProjectId;
+    const cachedFields = loadCachedPlantingFields(currentUserId, targetProjectId);
+    setPlantingFieldState((prev) => ({
+      projectId: targetProjectId,
+      fields: prev?.projectId === targetProjectId ? prev.fields : cachedFields,
+      isLoading: true,
+      error: '',
+    }));
+    const result = await listPlantingFields(targetProjectId);
+    if (seq !== plantingFieldsLoadSeqRef.current) return;
+    setPlantingFieldState((prev) => {
+      if (prev?.projectId !== targetProjectId) return prev;
+      return {
+        ...prev,
+        fields: result.ok ? result.fields : prev.fields,
+        isLoading: false,
+        error: result.ok ? '' : result.error || 'Could not load planting fields.',
+      };
+    });
+  }, [currentUserId, canUsePlantingProjects, activeProjectId]);
+
+  useEffect(() => {
+    if (!canUsePlantingProjects) return;
+    void reloadPlantingFields();
+  }, [canUsePlantingProjects, reloadPlantingFields]);
+
+  useEffect(() => {
+    if (!currentUserId || !canUsePlantingProjects || !currentFieldState || isLoadingPlantingFields || plantingFieldsError) return;
+    saveCachedPlantingFields(currentUserId, activeProjectId, plantingFields);
+  }, [currentUserId, canUsePlantingProjects, activeProjectId, currentFieldState, isLoadingPlantingFields, plantingFields, plantingFieldsError]);
+
+  const plantingRealtime = usePlantingRealtime({
+    enabled: Boolean(currentUserId && canUsePlantingProjects && activeProjectId),
+    userId: currentUserId,
+    projectId: activeProjectId,
+    fieldsRef: plantingFieldsRef,
+    getEditingFieldIds: getEditingPlantingFieldIds,
+    setFields: setPlantingFields,
+    onRetrySync: reloadPlantingFields,
+  });
+
+  const activePlantingProject = useMemo(
+    () =>
+      activeProjectId
+        ? plantingProjects.find(
+            (project) => String(project.id) === String(activeProjectId) && !project.archivedAt
+          ) || null
+        : null,
+    [activeProjectId, plantingProjects]
+  );
+
+  const evaluatedPlantingFields = useMemo(
+    () => plantingFields.map((field) => evaluatePlantingField(field)),
+    [plantingFields]
+  );
+
+  const isPlantingProjectActive = Boolean(canUsePlantingProjects && activeProjectId && activePlantingProject);
+  const viewMode = isPlantingProjectActive ? plantingViewMode : harvestViewMode;
+  const [pendingPlantingPolygon, setPendingPlantingPolygon] = useState(null);
+  const [editingPlantingField, setEditingPlantingField] = useState(null);
+  const [locatePlantingField, setLocatePlantingField] = useState(null);
+  editingPlantingFieldIdRef.current = editingPlantingField?.id ?? null;
+  const handleStartRegisterPlantingField = useCallback((boundary) => {
+    setEditingPlantingField(null);
+    setPendingPlantingPolygon({
+      ...boundary,
+      projectId: activeProjectId,
+      fieldId: globalThis.crypto?.randomUUID?.(),
+    });
+  }, [activeProjectId]);
+  const handleStartEditPlantingField = useCallback((field) => {
+    if (!field) return;
+    setPendingPlantingPolygon(null);
+    setEditingPlantingField(field);
+  }, []);
+  const handleLocatePlantingField = useCallback((field) => {
+    if (!field?.id) return;
+    setPlantingViewMode('map');
+    setLocatePlantingField({ fieldId: field.id, nonce: Date.now() });
+  }, []);
+  const activePlantingProjectsOnly = useMemo(
+    () => plantingProjects.filter((project) => !project.archivedAt),
+    [plantingProjects]
+  );
+
+  // Read-only suggestions for Register Planting Field dialog (never mutates harvest lots)
+  const harvestPlanterSuggestions = useMemo(() => {
+    const names = new Set();
+    for (const lot of evaluatedLots) {
+      const n = String(lot?.planter || '').trim();
+      if (n) names.add(n);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [evaluatedLots]);
+
+  const projectVarietySuggestions = useMemo(() => {
+    const vars = new Set();
+    for (const field of evaluatedPlantingFields) {
+      const v = String(field?.variety || '').trim();
+      if (v) vars.add(v);
+    }
+    return Array.from(vars).sort((a, b) => a.localeCompare(b));
+  }, [evaluatedPlantingFields]);
+
+  const confirmProjectSwitch = useCallback(
+    async () => {
+      if (savingPlantingFieldRef.current) return false;
+      const hasUnsavedEdits = Boolean(
+        drawerEditingLotIdRef.current ||
+          scheduleModalLotId ||
+          isSplittingPlot ||
+          isCuttingHole ||
+          isNewLotModalOpen ||
+          isMergeMode
+      );
+      const hasPendingLots = !isReadOnly && pendingOps.length > 0;
+
+      if (!activeProjectId && (hasUnsavedEdits || hasPendingLots)) {
+        const reasons = [];
+        if (hasUnsavedEdits) reasons.push('you have unsaved edits open');
+        if (hasPendingLots) {
+          reasons.push(
+            `${pendingOps.length} pending lot ${pendingOps.length === 1 ? 'change is' : 'changes are'} waiting to sync`
+          );
+        }
+        return confirmProjectAction({
+          title: 'Switch map project?',
+          description: `Before switching, note that ${reasons.join(' and ')}. Switching closes any open harvest edits.`,
+          confirmLabel: 'Switch project',
+          cancelLabel: 'Stay here',
+        });
+      }
+      if (activeProjectId && (pendingPlantingPolygon || plantingDraftRef.current)) {
+        return confirmProjectAction({
+          title: 'Discard unsaved planting field?',
+          description: 'Switching projects will discard the unsaved field boundary.',
+          confirmLabel: 'Switch project',
+          cancelLabel: 'Stay here',
+        });
+      }
+      return true;
+    },
+    [
+      activeProjectId,
+      scheduleModalLotId,
+      isSplittingPlot,
+      isCuttingHole,
+      isNewLotModalOpen,
+      isMergeMode,
+      isReadOnly,
+      pendingOps.length,
+      pendingPlantingPolygon,
+      confirmProjectAction,
+    ]
+  );
+
+  const switchProject = useCallback((nextProjectId) => {
+    setSelectedLotId(null);
+    setOpenDrawerInEditMode(false);
+    setScheduleModalLotId(null);
+    setIsNewLotModalOpen(false);
+    setIsMergeMode(false);
+    setMergeSelectedIds([]);
+    setMergePrimaryId('');
+    setPendingPlantingPolygon(null);
+    setPlantingViewMode('map');
+    setActiveProjectId(nextProjectId);
+  }, [setActiveProjectId]);
+
+  const handleSelectProject = useCallback(async (nextProjectId) => {
+    const normalizedNext = nextProjectId ? String(nextProjectId) : HARVEST_PROJECT_ID;
+    if (normalizedNext === activeProjectId) return;
+    if (await confirmProjectSwitch()) switchProject(normalizedNext);
+  }, [activeProjectId, confirmProjectSwitch, switchProject]);
+
+  const handleOpenNewProject = useCallback(async () => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
+    if (!(await confirmProjectSwitch())) return;
+    const currentMapView = activeProjectId
+      ? plantingMapViewGetterRef.current?.()
+      : mapViewGetterRef.current?.();
+    setProjectDialogState({ mode: 'create', currentMapView });
+  }, [activeProjectId, isReadOnly, notifyReadOnly, confirmProjectSwitch]);
+
+  const handleOpenRenameProject = useCallback(
+    (project) => {
+      if (isReadOnly || !project) return;
+      setProjectDialogState({ mode: 'rename', project });
+    },
+    [isReadOnly]
+  );
+
+  const handleSubmitProjectDialog = useCallback(
+    async ({ name, description, settings }) => {
+      if (isReadOnly) return { ok: false, error: 'Read-only account.' };
+      if (projectDialogState?.mode === 'rename' && projectDialogState.project) {
+        const res = await renamePlantingProject(projectDialogState.project.id, {
+          name,
+          description,
+        });
+        if (res.ok && res.project) {
+          setPlantingProjects((prev) => {
+            const next = prev.map((p) =>
+              String(p.id) === String(res.project.id) ? res.project : p
+            );
+            saveCachedPlantingProjects(
+              currentUserId,
+              next.filter((p) => !p.archivedAt)
+            );
+            return next;
+          });
+          void loadPlantingProjects(showArchivedProjectsRef.current);
+          showToast('success', 'Project Renamed', `Updated project to "${res.project.name}".`);
+        }
+        return res;
+      }
+
+      const res = await createPlantingProject({ name, description, settings });
+      if (res.ok && res.project) {
+        setPlantingProjects((prev) => {
+          const next = [res.project, ...prev];
+          saveCachedPlantingProjects(
+            currentUserId,
+            next.filter((p) => !p.archivedAt)
+          );
+          return next;
+        });
+        switchProject(res.project.id);
+        void loadPlantingProjects(showArchivedProjectsRef.current);
+        showToast('success', 'Planting Project Created', `Switched to "${res.project.name}".`);
+      }
+      return res;
+    },
+    [isReadOnly, projectDialogState, currentUserId, loadPlantingProjects, showToast, switchProject]
+  );
+
+  const handleArchiveProject = useCallback(
+    async (project) => {
+      if (isReadOnly || !project || savingPlantingFieldRef.current) return;
+      const discardsDraft = activeProjectId === String(project.id) &&
+        (pendingPlantingPolygon || plantingDraftRef.current);
+      const confirmed = await confirmProjectAction({
+        title: `Archive "${project.name}"?`,
+        description: 'Archived projects are hidden unless "Show archived" is turned on. Saved fields are preserved.' +
+          (discardsDraft ? ' The unsaved field boundary will be discarded.' : ''),
+        confirmLabel: 'Archive project',
+        cancelLabel: 'Cancel',
+        tone: 'danger',
+      });
+      if (!confirmed) return;
+
+      const res = await archivePlantingProject(project.id);
+      if (!res.ok) {
+        showToast('error', 'Could Not Archive Project', res.error || 'Please try again.');
+        return;
+      }
+
+      setPlantingProjects((prev) => {
+        const next = showArchivedProjectsRef.current
+          ? prev.map((p) => (String(p.id) === String(project.id) ? res.project : p))
+          : prev.filter((p) => String(p.id) !== String(project.id));
+        saveCachedPlantingProjects(
+          currentUserId,
+          next.filter((p) => !p.archivedAt)
+        );
+        return next;
+      });
+
+      if (activeProjectIdRef.current === String(project.id)) {
+        switchProject(HARVEST_PROJECT_ID);
+      }
+      void loadPlantingProjects(showArchivedProjectsRef.current);
+      showToast('success', 'Project Archived', `"${project.name}" has been archived.`);
+    },
+    [
+      isReadOnly,
+      confirmProjectAction,
+      currentUserId,
+      activeProjectId,
+      pendingPlantingPolygon,
+      loadPlantingProjects,
+      showToast,
+      switchProject,
+    ]
+  );
+
+  const projectSwitcherProps = useMemo(
+    () =>
+      canUsePlantingProjects
+        ? {
+            projects: plantingProjects,
+            activeProjectId: isPlantingProjectActive ? activeProjectId : HARVEST_PROJECT_ID,
+            activeProject: activePlantingProject,
+            isLoading: isLoadingPlantingProjects,
+            loadError: plantingProjectsError,
+            showArchived: showArchivedProjects,
+            onToggleShowArchived: setShowArchivedProjects,
+            onRetryLoad: () => void loadPlantingProjects(showArchivedProjects),
+            onSelectProject: handleSelectProject,
+            onOpenNewProject: handleOpenNewProject,
+            onRenameProject: handleOpenRenameProject,
+            onArchiveProject: handleArchiveProject,
+          }
+        : null,
+    [
+      canUsePlantingProjects,
+      plantingProjects,
+      isPlantingProjectActive,
+      activeProjectId,
+      activePlantingProject,
+      isLoadingPlantingProjects,
+      plantingProjectsError,
+      showArchivedProjects,
+      loadPlantingProjects,
+      handleSelectProject,
+      handleOpenNewProject,
+      handleOpenRenameProject,
+      handleArchiveProject,
+    ]
+  );
+
+  const markPlantingLocalWrite = plantingRealtime.markLocalWrite;
+  const handleCreatePlantingField = useCallback(
+    async (fieldInput) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      if (!activePlantingProject || pendingPlantingPolygon?.projectId !== activeProjectId ||
+          activeProjectIdRef.current !== activeProjectId) {
+        return { ok: false, error: 'No active planting project selected.' };
+      }
+      if (savingPlantingFieldRef.current) {
+        return { ok: false, error: 'A planting field is already being saved.' };
+      }
+      savingPlantingFieldRef.current = true;
+      try {
+        const res = await createPlantingField(activeProjectId, {
+          ...fieldInput,
+          id: pendingPlantingPolygon.fieldId,
+        });
+        if (res.ok && res.field) {
+          markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+          if (activeProjectIdRef.current === activeProjectId) {
+            setPlantingFields((prev) => [
+              res.field,
+              ...prev.filter((f) => String(f.id) !== String(res.field.id)),
+            ]);
+            setPendingPlantingPolygon(null);
+            void reloadPlantingFields();
+          }
+          showToast('success', 'Planting Field Registered', `Saved to "${activePlantingProject.name}".`);
+        }
+        return res;
+      } finally {
+        savingPlantingFieldRef.current = false;
+      }
+    },
+    [isReadOnly, activeProjectId, activePlantingProject, pendingPlantingPolygon, markPlantingLocalWrite,
+      notifyReadOnly, reloadPlantingFields, setPlantingFields, showToast]
+  );
+
+  const handleUpdatePlantingField = useCallback(
+    async (fieldId, updates) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await updatePlantingField(fieldId, updates);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast('success', 'Planting Field Updated', 'Saved updated boundary to Supabase.');
+      } else if (res.error) {
+        showToast('error', 'Update Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleDeletePlantingField = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await deletePlantingField(field.id);
+      if (res.ok) {
+        markPlantingLocalWrite(field.id);
+        setPlantingFields((prev) => prev.filter((f) => String(f.id) !== String(field.id)));
+        showToast('success', 'Planting Field Deleted', `Removed "${field.planterName || 'planting field'}".`);
+      } else if (res.error) {
+        showToast('error', 'Delete Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleDeletePlantingFieldWithConfirm = useCallback(
+    async (field) => {
+      if (!field) return;
+      if (isReadOnly) {
+        notifyReadOnly();
+        return;
+      }
+      const label = field.planterName || field.variety || 'this planting field';
+      const confirmed = await confirmProjectAction({
+        title: `Delete "${label}"?`,
+        message: 'This permanently deletes the planting field polygon and record. This cannot be undone.',
+        confirmLabel: 'Delete field',
+        variant: 'danger',
+      });
+      if (confirmed) {
+        await handleDeletePlantingField(field);
+      }
+    },
+    [isReadOnly, notifyReadOnly, confirmProjectAction, handleDeletePlantingField]
+  );
+
+  const handleMergePlantingFields = useCallback(
+    async (fieldsToMerge) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await mergePlantingFields(activeProjectId, fieldsToMerge);
+      if (res.ok && res.mergedField) {
+        markPlantingLocalWrite(res.mergedField.id, res.mergedField.updatedAt);
+        const removed = new Set((res.deletedIds || []).map(String));
+        removed.forEach((id) => markPlantingLocalWrite(id));
+        setPlantingFields((prev) =>
+          prev
+            .filter((f) => !removed.has(String(f.id)))
+            .map((f) => (String(f.id) === String(res.mergedField.id) ? res.mergedField : f))
+        );
+        showToast('success', 'Fields Merged', `Combined ${fieldsToMerge.length} planting fields.`);
+      } else if (res.error) {
+        showToast('error', 'Merge Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleUnmergePlantingField = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await unmergePlantingField(activeProjectId, field);
+      if (res.ok && res.primaryField) {
+        markPlantingLocalWrite(res.primaryField.id, res.primaryField.updatedAt);
+        (res.createdFields || []).forEach((f) => markPlantingLocalWrite(f.id, f.updatedAt));
+        setPlantingFields((prev) => [
+          ...(res.createdFields || []),
+          ...prev.map((f) => (String(f.id) === String(res.primaryField.id) ? res.primaryField : f)),
+        ]);
+        showToast(
+          'success',
+          'Field Unmerged',
+          `Separated into ${1 + (res.createdFields?.length || 0)} planting fields.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Unmerge Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleSplitPlantingField = useCallback(
+    async (field, geoJsonPolygons) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await splitPlantingField(activeProjectId, field, geoJsonPolygons);
+      if (res.ok && res.updatedField && res.createdField) {
+        markPlantingLocalWrite(res.updatedField.id, res.updatedField.updatedAt);
+        markPlantingLocalWrite(res.createdField.id, res.createdField.updatedAt);
+        setPlantingFields((prev) => [
+          res.createdField,
+          ...prev.map((f) => (String(f.id) === String(res.updatedField.id) ? res.updatedField : f)),
+        ]);
+        showToast('success', 'Plot Split', 'Saved both halves as planting fields.');
+      } else if (res.error) {
+        showToast('error', 'Split Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleApplyPlantingFieldCut = useCallback(
+    async (field, cutResult) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await applyPlantingFieldCut(field, cutResult);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast(
+          'success',
+          'Hole Cut Saved',
+          `Remaining area: ${Number(res.field.areaHa || 0).toFixed(2)} ha.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Cut Hole Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleResetPlantingFieldCut = useCallback(
+    async (field) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, error: 'Read-only account.' };
+      }
+      const res = await resetPlantingFieldCut(field);
+      if (res.ok && res.field) {
+        markPlantingLocalWrite(res.field.id, res.field.updatedAt);
+        setPlantingFields((prev) =>
+          prev.map((f) => (String(f.id) === String(res.field.id) ? res.field : f))
+        );
+        showToast('success', 'Cut Reset', 'Restored original field boundary.');
+      } else if (res.error) {
+        showToast('error', 'Reset Cut Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleImportPlantingFields = useCallback(
+    async (items) => {
+      if (isReadOnly) {
+        notifyReadOnly();
+        return { ok: false, fields: [], error: 'Read-only account.' };
+      }
+      const res = await createPlantingFieldsBatch(activeProjectId, items);
+      if (res.ok && res.fields?.length > 0) {
+        res.fields.forEach((f) => markPlantingLocalWrite(f.id, f.updatedAt));
+        setPlantingFields((prev) => [...res.fields, ...prev]);
+        showToast(
+          'success',
+          'Planting Fields Registered',
+          `Saved ${res.fields.length} imported field${res.fields.length === 1 ? '' : 's'}.`
+        );
+      } else if (res.error) {
+        showToast('error', 'Import Save Failed', res.error);
+      }
+      return res;
+    },
+    [isReadOnly, activeProjectId, notifyReadOnly, markPlantingLocalWrite, setPlantingFields, showToast]
+  );
+
+  const handleExportPlantingCsv = useCallback(() => {
+    if (isReadOnly) {
+      notifyReadOnly();
+      return;
+    }
+    if (!evaluatedPlantingFields.length) {
+      showToast('warning', 'Nothing to Export', 'Add at least one planting field first.');
+      return;
+    }
+    const escapeCsv = (val) => {
+      const s = String(val ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Planter',
+      'Hacienda',
+      'Barangay',
+      'City',
+      'Area (ha)',
+      'Variety',
+      'Planting Date',
+      'Age (months)',
+      'Expected Harvest',
+      'Latitude',
+      'Longitude',
+      'Notes',
+    ];
+    const rows = evaluatedPlantingFields.map((f) =>
+      [
+        f.planterName || '',
+        f.hacienda || '',
+        f.barangay || '',
+        f.city || '',
+        Number(f.areaHa || 0).toFixed(2),
+        f.variety || '',
+        f.plantingDate || '',
+        f.ageMonths ?? '',
+        f.expectedHarvestDate || '',
+        Number.isFinite(f.latitude) ? f.latitude.toFixed(6) : '',
+        Number.isFinite(f.longitude) ? f.longitude.toFixed(6) : '',
+        f.notes || '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const csv = [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const slug =
+      String(activePlantingProject?.name || 'planting-project')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'planting-project';
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-planting-fields-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(
+      'success',
+      'Planting CSV Exported',
+      `Exported ${evaluatedPlantingFields.length} planting field${evaluatedPlantingFields.length === 1 ? '' : 's'}.`
+    );
+  }, [isReadOnly, notifyReadOnly, evaluatedPlantingFields, activePlantingProject?.name, showToast]);
+
+  const plantingDue30Count = useMemo(
+    () =>
+      evaluatedPlantingFields.filter(
+        (f) => f.daysToExpectedHarvest != null && f.daysToExpectedHarvest <= 30
+      ).length,
+    [evaluatedPlantingFields]
+  );
 
   const handleQuickScheduleCut = useCallback(
     (lot) => {
@@ -882,11 +1660,27 @@ export default function App({ session, user, isReadOnly = false }) {
     const senderKey =
       typeof senderOrLot === 'string'
         ? senderOrLot
-        : senderOrLot?.planter || '';
+        : senderOrLot?.planter || senderOrLot?.planterName || '';
     drivePhotosModalRef.current?.open(senderKey);
   }, []);
 
   const handleViewModeChange = useCallback((mode) => {
+    if (isPlantingProjectActive) {
+      if (mode === plantingViewMode || pendingPlantingPolygon || savingPlantingFieldRef.current) return;
+      if (!plantingDraftRef.current) {
+        setPlantingViewMode(mode);
+        return;
+      }
+      void confirmProjectAction({
+        title: 'Discard unsaved planting field?',
+        description: 'Leaving the map will discard the unsaved field boundary.',
+        confirmLabel: 'Leave map',
+        cancelLabel: 'Keep drawing',
+      }).then((proceed) => {
+        if (proceed) setPlantingViewMode(mode);
+      });
+      return;
+    }
     if (isMobileScroll && mode === viewMode) {
       const reducedMotion =
         typeof window !== 'undefined' &&
@@ -929,8 +1723,8 @@ export default function App({ session, user, isReadOnly = false }) {
       if (!isReadOnly) void loadGisTools().catch(() => {});
       void ensureLotGeometry();
     }
-    setViewMode(mode);
-  }, [ensureLotGeometry, isMobileScroll, isReadOnly, viewMode]);
+    setHarvestViewMode(mode);
+  }, [confirmProjectAction, ensureLotGeometry, isMobileScroll, isPlantingProjectActive, isReadOnly, pendingPlantingPolygon, plantingViewMode, viewMode]);
 
   const handleLocateLotFromPhotos = useCallback(
     (lot) => {
@@ -1583,10 +2377,12 @@ export default function App({ session, user, isReadOnly = false }) {
         }}
         dataSource={dataSource}
         isOnline={isOnline && (isReadOnly || pendingOps.length === 0)}
-        onRefresh={syncLots}
-        liveStatus={liveStatus}
-        onRetryLive={handleRetryLive}
+        onRefresh={isPlantingProjectActive ? reloadPlantingFields : syncLots}
+        liveStatus={isPlantingProjectActive ? plantingRealtime.status : liveStatus}
+        onRetryLive={isPlantingProjectActive ? plantingRealtime.retry : handleRetryLive}
         onExport={handleExport}
+        onExportPlanting={handleExportPlantingCsv}
+        plantingDue30Count={plantingDue30Count}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
         viewMode={viewMode}
@@ -1600,6 +2396,7 @@ export default function App({ session, user, isReadOnly = false }) {
           setStatusFilter('No Date Set');
           handleViewModeChange('table');
         }}
+        projectSwitcher={projectSwitcherProps}
       />
 
       {toast && (
@@ -1635,14 +2432,68 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       {/* FULL-SCREEN MAP MODE vs. DASHBOARD TABLE MODE */}
+      {isPlantingProjectActive && viewMode === 'map' && (
+        <main className="cane-map-screen flex-1 min-h-0 w-full flex flex-col overflow-hidden">
+          <MapLoadBoundary key={activeProjectId}>
+            <PlantingMapView
+              project={activePlantingProject}
+              fields={evaluatedPlantingFields}
+              darkMode={darkMode}
+              isReadOnly={isReadOnly}
+              isLoading={isLoadingPlantingFields}
+              loadError={plantingFieldsError}
+              onRetry={reloadPlantingFields}
+              onDraftChange={handlePlantingDraftChange}
+              onStartRegisterField={handleStartRegisterPlantingField}
+              onUpdateField={handleUpdatePlantingField}
+              onDeleteField={handleDeletePlantingField}
+              onMergeFields={handleMergePlantingFields}
+              onUnmergeField={handleUnmergePlantingField}
+              onSplitField={handleSplitPlantingField}
+              onApplyFieldCut={handleApplyPlantingFieldCut}
+              onResetFieldCut={handleResetPlantingFieldCut}
+              onImportFields={handleImportPlantingFields}
+              onEditField={handleStartEditPlantingField}
+              drivePhotos={drivePhotos}
+              onOpenDrivePhotos={handleOpenDrivePhotos}
+              locateFieldRequest={locatePlantingField}
+              confirmAction={confirmProjectAction}
+              showToast={showToast}
+              mapViewGetterRef={plantingMapViewGetterRef}
+            />
+          </MapLoadBoundary>
+        </main>
+      )}
+
+      {isPlantingProjectActive && viewMode !== 'map' && (
+        <Suspense fallback={null}>
+          <PlantingProjectPanel
+            project={activePlantingProject}
+            fields={evaluatedPlantingFields}
+            viewMode={viewMode}
+            isReadOnly={isReadOnly}
+            user={user}
+            isLoading={isLoadingPlantingFields}
+            loadError={plantingFieldsError}
+            onRetry={reloadPlantingFields}
+            onOpenMap={() => handleViewModeChange('map')}
+            onLocateField={handleLocatePlantingField}
+            onEditField={handleStartEditPlantingField}
+            onDeleteField={handleDeletePlantingFieldWithConfirm}
+            drivePhotos={drivePhotos}
+            onOpenDrivePhotos={handleOpenDrivePhotos}
+          />
+        </Suspense>
+      )}
+
       {hasOpenedMap && (
         <main
           className={
             'cane-map-screen flex-1 min-h-0 w-full flex-col overflow-hidden ' +
-            (viewMode === 'map' ? 'flex' : 'hidden')
+            (!isPlantingProjectActive && viewMode === 'map' ? 'flex' : 'hidden')
           }
         >
-          {viewMode === 'map' && !hasMapError && hasGeometry && isMergeMode && !isReadOnly && (() => {
+          {!isPlantingProjectActive && viewMode === 'map' && !hasMapError && hasGeometry && isMergeMode && !isReadOnly && (() => {
             const selectedLotsList = evaluatedLots.filter((l) =>
               mergeSelectedIds.includes(l.id)
             );
@@ -1786,7 +2637,7 @@ export default function App({ session, user, isReadOnly = false }) {
 
           <MapLoadBoundary onErrorChange={setHasMapError}>
             <ParcelMapView
-              isActive={viewMode === 'map'}
+              isActive={!isPlantingProjectActive && viewMode === 'map'}
               lots={hasGeometry ? evaluatedLots : EMPTY_MAP_LOTS}
               mappingDay={harvestDay}
               isReadOnly={isReadOnly || !hasGeometry}
@@ -1817,6 +2668,7 @@ export default function App({ session, user, isReadOnly = false }) {
               locateLotRequest={locateMapLot}
               newlyRegisteredLot={newlyRegisteredLot}
               subscribeRemoteFlash={subscribeRemoteFlash}
+              mapViewGetterRef={mapViewGetterRef}
               isLoadingLots={isLoading && !hasGeometry}
               loadError={dataSource === 'Sync failed' && !hasGeometry}
               onRetryLoad={ensureLotGeometry}
@@ -1825,10 +2677,10 @@ export default function App({ session, user, isReadOnly = false }) {
         </main>
       )}
 
-      {viewMode === 'table' && (
+      {!isPlantingProjectActive && viewMode === 'table' && (
         <main
           ref={tableScrollerRef}
-          className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2"
+          className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto tablet:overflow-hidden phone:gap-2 phone:px-2 phone:pt-2"
         >
           <div className="shrink-0 cane-mobile-kpi-wrap">
             <KpiStrip
@@ -1892,7 +2744,7 @@ export default function App({ session, user, isReadOnly = false }) {
         </main>
       )}
 
-      {viewMode === 'analytics' && (
+      {!isPlantingProjectActive && viewMode === 'analytics' && (
         <PlanterAnalytics
           lots={filteredLots}
           user={user}
@@ -1916,7 +2768,7 @@ export default function App({ session, user, isReadOnly = false }) {
       )}
 
       <LotInspectorDrawer
-        lot={selectedLot}
+        lot={isPlantingProjectActive ? null : selectedLot}
         mobileTableSheet={viewMode === 'table'}
         isReadOnly={isReadOnly}
         initialEditMode={!isReadOnly && openDrawerInEditMode}
@@ -1950,7 +2802,7 @@ export default function App({ session, user, isReadOnly = false }) {
       />
 
       
-      {!isReadOnly && viewMode === 'map' && !hasMapError && hasGeometry && (
+      {!isPlantingProjectActive && !isReadOnly && viewMode === 'map' && !hasMapError && hasGeometry && (
         <MapLoadBoundary toolsOnly>
           <GisAdvancedTools
             lots={evaluatedLots}
@@ -1963,7 +2815,54 @@ export default function App({ session, user, isReadOnly = false }) {
           />
         </MapLoadBoundary>
       )}
-      {!isReadOnly && isNewLotModalOpen && <RegisterLotModal
+      {canUsePlantingProjects && !isReadOnly && Boolean(projectDialogState) && (
+        <Suspense fallback={null}>
+          <NewMapProjectDialog
+            isOpen
+            mode={projectDialogState?.mode || 'create'}
+            initialProject={projectDialogState?.project || null}
+            existingActiveProjects={activePlantingProjectsOnly}
+            currentMapView={projectDialogState?.currentMapView || null}
+            isReadOnly={isReadOnly}
+            onClose={() => setProjectDialogState(null)}
+            onSubmit={handleSubmitProjectDialog}
+          />
+        </Suspense>
+      )}
+
+      {canUsePlantingProjects &&
+        !isReadOnly &&
+        isPlantingProjectActive &&
+        (pendingPlantingPolygon?.projectId === activeProjectId || Boolean(editingPlantingField)) && (
+          <Suspense fallback={null}>
+            <PlantingFieldRegisterDialog
+              isOpen
+              isReadOnly={isReadOnly}
+              projectName={activePlantingProject?.name || ''}
+              initialField={editingPlantingField}
+              drawnCoordinates={pendingPlantingPolygon?.coordinates || null}
+              drawnAreaHa={pendingPlantingPolygon?.areaHa ?? null}
+              planterSuggestions={harvestPlanterSuggestions}
+              varietySuggestions={projectVarietySuggestions}
+              onCancel={() => {
+                setPendingPlantingPolygon(null);
+                setEditingPlantingField(null);
+              }}
+              onSave={async (payload) => {
+                if (editingPlantingField?.id) {
+                  const res = await handleUpdatePlantingField(editingPlantingField.id, payload);
+                  if (res?.ok) setEditingPlantingField(null);
+                  return res;
+                }
+                return handleCreatePlantingField(payload);
+              }}
+            />
+          </Suspense>
+        )}
+
+      {projectConfirmDialog}
+
+      {!isPlantingProjectActive && !isReadOnly && isNewLotModalOpen && <RegisterLotModal
         isOpen
         onClose={() => {
           setIsNewLotModalOpen(false);

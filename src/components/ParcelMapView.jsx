@@ -53,7 +53,7 @@ import {
   getHarvestPlanSummary,
   getHarvestDay,
 } from '../utils/caneCalculations';
-import { STATUS_LEGEND_ITEMS, getStatusColors, getUnifiedStatusKey } from '../utils/statusColors.js';
+import { STATUS_LEGEND_ITEMS, getStatusColors, summarizeMapLegend } from '../utils/statusColors.js';
 import { getAllKnownLotIds, getSavedHolesMap } from '../services/lotService';
 import { getLotStorageScope, getLotStorageItem, setLotStorageItem, removeLotStorageItem } from '../services/lotStorage.js';
 import { createMapImportBudget, validateGeoJsonFeatures, validateMapCoordinate, validateMapImportFile } from '../utils/mapImportLimits.js';
@@ -65,6 +65,12 @@ import TodaysMappingPanel from './TodaysMappingPanel.jsx';
 import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
 import { IconButton, ButtonGroup, Tooltip } from './IconButton.jsx';
 import { getTodaysMapping, isValidHarvestDay } from '../utils/todaysMapping.js';
+import {
+  DESKTOP_MEDIA_QUERY,
+  matchesMediaQuery,
+  useIsDesktopViewport,
+  useIsPhoneViewport,
+} from '../utils/viewport.js';
 import { initMapPerfObserver, markMapGestureEnd, recordLabelBuild, recordPolygonBuild } from '../utils/mapPerf.js';
 import {
   LABEL_REFRESH_DEBOUNCE_MS,
@@ -554,7 +560,7 @@ function ringCentroid(ring) {
 }
 
 function getLotStyle(lot, sel) {
-  const statusMap = getStatusColors(lot.status).map;
+  const statusMap = getStatusColors(lot).map;
   const isMergeSel = Boolean(sel.isMergeMode && sel.mergeSet.has(lot.id));
   const isMultiSel = Boolean(sel.multiLotSet && sel.multiLotSet.has(lot.id));
   const isPopupSel = Boolean(sel.mapMode === 'view' && sel.popupId === lot.id);
@@ -1392,7 +1398,7 @@ const PlanterTreeSection = React.memo(function PlanterTreeSection({
                   const isSel = isMergeMode
                     ? mergeSet.has(lot.id)
                     : isMulti || activePopupLotId === lot.id;
-                  const mapPalette = getStatusColors(lot.status).map;
+                  const mapPalette = getStatusColors(lot).map;
                   const treePhotos = getPhotosForLot ? getPhotosForLot(lot) : null;
 
                   return (
@@ -1531,6 +1537,7 @@ export default React.memo(function ParcelMapView({
   locateLotRequest = null,
   newlyRegisteredLot = null,
   subscribeRemoteFlash,
+  mapViewGetterRef = null,
   isLoadingLots = false,
   loadError = false,
   onRetryLoad,
@@ -1538,7 +1545,7 @@ export default React.memo(function ParcelMapView({
   const [storageScope] = useState(getLotStorageScope);
   // On phones and small tablets the list panel starts closed so the map is visible
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(
-    () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
+    () => (typeof window === 'undefined' ? true : matchesMediaQuery(DESKTOP_MEDIA_QUERY))
   );
   const [panelWidth, setPanelWidth] = useState(() => {
     try {
@@ -1558,9 +1565,9 @@ export default React.memo(function ParcelMapView({
   }, []);
   // The panel can never be wider than the screen (leave room for its handle tab)
   const shownPanelWidth = Math.min(panelWidth, Math.max(220, viewportW - 56));
-  // Below 1024px the list panel is an overlay drawer, not a side-by-side column
-  const isDesktop = viewportW >= 1024;
-  const isPhone = viewportW < 768;
+  // Below 1024px (or short landscape phones) the list panel is an overlay/bottom sheet
+  const isDesktop = useIsDesktopViewport();
+  const isPhone = useIsPhoneViewport();
   const overlayEvents = isPhone ? MOBILE_MAP_OVERLAY_EVENTS : undefined;
   const mapToolsRef = useRef(null);
   const moreMapToolsRef = useRef(null);
@@ -3014,16 +3021,8 @@ export default React.memo(function ParcelMapView({
     return count;
   }, [visibleFilteredLots, visibleFilteredKmls, hiddenLotSet, hiddenKmlSet]);
 
-  const legendStatusCounts = useMemo(() => {
-    const counts = {};
-    for (let i = 0; i < visibleFilteredLots.length; i += 1) {
-      const lot = visibleFilteredLots[i];
-      if (hiddenLotSet.has(lot.id)) continue;
-      const bucket = getUnifiedStatusKey(lot.status);
-      counts[bucket] = (counts[bucket] || 0) + 1;
-    }
-    return counts;
-  }, [visibleFilteredLots, hiddenLotSet]);
+  const mapLegendSummary = useMemo(() => summarizeMapLegend(lots), [lots]);
+  const legendStatusCounts = mapLegendSummary.counts;
 
   // GeoJSON uses [lng, lat]; Leaflet fitBounds/latLngBounds expects [lat, lng].
   // getLotRings and feat.coordinates already store Leaflet [lat, lng] pairs converted at load time.
@@ -3628,6 +3627,15 @@ export default React.memo(function ParcelMapView({
     searchPinGroupRef.current = L.featureGroup().addTo(map);
     editLayerGroupRef.current = L.featureGroup().addTo(map);
     mapInstanceRef.current = map;
+    if (mapViewGetterRef) {
+      mapViewGetterRef.current = () => {
+        const center = map.getCenter();
+        return {
+          center: [Number(center.lat.toFixed(6)), Number(center.lng.toFixed(6))],
+          zoom: map.getZoom(),
+        };
+      };
+    }
 
     const animateLabelsZoom = ({ center, zoom }) => {
       clearTimeout(labelTimerRef.current);
@@ -3749,6 +3757,7 @@ export default React.memo(function ParcelMapView({
       resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
+      if (mapViewGetterRef) mapViewGetterRef.current = null;
       lotLayersRef.current = new Map();
       haloLayersRef.current = new Map();
       centroidMarkersRef.current = new Map();
@@ -4288,7 +4297,7 @@ export default React.memo(function ParcelMapView({
         const lot = layerEntry?.lot || markerEntry?.lot;
         if (!lot) continue;
 
-        const statusFill = getStatusColors(lot.status).map.fill;
+        const statusFill = getStatusColors(lot).map.fill;
         let flashLayer = null;
 
         if (showPolygons && layerEntry?.layer) {
@@ -5469,7 +5478,7 @@ export default React.memo(function ParcelMapView({
                     value={panelSearch}
                     onChange={(e) => setPanelSearch(e.target.value)}
                     placeholder="Filter planters, lots, or KML folders..."
-                    className="cane-map-search w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    className="cane-map-search w-full pl-8 pr-7 py-2 lg:py-1.5 text-base lg:text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                   {panelSearch && (
                     <button
@@ -5603,7 +5612,7 @@ export default React.memo(function ParcelMapView({
       {...overlayEvents}
       role={isPhone ? 'dialog' : undefined}
       aria-label={isPhone ? 'Field polygons' : undefined}
-      hidden={showMobileLot || showPhoneTodayMapping}
+      hidden={showMobileLot || showPhoneTodayMapping || (isPhone && mapMode !== 'view')}
       style={{
         height: sheetHeight + 'px',
         transition: isPhone ? undefined
@@ -5634,7 +5643,7 @@ export default React.memo(function ParcelMapView({
             setSheetSnap(sheetSnapPoints[Math.max(0, Math.min(sheetSnapPoints.length - 1, next))][0]);
           }
         }}
-        className="cane-map-sheet-handle relative min-h-8 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
+        className="cane-map-sheet-handle relative min-h-11 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing focus:outline-none"
       >
         <div className="flex justify-center pt-2.5 pb-2">
           <span className="block w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
@@ -5653,7 +5662,7 @@ export default React.memo(function ParcelMapView({
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 tabular-nums">
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 tabular-nums">
                 {(lots.length + importedFeatures.length).toLocaleString()} items
               </span>
               <ChevronDown className="w-4 h-4 text-slate-400 rotate-180" />
@@ -5683,7 +5692,7 @@ export default React.memo(function ParcelMapView({
       aria-label={isPhone ? 'Compass, reset north' : undefined}
       className={isPhone
         ? 'cane-map-compass harvest-table-control grid size-12 shrink-0 place-items-center !rounded-full touch-none shadow-[var(--cane-map-shadow)]'
-        : 'cane-map-compass w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors'}
+        : 'cane-map-compass w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors'}
     >
       <svg
         ref={compassNeedleRef}
@@ -5710,37 +5719,45 @@ export default React.memo(function ParcelMapView({
           id="cane-map-status-legend"
           className="border-b border-[var(--cr-border)] px-3 py-2"
         >
-          {visibleFilteredLots.length === 0 ? (
+          {lots.length === 0 ? (
             <p className="text-[11px] text-[var(--harvest-muted)]">
-              No plotted fields match the current filter.
+              No planter lots available.
             </p>
           ) : (
-            <ul className="space-y-1">
-              {STATUS_LEGEND_ITEMS.map((item) => {
-                const count = legendStatusCounts[item.key] || 0;
-                return (
-                  <li
-                    key={item.key}
-                    className={
-                      'flex items-center justify-between gap-3 text-[11px] ' +
-                      (count === 0 ? 'opacity-50' : '')
-                    }
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        style={{ backgroundColor: item.map.fill, borderColor: item.map.stroke }}
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
-                      />
-                      <span className="truncate font-medium">{item.label}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
-                      {count}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              <ul className="space-y-1">
+                {STATUS_LEGEND_ITEMS.map((item) => {
+                  const count = legendStatusCounts[item.key] || 0;
+                  return (
+                    <li
+                      key={item.key}
+                      className={
+                        'flex items-center justify-between gap-3 text-[11px] ' +
+                        (count === 0 ? 'opacity-50' : '')
+                      }
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: item.map.fill, borderColor: item.map.stroke }}
+                          className="h-2.5 w-2.5 shrink-0 rounded-full border shadow-2xs"
+                        />
+                        <span className="truncate font-medium">{item.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--harvest-muted)] shrink-0 tabular-nums">
+                        {count}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {mapLegendSummary.unplottedCount > 0 && (
+                <p className="mt-1.5 border-t border-[var(--cr-border)] pt-1.5 text-[10px] text-[var(--harvest-muted)]">
+                  {mapLegendSummary.unplottedCount}{' '}
+                  {mapLegendSummary.unplottedCount === 1 ? 'lot' : 'lots'} not plotted (no boundary)
+                </p>
+              )}
+            </>
           )}
         </div>
       )}
@@ -5766,7 +5783,7 @@ export default React.memo(function ParcelMapView({
     </div>
   );
   const MobileBottomStack = isPhone ? 'div' : React.Fragment;
-  const mobileStackProps = isPhone ? { ...overlayEvents, className: 'cane-map-mobile-stack md:hidden' } : {};
+  const mobileStackProps = isPhone ? { ...overlayEvents, className: 'cane-map-mobile-stack tablet:hidden' } : {};
   const openLotDetails = () => {
     const target = activePopupLot;
     setActivePopupLotId(null);
@@ -5830,9 +5847,11 @@ export default React.memo(function ParcelMapView({
       data-sheet-crowded={isPhone && !showMobileLot && activePhoneSheetExpanded && workH - activePhoneSheetH < 176 ? 'true' : undefined}
       data-dock-covered={isPhone && !showMobileLot && (
         (canUseTodayMapping && isTodayMappingOpen) ||
-        (workH > 0 && workH - activePhoneSheetH < 280)
+        (showSheetBody && workH > 0 && workH - activePhoneSheetH < 280)
       ) ? 'true' : undefined}
       data-has-map-tool={isPhone && activeMapTool ? 'true' : undefined}
+      data-lot-selected={showMobileLot ? (mobileLotExpanded ? 'expanded' : 'collapsed') : undefined}
+      data-map-mode={isPhone && mapMode !== 'view' ? mapMode : undefined}
     >
       <style>{
         '.cane-screen-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; width: 0; height: 0; overflow: visible; white-space: nowrap; text-align: center; line-height: 1.15; pointer-events: none; opacity: 1; transition: opacity 120ms ease-out; }' +
@@ -5853,12 +5872,12 @@ export default React.memo(function ParcelMapView({
         {...overlayEvents}
         role="toolbar"
         aria-label="Map tools"
-        className="cane-map-toolbar min-h-[52px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-[var(--cr-border)] flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none"
+        className="cane-map-toolbar min-h-[52px] px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-[var(--cr-border)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none"
       >
         {/* Left: Integrated Coordinate / Planter Search Bar */}
         <form
           onSubmit={handleCoordinateSearch}
-          className="cane-map-search-form relative w-full shrink-0 sm:w-[320px] lg:w-[370px]"
+          className="cane-map-search-form relative w-full shrink-0 sm:w-[320px] md:w-auto md:flex-1 md:min-w-[190px] md:max-w-[260px] lg:max-w-[280px] xl:w-[370px] xl:max-w-[370px] xl:flex-none"
         >
           <div className="relative flex items-center h-10 rounded-[10px] border border-[var(--cr-border)] bg-[var(--harvest-surface)] focus-within:border-[var(--harvest-teal)] focus-within:ring-2 focus-within:ring-emerald-500/25 transition-colors">
             <SearchIcon className="w-4 h-4 text-slate-400 dark:text-slate-400 ml-3 shrink-0 pointer-events-none" aria-hidden="true" />
@@ -5878,7 +5897,7 @@ export default React.memo(function ParcelMapView({
                 }
               }}
               placeholder={isPhone ? 'Lat, Long or planter…' : 'Search Lat, Long (10.8208, 123.0105) or Planter...'}
-              className="cane-map-search w-full h-full min-w-0 pl-2.5 pr-2 text-base sm:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
+              className="cane-map-search w-full h-full min-w-0 pl-2.5 pr-2 text-base lg:text-xs bg-transparent text-slate-900 dark:text-white font-mono placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
             {coordQuery && (
               <button
@@ -5915,7 +5934,7 @@ export default React.memo(function ParcelMapView({
         </form>
 
         {isPhone && (
-          <details className="cane-map-layers md:hidden">
+          <details className="cane-map-layers tablet:hidden">
             <summary className="list-none [&::-webkit-details-marker]:hidden" aria-label="Basemap layers" title="Basemap layers">
               <Layers className="w-5 h-5" aria-hidden="true" />
             </summary>
@@ -6037,8 +6056,6 @@ export default React.memo(function ParcelMapView({
               onClick={handleFitAllBounds}
             />
           </ButtonGroup>
-
-          {isPhone && !isReadOnly && drawButton}
 
           {isPhone && !isReadOnly && (
             <IconButton
@@ -6531,7 +6548,7 @@ export default React.memo(function ParcelMapView({
               type="button"
               onClick={() => rotateByStep(-15)}
               title="Rotate Counter-Clockwise (-15°) • Or Right-Click + Drag on map"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              className="w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -6543,7 +6560,7 @@ export default React.memo(function ParcelMapView({
               type="button"
               onClick={() => rotateByStep(15)}
               title="Rotate Clockwise (+15°) • Or Right-Click + Drag on map"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              className="w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
@@ -6557,7 +6574,7 @@ export default React.memo(function ParcelMapView({
               disabled={Boolean(boundaryStatus) || visiblePolygonCount === 0}
               aria-label="Zoom to all fields"
               title="Zoom to all fields"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+              className="w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -6568,7 +6585,7 @@ export default React.memo(function ParcelMapView({
               onClick={() => mapInstanceRef.current?.zoomOut()}
               aria-label="Zoom Out"
               title="Zoom Out"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+              className="w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
             >
               −
             </button>
@@ -6579,7 +6596,7 @@ export default React.memo(function ParcelMapView({
               onClick={() => mapInstanceRef.current?.zoomIn()}
               aria-label="Zoom In"
               title="Zoom In"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+              className="w-11 h-11 lg:w-7 lg:h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
             >
               +
             </button>
@@ -7104,7 +7121,7 @@ export default React.memo(function ParcelMapView({
 
           {/* FLOATING LOT POPUP CONTAINER ABOVE PLOTTED AREA */}
           <MobileBottomStack {...mobileStackProps}>
-          {isPhone && !showMobileLot && (
+          {isPhone && !showMobileLot && mapMode === 'view' && (
             <div className="cane-map-mobile-controls flex flex-col items-end gap-2">
               {statusLegend}
               {drawButton}
@@ -7192,7 +7209,7 @@ export default React.memo(function ParcelMapView({
                 </div>
               ) : <div
                 className={
-                  'h-1.5 w-full ' + getStatusColors(activePopupLot.status).bar
+                  'h-1.5 w-full ' + getStatusColors(activePopupLot).bar
                 }
               />}
 
@@ -7205,13 +7222,16 @@ export default React.memo(function ParcelMapView({
                     <div className="flex flex-wrap items-center gap-2">
                       <LotHeaderBadges lot={activePopupLot} />
                       {activePopupIsMerged && (
-                        <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-800 dark:border-violet-800 dark:bg-violet-950/70 dark:text-violet-300">
+                        <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800 dark:border-violet-800 dark:bg-violet-950/70 dark:text-violet-300">
                           {activePopupLot.multiCoordinates.length} slices
                         </span>
                       )}
                     </div>
 
-                    <h4 className="truncate text-lg font-extrabold leading-tight text-slate-900 dark:text-white">
+                    <h4
+                      title={activePopupLot.planter}
+                      className="line-clamp-2 text-lg font-extrabold leading-tight text-slate-900 dark:text-white"
+                    >
                       {activePopupLot.planter}
                     </h4>
 
@@ -7234,7 +7254,12 @@ export default React.memo(function ParcelMapView({
 
                     <p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                       <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">
+                      <span
+                        title={[activePopupLot.hacienda, activePopupLot.barangay, activePopupLot.city]
+                          .filter(Boolean)
+                          .join(', ')}
+                        className="truncate"
+                      >
                         {[activePopupLot.hacienda, activePopupLot.barangay, activePopupLot.city]
                           .filter(Boolean)
                           .join(', ')}
@@ -7330,7 +7355,7 @@ export default React.memo(function ParcelMapView({
                         >
                           <div
                             style={{ width: progressPct + '%' }}
-                            className={'h-full rounded-full ' + getStatusColors(activePopupLot.status).bar}
+                            className={'h-full rounded-full ' + getStatusColors(activePopupLot).bar}
                           />
                         </div>
                         <div className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -7338,7 +7363,7 @@ export default React.memo(function ParcelMapView({
                         </div>
                       </div>
                     </div>
-                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusColors(activePopupLot.status).badge}>
+                    <div className={'rounded-xl border px-3 py-2.5 ' + getStatusColors(activePopupLot).badge}>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-80">
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{plan.label}</span>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from './supabaseClient.js';
 import { setLotStorageSession } from './services/lotStorage.js';
 import { checkIsReadOnly } from './utils/lotPermissions.js';
@@ -33,6 +33,36 @@ export default function AuthGate({ children }) {
   const [capsOn, setCapsOn] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const loginRootRef = useRef(null);
+
+  useEffect(() => {
+    if (session || typeof window === 'undefined' || !window.visualViewport) return undefined;
+    const viewport = window.visualViewport;
+    let frame;
+    const syncViewport = () => {
+      cancelAnimationFrame(frame);
+      const root = loginRootRef.current;
+      if (!root) return;
+      if (viewport.scale === 1) {
+        root.style.setProperty('--auth-vh', `${Math.round(viewport.height)}px`);
+      } else {
+        root.style.removeProperty('--auth-vh');
+      }
+      frame = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active && root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+          active.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    };
+    syncViewport();
+    viewport.addEventListener('resize', syncViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', syncViewport);
+      loginRootRef.current?.style.removeProperty('--auth-vh');
+    };
+  }, [session]);
 
   useEffect(() => {
     let subscribed = true;
@@ -98,7 +128,7 @@ export default function AuthGate({ children }) {
 
   if (!session) {
     return (
-      <div className="cr-login">
+      <div ref={loginRootRef} className="cr-login">
         <link rel="preload" as="image" href="/images/login-bg.jpg" type="image/jpeg" />
         <div className="cr-login-bg" aria-hidden="true" />
 
@@ -123,7 +153,15 @@ export default function AuthGate({ children }) {
             <h1 className="cr-title">Welcome back</h1>
             <p className="cr-hint">Sign in to continue to HPCO Harvest Profile.</p>
 
-            <form className="cr-form" onSubmit={handleLogin}>
+            <form
+              className="cr-form"
+              onSubmit={handleLogin}
+              onFocus={(e) => {
+                if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+                  requestAnimationFrame(() => e.target.scrollIntoView({ block: 'nearest' }));
+                }
+              }}
+            >
               <div className="cr-field">
                 <label className="cr-label" htmlFor="cr-email">Email</label>
                 <div className="cr-control">

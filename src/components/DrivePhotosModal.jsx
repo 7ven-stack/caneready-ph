@@ -574,28 +574,28 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
         aria-modal="true"
         aria-labelledby="drive-photos-modal-title"
         onClick={onClose}
-        className="fixed inset-0 z-[1400] flex items-center justify-center bg-slate-950/70 dark:bg-slate-950/80 p-2 sm:p-4"
+        className="fixed inset-0 z-[1400] flex items-center justify-center bg-slate-950/70 dark:bg-slate-950/80 pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] pl-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))] lg:p-4"
       >
         <div
           onClick={(e) => e.stopPropagation()}
           className="flex h-[92dvh] sm:h-[90dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl sm:rounded-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl"
         >
           {/* Single-row unified top bar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-4 py-3 sm:px-6 sm:py-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-emerald-600/20 bg-[var(--harvest-green-tint)] text-emerald-700 dark:text-emerald-400 shadow-xs">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 py-2 tablet:gap-3 tablet:px-6 tablet:py-4">
+            <div className="flex min-w-0 items-center gap-2.5 tablet:gap-3">
+              <div className="hidden tablet:grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-emerald-600/20 bg-[var(--harvest-green-tint)] text-emerald-700 dark:text-emerald-400 shadow-xs">
                 <Images className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <h2
                   id="drive-photos-modal-title"
-                  className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[var(--harvest-ink)]"
+                  className="truncate text-sm tablet:text-base font-extrabold tracking-tight text-[var(--harvest-ink)]"
                 >
                   Drive Field Photos
                 </h2>
                 <div
                   title={syncTechnicalTooltip}
-                  className="mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-[var(--harvest-muted)]"
+                  className="mt-0.5 tablet:mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums text-[var(--harvest-muted)]"
                 >
                   {configured ? (
                     allSenders.length > 0 || updatedAt ? (
@@ -606,7 +606,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                           {totalPhotosCount.toLocaleString()} photo{totalPhotosCount === 1 ? '' : 's'}
                         </span>
                         {updatedAt && (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/20 bg-[var(--harvest-green-tint)] px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/20 bg-[var(--harvest-green-tint)] px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                             <span
                               aria-hidden="true"
                               className={
@@ -714,9 +714,9 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
               </p>
             </div>
           ) : (
-            <div key={activeSource} className="flex min-h-0 flex-1 flex-col md:flex-row overflow-hidden">
+            <div key={activeSource} className="flex min-h-0 flex-1 flex-col tablet:flex-row overflow-hidden">
               {/* Mobile collapsible planter selector bar */}
-              <div className="shrink-0 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 py-2 md:hidden">
+              <div className="shrink-0 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 py-1.5 tablet:hidden">
                 <button
                   type="button"
                   aria-expanded={mobileListOpen}
@@ -724,7 +724,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                   className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--harvest-divider)] bg-[var(--harvest-track)]/75 px-3 py-2 text-left transition-colors hover:bg-[var(--harvest-row-hover)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)]"
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
+                    <span className="block text-xs font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
                       Planter ({filteredSenders.length})
                     </span>
                     <span className="block truncate text-xs font-bold text-[var(--harvest-ink)]">
@@ -733,7 +733,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {selectedSender && (
-                      <span className="rounded-full bg-[var(--harvest-primary-solid)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--harvest-on-primary)]">
+                      <span className="rounded-full bg-[var(--harvest-primary-solid)] px-2 py-0.5 text-xs font-bold tabular-nums text-[var(--harvest-on-primary)]">
                         {selectedSender.totalPhotos}
                       </span>
                     )}
@@ -751,8 +751,8 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
               {/* Left pane: Sender browser */}
               <aside
                 className={
-                  'min-h-0 w-full md:w-[320px] md:shrink-0 flex-col border-b md:border-b-0 md:border-r border-[var(--harvest-divider)] bg-[var(--harvest-surface)] max-h-[50dvh] md:max-h-none ' +
-                  (mobileListOpen ? 'flex' : 'hidden md:flex')
+                  'min-h-0 w-full tablet:w-[320px] tablet:shrink-0 flex-col border-b tablet:border-b-0 tablet:border-r border-[var(--harvest-divider)] bg-[var(--harvest-surface)] max-h-[50dvh] tablet:max-h-none ' +
+                  (mobileListOpen ? 'flex' : 'hidden tablet:flex')
                 }
               >
                 <div className="shrink-0 space-y-2.5 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] p-3">
@@ -932,25 +932,25 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
               </aside>
 
               {/* Right pane: Selected sender photos */}
-              <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--harvest-surface)]">
+              <section className="scroll-clean flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto tablet:overflow-hidden bg-[var(--harvest-surface)]">
                 {selectedSender ? (
                   <>
-                    {/* Dedicated non-scrolling right-pane header + toolbar block */}
+                    {/* Scrolls with photos on phone; pinned above grid on tablet/desktop */}
                     <div className="shrink-0 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)]">
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--harvest-divider)]/70 px-4 py-3.5 sm:px-6 sm:py-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-[var(--harvest-divider)]/70 px-3 py-2.5 tablet:gap-3 tablet:px-6 tablet:py-4">
                         <div className="min-w-0 flex-1">
                           <h3 className="truncate text-base sm:text-lg font-extrabold tracking-tight text-[var(--harvest-ink)]">
                             {selectedSender.senderName}
                           </h3>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center rounded-full bg-[var(--harvest-track)] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--harvest-ink)]">
+                            <span className="inline-flex items-center rounded-full bg-[var(--harvest-track)] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--harvest-ink)]">
                               {selectedSender.totalPhotos} photo{selectedSender.totalPhotos === 1 ? '' : 's'}
                             </span>
-                            <span className="inline-flex items-center rounded-full bg-[var(--harvest-track)] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--harvest-muted)]">
+                            <span className="inline-flex items-center rounded-full bg-[var(--harvest-track)] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--harvest-muted)]">
                               {categories.length} categories
                             </span>
                             {selectedSender.isMatched && selectedSender.matchedLots?.length > 0 && (
-                              <span className="inline-flex items-center rounded-full border border-emerald-600/20 bg-[var(--harvest-green-tint)] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-800 dark:text-emerald-300">
+                              <span className="inline-flex items-center rounded-full border border-emerald-600/20 bg-[var(--harvest-green-tint)] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-emerald-800 dark:text-emerald-300">
                                 {selectedSender.matchedLots.length} matched lot{selectedSender.matchedLots.length === 1 ? '' : 's'}
                               </span>
                             )}
@@ -958,7 +958,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
 
                           {selectedSender.inspectors?.length > 0 && (
                             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                              <span className="mr-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
+                              <span className="mr-0.5 text-xs font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
                                 Inspectors
                               </span>
                               {(selectedSender.inspectors.length > 1 || selectedInspector) && (
@@ -967,7 +967,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                                   aria-pressed={selectedInspector === ''}
                                   onClick={() => setSelectedInspector('')}
                                   className={
-                                    'inline-flex min-h-[28px] items-center rounded-full border px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] ' +
+                                    'inline-flex min-h-[44px] lg:min-h-[28px] items-center rounded-full border px-3 lg:px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] ' +
                                     (selectedInspector === ''
                                       ? 'border-transparent bg-[var(--harvest-primary-solid)] font-semibold text-[var(--harvest-on-primary)] shadow-xs'
                                       : 'border-[var(--harvest-divider)] bg-[var(--harvest-track)] font-medium text-[var(--harvest-muted)] hover:border-emerald-600/50 hover:text-[var(--harvest-ink)]')
@@ -994,7 +994,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                                       setSelectedInspector((prev) => (prev === chipKey ? '' : chipKey))
                                     }
                                     className={
-                                      'inline-flex min-h-[28px] items-center gap-1 rounded-full border px-2.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] ' +
+                                      'inline-flex min-h-[44px] lg:min-h-[28px] items-center gap-1 rounded-full border px-3 lg:px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] ' +
                                       (isActive
                                         ? 'border-transparent bg-[var(--harvest-primary-solid)] font-semibold text-[var(--harvest-on-primary)] shadow-xs'
                                         : 'border-[var(--harvest-divider)] bg-[var(--harvest-track)]/75 font-medium text-[var(--harvest-ink)] hover:border-emerald-600/50 hover:bg-[var(--harvest-row-hover)]/70')
@@ -1015,13 +1015,13 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                               onLocateLot(selectedSender.primaryLot);
                               onClose();
                             }}
-                            className="inline-flex min-h-[40px] sm:min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--harvest-primary-solid)] px-4 text-xs font-semibold text-[var(--harvest-on-primary)] shadow-sm transition-colors hover:bg-[var(--harvest-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-2"
+                            className="inline-flex min-h-[44px] lg:min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--harvest-primary-solid)] px-4 text-xs font-semibold text-[var(--harvest-on-primary)] shadow-sm transition-colors hover:bg-[var(--harvest-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-2"
                           >
                             <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Locate on Map</span>
                           </button>
                         ) : (
-                          <span className="inline-flex min-h-[32px] shrink-0 items-center rounded-full border border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-3 text-[11px] font-medium text-[var(--harvest-muted)]">
+                          <span className="inline-flex min-h-[32px] shrink-0 items-center rounded-full border border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-3 text-xs font-medium text-[var(--harvest-muted)]">
                             Unmatched lot
                           </span>
                         )}
@@ -1040,7 +1040,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                                 aria-pressed={active}
                                 onClick={() => setCategorySelection({ key, senderKey, source: activeSource })}
                                 className={
-                                  'inline-flex min-h-[36px] max-w-full items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-1 ' +
+                                  'inline-flex min-h-[44px] lg:min-h-[36px] max-w-full items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)] focus-visible:ring-offset-1 ' +
                                   (active
                                     ? 'bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)] shadow-sm'
                                     : 'border border-[var(--harvest-divider)]/80 bg-[var(--harvest-track)]/75 text-[var(--harvest-muted)] hover:bg-[var(--harvest-row-hover)] hover:text-[var(--harvest-ink)]')
@@ -1069,7 +1069,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                               setPhotoSort((prev) => (prev === 'newest' ? 'oldest' : 'newest'))
                             }
                             aria-label="Toggle photo sort order"
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-[var(--harvest-surface)] px-2.5 text-xs font-semibold text-[var(--harvest-ink)] shadow-xs transition-colors hover:bg-[var(--harvest-row-hover)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)]"
+                            className="inline-flex min-h-[44px] lg:min-h-[32px] items-center gap-1.5 rounded-lg bg-[var(--harvest-surface)] px-3 lg:px-2.5 text-xs font-semibold text-[var(--harvest-ink)] shadow-xs transition-colors hover:bg-[var(--harvest-row-hover)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--harvest-focus)]"
                           >
                             <ArrowUpDown className="h-3.5 w-3.5 text-[var(--harvest-muted)]" aria-hidden="true" />
                             <span>{photoSort === 'newest' ? 'Newest' : 'Oldest'}</span>
@@ -1110,7 +1110,7 @@ const DrivePhotosModal = forwardRef(function DrivePhotosModal({
                     {/* Dedicated scrollable photo grid canvas */}
                     <div
                       ref={photoScrollRef}
-                      className="scroll-clean min-h-0 flex-1 overflow-y-auto bg-[var(--harvest-canvas)]/70 p-4 sm:p-5 [scrollbar-width:thin]"
+                      className="scroll-clean flex-1 bg-[var(--harvest-canvas)]/70 p-3 tablet:min-h-0 tablet:overflow-y-auto tablet:p-5 [scrollbar-width:thin]"
                     >
                       {activeCategoryPhotos.length === 0 ? (
                         <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">

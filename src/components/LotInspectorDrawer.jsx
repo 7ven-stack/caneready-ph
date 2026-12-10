@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from '../utils/viewport.js';
 import {
   ArrowLeft,
   X,
@@ -28,6 +29,7 @@ import {
   formatWeekRange,
   normalizeHarvestEntries,
   calculateHarvestEntryProduction,
+  validateLkgTcInput,
   getHarvestPlanSummary,
   getHarvestDay,
   getHarvestTracker,
@@ -43,7 +45,7 @@ import LotHarvestCard from './lotDrawer/LotHarvestCard.jsx';
 import LotInfoSections from './lotDrawer/LotInfoSections.jsx';
 
 const AREA_PRESET_CLASS =
-  'min-h-8 rounded-md border border-slate-200 px-2 text-[11px] font-semibold tabular-nums text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
+  'min-h-8 rounded-md border border-slate-200 px-2 text-xs font-semibold tabular-nums text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
 const INPUT_CLASS =
   'w-full h-10 px-3 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 transition-shadow';
@@ -104,7 +106,7 @@ function HarvestTrackerBanner({ tracker, today, reportDate, hasDailyEntries, onO
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${isActiveDay ? `${activeColors.dot} motion-safe:animate-pulse` : inactiveColors.dot}`} />
         <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Smart Tracker</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Smart Tracker</p>
           <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">{heading}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{reason}</p>
         </div>
@@ -191,7 +193,7 @@ function ProductionSummary({ totalLkg, tcPerHa, lkgPerHa }) {
             <div key={unit} className="min-w-0 border-l border-emerald-200 pl-2 first:border-0 first:pl-0 dark:border-emerald-800">
               <dt className="text-xs text-emerald-900 dark:text-emerald-200">{label}</dt>
               <dd className="mt-1 break-words text-base font-bold tabular-nums text-emerald-950 dark:text-white">{value === null ? '—' : productionNumber.format(value)}</dd>
-              <dd className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">{unit}</dd>
+              <dd className="text-xs font-medium text-emerald-800 dark:text-emerald-300">{unit}</dd>
             </div>
           ))}
         </dl>
@@ -218,7 +220,7 @@ function Section({ title, icon: Icon, onEdit, readOnly = false, children }) {
   return (
     <section className={`rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${readOnly ? 'shadow-sm' : ''}`}>
       <div className="flex items-center justify-between px-4 pt-3.5 pb-1">
-        <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+        <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
           {Icon && <Icon className="w-3.5 h-3.5 text-emerald-600" />}
           {title}
         </h3>
@@ -264,7 +266,7 @@ function Field({ id, label, optional, hint, children }) {
         {optional && <span className="font-normal text-slate-400">Optional</span>}
       </label>
       {children}
-      {hint && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">{hint}</p>}
+      {hint && <p className="mt-1.5 text-xs leading-snug text-slate-500">{hint}</p>}
     </div>
   );
 }
@@ -297,6 +299,8 @@ export default function LotInspectorDrawer({
 
   const [isCutFormOpen, setIsCutFormOpen] = useState(false);
   const [cutFormError, setCutFormError] = useState('');
+  const [confirmSwappedValues, setConfirmSwappedValues] = useState(false);
+  const [editLkgError, setEditLkgError] = useState('');
   const [cutForm, setCutForm] = useState({
     date: '',
     areaHa: '',
@@ -373,6 +377,8 @@ export default function LotInspectorDrawer({
     setIsEditingInfo(Boolean(lotId && initialEditMode && !isReadOnly));
     setActiveTab(initialTab === 'dispatch' ? 'dispatch' : 'overview');
     setConfirmDelete(false);
+    setConfirmSwappedValues(false);
+    setEditLkgError('');
     setIsCutFormOpen(false);
     setIsScheduleOpen(false);
     setSavedBanner('');
@@ -397,7 +403,7 @@ export default function LotInspectorDrawer({
         else if (isEditingInfo) setIsEditingInfo(false);
         else onClose();
       }
-      if (e.key === 'Tab' && !e.defaultPrevented && lot && mobileTableSheet && window.matchMedia('(width < 768px)').matches && drawerPanelRef.current) {
+      if (e.key === 'Tab' && !e.defaultPrevented && lot && mobileTableSheet && matchesMediaQuery(PHONE_MEDIA_QUERY) && drawerPanelRef.current) {
         const items = [...drawerPanelRef.current.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
           .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length > 0);
         const first = items[0];
@@ -412,6 +418,37 @@ export default function LotInspectorDrawer({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lot, isEditingInfo, isCutFormOpen, isScheduleOpen, confirmDelete, mobileTableSheet, onClose]);
+
+  useEffect(() => {
+    if (!isVisible || typeof window === 'undefined' || !window.visualViewport) return undefined;
+    const viewport = window.visualViewport;
+    let frame;
+    const syncDrawerViewport = () => {
+      cancelAnimationFrame(frame);
+      const panel = drawerPanelRef.current;
+      if (!panel) return;
+      if ((matchesMediaQuery(PHONE_MEDIA_QUERY) || matchesMediaQuery('(pointer: coarse)')) && viewport.scale === 1) {
+        panel.style.setProperty('--drawer-vh', `${Math.round(viewport.height)}px`);
+      } else {
+        panel.style.removeProperty('--drawer-vh');
+      }
+      frame = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active && drawerBodyRef.current?.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+          active.scrollIntoView({ block: 'center' });
+        }
+      });
+    };
+    syncDrawerViewport();
+    viewport.addEventListener('resize', syncDrawerViewport);
+    window.addEventListener('resize', syncDrawerViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', syncDrawerViewport);
+      window.removeEventListener('resize', syncDrawerViewport);
+      drawerPanelRef.current?.style.removeProperty('--drawer-vh');
+    };
+  }, [isVisible]);
 
   useEffect(() => {
     if (!isVisible) return undefined;
@@ -481,6 +518,15 @@ export default function LotInspectorDrawer({
   const parsedTons = parseOptionalNumber(cutForm.tonsNetCane);
   const tonsInput = parsedTons > 1e8 ? null : parsedTons;
   const production = calculateHarvestEntryProduction(tonsInput, validCutArea, cutForm.millRates);
+  const originalEditLkgTc = hasNumber(renderedLot.lkgTc) ? Number(renderedLot.lkgTc) : null;
+  const parsedEditLkgTc = parseOptionalNumber(editForm.lkgTc);
+  const editLkgRaw = String(editForm.lkgTc ?? '').trim();
+  const editLkgChanged = editLkgRaw === ''
+    ? originalEditLkgTc !== null
+    : parsedEditLkgTc === null || parsedEditLkgTc !== originalEditLkgTc;
+  const editLkgValidation = editLkgChanged
+    ? validateLkgTcInput(editLkgRaw)
+    : { ok: true, error: null, warning: parsedEditLkgTc !== null && parsedEditLkgTc > 3 && parsedEditLkgTc <= 10 ? validateLkgTcInput(parsedEditLkgTc).warning : null };
   const tracker = renderedLot.harvestTracker ?? getHarvestTracker(renderedLot);
   const ongoing = tracker.state === 'ongoing';
   const HarvestPlanCard = ongoing ? HarvestOngoingCard : 'section';
@@ -550,10 +596,11 @@ export default function LotInspectorDrawer({
       };
     });
     setCutFormError('');
+    setConfirmSwappedValues(false);
   };
 
-  const handleAddHarvestCut = (event) => {
-    event.preventDefault();
+  const handleAddHarvestCut = (event, { confirmedSwap = false } = {}) => {
+    event?.preventDefault?.();
     if (isReadOnly) return;
 
     if (canLogArea && cutForm.areaHa !== '' && !hasCutArea) {
@@ -565,6 +612,7 @@ export default function LotInspectorDrawer({
       return;
     }
     if (production.invalidRateIndex >= 0) {
+      setConfirmSwappedValues(false);
       document.getElementById(`cut-lkg-${production.invalidRateIndex}`)?.focus();
       return;
     }
@@ -573,6 +621,10 @@ export default function LotInspectorDrawer({
     const hasFigures = hasCutArea || tonsNetCane !== null || lkgTc !== null;
     if (!hasFigures) {
       setCutFormError('Enter hectares cut, net cane weight, or LKG/TC to save a harvest entry.');
+      return;
+    }
+    if (production.looksSwapped && !confirmedSwap && !confirmSwappedValues) {
+      setConfirmSwappedValues(true);
       return;
     }
 
@@ -590,6 +642,7 @@ export default function LotInspectorDrawer({
     const nextCutHa = nextEntries.reduce((sum, e) => sum + (Number(e.areaHa) || 0), 0);
     const completesLot = totalAreaHa > 0 && nextCutHa >= totalAreaHa - 0.005;
 
+    setConfirmSwappedValues(false);
     setSelectedReportDate(newEntry.date);
     setIsCutFormOpen(false);
     persistHarvestEntries(
@@ -617,6 +670,12 @@ export default function LotInspectorDrawer({
   const handleSaveInfoSubmit = (e) => {
     e.preventDefault();
     if (isReadOnly) return;
+    if (editLkgChanged && !editLkgValidation.ok) {
+      setEditLkgError(editLkgValidation.error);
+      document.getElementById('lot-lkg-tc')?.focus();
+      return;
+    }
+    setEditLkgError('');
     const newLat = geometryLocked ? lat : parseFloat(editForm.latitude) || lat;
     const newLng = geometryLocked ? lng : parseFloat(editForm.longitude) || lng;
     const newArea = geometryLocked ? totalAreaHa : Math.max(0.1, parseFloat(editForm.areaHa) || totalAreaHa);
@@ -780,7 +839,7 @@ export default function LotInspectorDrawer({
         onClick={(e) => e.stopPropagation()}
         style={{ transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)' }}
         className={
-          'w-full sm:max-w-[520px] bg-white dark:bg-slate-900 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col transform transition-all duration-300 ' +
+          'w-full sm:max-w-[520px] bg-white dark:bg-slate-900 h-[var(--drawer-vh,100dvh)] phone:pt-[env(safe-area-inset-top,0px)] shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col transform transition-[transform,opacity] duration-300 ' +
           (isVisible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0')
         }
       >
@@ -812,6 +871,11 @@ export default function LotInspectorDrawer({
           id={isHistoryTab ? 'lot-panel-history' : 'lot-panel-details'}
           role="tabpanel"
           aria-labelledby={isHistoryTab ? 'lot-tab-history' : 'lot-tab-details'}
+          onFocusCapture={(e) => {
+            if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+              requestAnimationFrame(() => e.target.scrollIntoView({ block: 'center' }));
+            }
+          }}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain [overflow-anchor:none] scroll-pt-4 bg-slate-50/60 px-4 pb-6 pt-4 sm:px-5 dark:bg-slate-950/30"
         >
           {error && (
@@ -824,7 +888,7 @@ export default function LotInspectorDrawer({
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:border-rose-700 dark:bg-rose-900/60 dark:text-rose-100"
+                  className="inline-flex min-h-11 lg:min-h-9 shrink-0 items-center rounded-lg border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:border-rose-700 dark:bg-rose-900/60 dark:text-rose-100"
                 >
                   Retry
                 </button>
@@ -1069,7 +1133,10 @@ export default function LotInspectorDrawer({
                         max={1e8}
                         placeholder="e.g. 13.400"
                         value={cutForm.tonsNetCane}
-                        onChange={(e) => setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }))}
+                        onChange={(e) => {
+                          setConfirmSwappedValues(false);
+                          setCutForm((p) => ({ ...p, tonsNetCane: e.target.value, scannedTons: false }));
+                        }}
                         className={INPUT_CLASS + ' h-10 text-xs tabular-nums'}
                       />
                       {cutForm.scannedTons && <p className="mt-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
@@ -1082,7 +1149,13 @@ export default function LotInspectorDrawer({
                               <input
                                 id={`cut-lkg-${index}`}
                                 aria-label={index > 0 ? `LKG/TC reading ${index + 1}` : undefined}
-                                aria-describedby={production.invalidRateIndex === index ? 'cut-lkg-help cut-lkg-error' : 'cut-lkg-help'}
+                                aria-describedby={
+                                  production.invalidRateIndex === index
+                                    ? 'cut-lkg-help cut-lkg-error'
+                                    : production.highRateWarning
+                                    ? 'cut-lkg-help cut-lkg-warn'
+                                    : 'cut-lkg-help'
+                                }
                                 aria-invalid={production.invalidRateIndex === index}
                                 autoFocus={index > 0}
                                 type="text"
@@ -1092,6 +1165,7 @@ export default function LotInspectorDrawer({
                                 value={value}
                                 onChange={(event) => {
                                   const nextValue = event.target.value;
+                                  setConfirmSwappedValues(false);
                                   setCutForm((current) => ({ ...current, scannedRate: false, millRates: current.millRates.map((rate, position) =>
                                     position === index ? nextValue : rate) }));
                                 }}
@@ -1111,7 +1185,15 @@ export default function LotInspectorDrawer({
                       <p id="cut-lkg-help" className="text-[11px] text-slate-600 dark:text-slate-300">Separate readings with commas or add a field.</p>
                       {cutForm.scannedRate && <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">Scanned · please verify</p>}
                       {production.invalidRateIndex >= 0 && (
-                        <p id="cut-lkg-error" className="text-xs font-medium text-rose-700 dark:text-rose-300">Enter non-negative numbers such as 1.60, 1.40.</p>
+                        <p id="cut-lkg-error" role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                          {production.rateError || 'Enter non-negative numbers up to 10 (e.g. 1.60, 1.40).'}
+                          {production.looksSwapped ? ' Values look swapped between net cane tons and LKG/TC.' : ''}
+                        </p>
+                      )}
+                      {production.invalidRateIndex < 0 && production.highRateWarning && (
+                        <p id="cut-lkg-warn" className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                          {production.highRateWarning}
+                        </p>
                       )}
                       {production.averageRate !== null && production.rateCount > 1 && (
                         <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
@@ -1138,6 +1220,50 @@ export default function LotInspectorDrawer({
                       className={INPUT_CLASS + ' h-10 text-xs'}
                     />
                   </Field>
+
+                  {confirmSwappedValues && production.looksSwapped && (
+                    <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100 space-y-2">
+                      <p className="font-semibold">
+                        Values look swapped: net cane ({cutForm.tonsNetCane} MT) is lower than LKG/TC ({formatNumber(production.averageRate, 3)}). Confirm these are not swapped before saving.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {cutForm.millRates.length === 1 && !cutForm.millRates[0].includes(',') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prevTons = cutForm.tonsNetCane;
+                              const prevRate = cutForm.millRates[0];
+                              setConfirmSwappedValues(false);
+                              setCutForm((current) => ({
+                                ...current,
+                                tonsNetCane: prevRate.trim(),
+                                millRates: [prevTons.trim()],
+                                scannedTons: false,
+                                scannedRate: false,
+                              }));
+                            }}
+                            className="rounded-md border border-amber-400 bg-amber-100 px-2.5 py-1 font-semibold text-amber-950 hover:bg-amber-200 dark:border-amber-600 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
+                          >
+                            Swap values
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleAddHarvestCut(null, { confirmedSwap: true })}
+                          className="rounded-md bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500"
+                        >
+                          Save anyway
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSwappedValues(false)}
+                          className="px-2 py-1 font-medium text-amber-900 hover:underline dark:text-amber-200"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {cutFormError && (
                     <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
@@ -1221,7 +1347,7 @@ export default function LotInspectorDrawer({
                 <button
                   type="button"
                   onClick={handleOpenHistory}
-                  className={isReadOnly ? BTN_PRIMARY + ' min-h-11 w-full' : 'min-h-9 rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-400'}
+                  className={isReadOnly ? BTN_PRIMARY + ' min-h-11 w-full' : 'inline-flex min-h-11 lg:min-h-9 items-center rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 dark:text-emerald-400'}
                 >
                   View harvest log ({entries.length})
                 </button>
@@ -1402,12 +1528,33 @@ export default function LotInspectorDrawer({
                         step="any"
                         min="0"
                         placeholder="0.00"
+                        aria-invalid={Boolean(editLkgError)}
+                        aria-describedby={
+                          editLkgError
+                            ? 'lot-lkg-error'
+                            : editLkgValidation.warning
+                            ? 'lot-lkg-warning'
+                            : undefined
+                        }
                         value={editForm.lkgTc}
-                        onChange={setField('lkgTc')}
-                        className={INPUT_CLASS + ' tabular-nums'}
+                        onChange={(e) => {
+                          if (editLkgError) setEditLkgError('');
+                          setField('lkgTc')(e);
+                        }}
+                        className={INPUT_CLASS + ' tabular-nums aria-invalid:border-rose-500'}
                       />
                     </Field>
                   </div>
+                  {editLkgError && (
+                    <p id="lot-lkg-error" role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                      {editLkgError}
+                    </p>
+                  )}
+                  {!editLkgError && editLkgValidation.warning && (
+                    <p id="lot-lkg-warning" className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                      {editLkgValidation.warning}
+                    </p>
+                  )}
                   <p className="text-[11px] leading-snug text-slate-500">
                     Actual figures from the planter. Leave blank if not known yet.
                   </p>
@@ -1449,7 +1596,7 @@ export default function LotInspectorDrawer({
         </div>
 
         {/* ---------- Footer ---------- */}
-        <footer className={`shrink-0 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800 ${isReadOnly
+        <footer className={`shrink-0 border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [@media(max-height:520px)]:pt-2 [@media(max-height:520px)]:pb-2 sm:px-5 dark:border-slate-800 ${isReadOnly
           ? 'bg-slate-50/80 backdrop-blur-sm dark:bg-slate-950/80'
           : 'bg-white dark:bg-slate-900'}`}>
           {isReadOnly ? (
