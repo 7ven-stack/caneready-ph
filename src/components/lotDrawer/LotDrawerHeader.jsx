@@ -54,7 +54,7 @@ export default function LotDrawerHeader({
     <div className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       {/* Header: fixed layout, never changes height at runtime */}
       <header className="cane-lot-sheet-header px-4 sm:px-5">
-          <div className="space-y-1.5 py-2.5">
+          <div className="space-y-1.5 py-2.5 [@media(max-height:520px)]:space-y-0.5 [@media(max-height:520px)]:py-1.5">
             {/* Row 1: lot ID + status chip + close X */}
             <div className="cane-lot-sheet-header-row flex items-center justify-between gap-2">
               <div className="cane-lot-sheet-badges flex flex-wrap items-center gap-1.5">
@@ -89,7 +89,7 @@ export default function LotDrawerHeader({
               {addressLine && (
                 <p
                   title={addressLine}
-                  className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400"
+                  className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400 [@media(max-height:520px)]:hidden"
                 >
                   {addressLine}
                 </p>
@@ -98,7 +98,7 @@ export default function LotDrawerHeader({
 
             {/* Row 4: association chip, tappable tel: phone, open in maps icon */}
             {(hasAssociation || contactOk || hasCoords || (!isReadOnly && !isEditingInfo && lot.rowVersion && !lot.pendingSync && onUseSavedLot)) && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 [@media(max-height:520px)]:hidden">
                 {hasAssociation && (
                   <span className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
                     <Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -145,7 +145,7 @@ export default function LotDrawerHeader({
       </header>
 
       {/* Sticky Tabs */}
-      <div className="px-4 pb-2.5 pt-1 sm:px-5">
+      <div className="px-4 pb-2.5 pt-1 [@media(max-height:520px)]:pb-1.5 [@media(max-height:520px)]:pt-0 sm:px-5">
         <div
           role="tablist"
           aria-label="Lot detail views"

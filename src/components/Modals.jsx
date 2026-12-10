@@ -11,6 +11,7 @@ import {
 } from '../utils/caneCalculations';
 import { fetchSavedLotRegistration, getAllKnownLotIds } from '../services/lotService';
 import { findSavedLotMatches } from '../utils/savedLotMatches.js';
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from '../utils/viewport.js';
 import { buildHaciendaDirectory, haciendaKey, matchParcelLocation } from '../utils/parcelLocation.js';
 import {
   DEFAULT_MILLING_DESTINATION, MILLING_DESTINATIONS, MILLING_DESTINATION_MAX_LENGTH, normalizeMillingDestination,
@@ -496,10 +497,10 @@ function RegistrationContactInput({ value, onChange }) {
 }
 
 const REGISTRATION_LOCATION_FIELDS = ['hacienda', 'barangay', 'city'];
-const REGISTRATION_CONTROL = INPUT_CLASS + ' min-h-11 text-base sm:text-sm';
+const REGISTRATION_CONTROL = INPUT_CLASS + ' min-h-11 text-base lg:text-sm';
 const REGISTRATION_HEADING = 'text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200';
 const REGISTRATION_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:focus-visible:outline-emerald-300';
-const REGISTRATION_ACTION = 'inline-flex min-h-9 max-w-full items-center rounded-lg px-2.5 py-1 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/80 transition-colors ' + REGISTRATION_FOCUS;
+const REGISTRATION_ACTION = 'inline-flex min-h-11 lg:min-h-9 max-w-full items-center rounded-lg px-2.5 py-1 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/80 transition-colors ' + REGISTRATION_FOCUS;
 const REGISTRATION_DIVIDER = 'space-y-3 rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900/80';
 
 function RegistrationChoice({ id, label, value, options, onChange, maxLength }) {
@@ -522,7 +523,7 @@ function RegistrationChoice({ id, label, value, options, onChange, maxLength }) 
             }
             requestAnimationFrame(() => field.current?.focus());
           }}
-          className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
+          className="inline-flex min-h-11 lg:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
         >
           {manual ? 'Use preset list' : 'Enter custom'}
         </button>
@@ -721,7 +722,7 @@ export function RegisterLotModal({
     let previousHeight = viewport.height;
     function fitPhoneSheet() {
       cancelAnimationFrame(frame);
-      if (!window.matchMedia('(max-width: 639px)').matches || viewport.scale !== 1) {
+      if (!(matchesMediaQuery(PHONE_MEDIA_QUERY) || matchesMediaQuery('(pointer: coarse)')) || viewport.scale !== 1) {
         overlay.style.removeProperty('--registration-height');
         overlay.style.removeProperty('--registration-top');
         return;
@@ -1211,7 +1212,7 @@ export function RegisterLotModal({
                   }}
                   className="peer sr-only"
                 />
-                <span className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-center text-xs font-bold text-slate-600 transition-all hover:text-slate-900 peer-checked:bg-emerald-600 peer-checked:text-white peer-checked:shadow-xs peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-emerald-700 dark:text-slate-300 dark:hover:text-white dark:peer-checked:bg-emerald-600 dark:peer-checked:text-white sm:px-3 sm:text-sm">
+                <span className="flex min-h-11 lg:min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-center text-xs font-bold text-slate-600 transition-all hover:text-slate-900 peer-checked:bg-emerald-700 peer-checked:!text-white peer-checked:shadow-xs peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-emerald-700 dark:text-slate-300 dark:hover:text-white dark:peer-checked:bg-emerald-700 dark:peer-checked:!text-white sm:px-3 sm:text-sm">
                   <Check aria-hidden="true" className={'size-3.5 shrink-0 ' + (millingDestination === destination ? '' : 'hidden')} />
                   <span>{destination}</span>
                 </span>
@@ -1226,15 +1227,15 @@ export function RegisterLotModal({
   return (
     <div ref={registrationOverlay} className={'fixed inset-0 z-[1250] flex justify-center bg-slate-950/60 ' +
       (savedId ? 'items-center p-2 backdrop-blur-xs sm:p-4' :
-        'items-end max-sm:bottom-auto max-sm:top-[var(--registration-top,0px)] max-sm:h-[var(--registration-height,100dvh)] sm:items-center sm:p-4')}>
+        'items-end phone:bottom-auto phone:top-[var(--registration-top,0px)] phone:h-[var(--registration-height,100dvh)] tablet:items-center tablet:p-4')}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="register-lot-title"
         tabIndex={savedId ? undefined : -1} onKeyDown={savedId ? undefined : handleRegistrationKeyDown}
         className={'relative flex w-full flex-col overflow-hidden border-slate-200 dark:border-slate-800 ' +
           (savedId ? 'max-h-[calc(100dvh_-_1rem)] max-w-2xl rounded-2xl border bg-white dark:bg-slate-900 shadow-2xl sm:max-h-[calc(100dvh_-_2rem)]' :
-            'h-full bg-slate-50 dark:bg-slate-900 sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] sm:max-w-[720px] sm:rounded-2xl sm:border')}>
+            'h-full bg-slate-50 dark:bg-slate-900 tablet:h-auto tablet:max-h-[calc(100dvh_-_2rem)] tablet:max-w-[720px] tablet:rounded-2xl tablet:border')}>
         {/* Header */}
         <div className={'flex shrink-0 justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 dark:border-slate-800 ' +
-          (savedId ? 'items-start py-4' : 'items-center pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:py-3')}>
+          (savedId ? 'items-start py-4' : 'items-center pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] [@media(max-height:520px)]:py-1.5 tablet:py-3')}>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 id="register-lot-title" className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
@@ -1257,8 +1258,15 @@ export function RegisterLotModal({
 
         <form onSubmit={handleSubmit} aria-busy={!savedId && isSubmitting || undefined}
           className={'flex min-h-0 flex-col ' + (savedId ? 'text-xs' : 'flex-1 text-sm')}>
-          <div ref={registrationBody} className={'min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 ' +
-            (savedId ? '' : 'flex-1 overflow-x-hidden [scroll-padding-block:1rem]')}>
+          <div
+            ref={registrationBody}
+            onFocusCapture={(e) => {
+              if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+                requestAnimationFrame(() => e.target.scrollIntoView({ block: 'nearest' }));
+              }
+            }}
+            className={'min-h-0 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 ' +
+              (savedId ? '' : 'flex-1 overflow-x-hidden [scroll-padding-block:1rem]')}>
           {savedId ? (
             <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
               <p className="font-bold">Reusing saved lot {savedId}</p>
@@ -1435,7 +1443,7 @@ export function RegisterLotModal({
                   <button type="button" onClick={() => {
                     toggleManualLocation();
                     focusRegistrationField(isManualLocation || !hacienda.trim() ? 'register-hacienda' : 'register-barangay', 'register-change-hacienda');
-                  }} aria-controls="register-location-fields" className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300">
+                  }} aria-controls="register-location-fields" className="inline-flex min-h-11 lg:min-h-0 items-center text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300">
                     {isManualLocation ? 'Search hacienda directory' : 'Enter custom hacienda'}
                   </button>
                 )}
@@ -1606,7 +1614,7 @@ export function RegisterLotModal({
           </div>
 
           <footer className={'shrink-0 space-y-2.5 border-t border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900 ' +
-            (savedId ? 'py-3' : 'pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:py-3.5')}>
+            (savedId ? 'py-3' : 'pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [@media(max-height:520px)]:py-2 sm:py-3.5')}>
             {submitError && (
               <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 dark:border-rose-800/80 dark:bg-rose-950/80 dark:text-rose-200">
                 {submitError}

@@ -5,7 +5,7 @@ import { DRIVE_PHOTO_SOURCES, getPhotoCandidateUrls, normalizeSenderName } from 
 import { matchDriveReportSenders } from '../utils/driveReportMatcher.js';
 import { DRIVE_REPORT_PHOTO_TYPE } from '../utils/driveReportPhoto.js';
 
-const fieldStyle = 'min-h-10 min-w-0 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-xs text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]';
+const fieldStyle = 'min-h-11 lg:min-h-10 min-w-0 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-2 text-base lg:text-xs text-[var(--harvest-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]';
 
 function DriveReportThumbnail({ photo, source, adding, disabled, onAdd, onPreview }) {
   const [candidate, setCandidate] = useState(0);
@@ -114,7 +114,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
       <p className="text-xs text-[var(--harvest-muted)]">Drag to the report or use Add to report.</p>
       <div className="space-y-1.5 rounded-md border border-[var(--harvest-divider)] bg-[var(--harvest-track)] p-2">
         <div className="flex items-center justify-between gap-2">
-          <span id="drive-report-source-label" className="text-[11px] font-semibold text-[var(--harvest-ink)]">
+          <span id="drive-report-source-label" className="text-xs font-semibold text-[var(--harvest-ink)]">
             Photo source
           </span>
           {drivePhotos?.configured && typeof drivePhotos?.refresh === 'function' && (
@@ -123,7 +123,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
               onClick={() => void drivePhotos.refresh()}
               disabled={isLoading || isRefreshing}
               aria-label={isRefreshing ? 'Refreshing Drive photos' : 'Refresh Drive photos'}
-              className="inline-flex min-h-9 items-center gap-1 rounded px-2 text-[11px] font-medium text-[var(--harvest-muted)] hover:bg-[var(--harvest-surface)] hover:text-[var(--harvest-ink)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+              className="inline-flex min-h-11 lg:min-h-9 items-center gap-1 rounded px-2 text-xs font-medium text-[var(--harvest-muted)] hover:bg-[var(--harvest-surface)] hover:text-[var(--harvest-ink)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
             >
               <RefreshCw className={'h-3 w-3 ' + (isLoading || isRefreshing ? 'animate-spin motion-reduce:animate-none' : '')} aria-hidden="true" />
               <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
@@ -141,7 +141,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
                 disabled={!drivePhotos?.setActiveSource}
                 onClick={() => handleSourceChange(key)}
                 className={
-                  'min-h-10 min-w-0 rounded-md border px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
+                  'min-h-11 lg:min-h-10 min-w-0 rounded-md border px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
                   (active
                     ? 'border-[var(--harvest-teal)] bg-[var(--harvest-primary-solid)] font-semibold text-[var(--harvest-on-primary)]'
                     : 'border-[var(--harvest-divider)] bg-[var(--harvest-surface)] font-medium text-[var(--harvest-ink)] hover:bg-[var(--harvest-row-hover)]')
@@ -152,14 +152,14 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
             );
           })}
         </div>
-        <p id="drive-report-source-note" className="text-[11px] leading-snug text-[var(--harvest-muted)]">
+        <p id="drive-report-source-note" className="text-xs leading-snug text-[var(--harvest-muted)]">
           Also changes the active source in the Drive Photos modal.
         </p>
       </div>
       <div className="grid gap-2">
         <input type="search" aria-label="Search Drive photos" placeholder="Search planters or photos" value={query}
           onChange={(event) => { setQuery(event.target.value); setLimit(48); }} className={fieldStyle} />
-        <label className="flex min-h-9 items-center gap-2 text-xs text-[var(--harvest-ink)]">
+        <label className="flex min-h-11 lg:min-h-9 items-center gap-2 text-xs text-[var(--harvest-ink)]">
           <input type="checkbox" checked={reportOnly} disabled={!planters.length} onChange={(event) => {
             setReportOnly(event.target.checked); setLimit(48);
           }} />
@@ -177,7 +177,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
         </div>
       </div>
       {drivePhotos?.configured && isRefreshing && !drivePhotos?.error && allSenders.length > 0 && (
-        <p role="status" className="text-[11px] text-[var(--harvest-muted)]">
+        <p role="status" className="text-xs text-[var(--harvest-muted)]">
           Refreshing {DRIVE_PHOTO_SOURCES[activeSourceKey] ?? 'Drive'} photos…
         </p>
       )}
@@ -206,7 +206,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
                   Try {DRIVE_PHOTO_SOURCES[alternateSource]}
                 </button>
               )}
-              <p className="text-[11px] leading-snug text-[var(--harvest-muted)]">
+              <p className="text-xs leading-snug text-[var(--harvest-muted)]">
                 Uncheck “This report’s planters” to search all senders.
               </p>
             </div>
@@ -218,7 +218,7 @@ export default function DriveReportPanel({ drivePhotos, planters, busy, driveImp
             <div className="pb-1">
               <h4 className="truncate text-xs font-semibold text-[var(--harvest-ink)]">{sender.senderName}</h4>
               {matchInfo?.label && (
-                <p className="break-words text-[11px] leading-tight text-[var(--harvest-muted)]">{matchInfo.label}</p>
+                <p className="break-words text-xs leading-tight text-[var(--harvest-muted)]">{matchInfo.label}</p>
               )}
             </div>
             <ul className="grid grid-cols-2 gap-2">

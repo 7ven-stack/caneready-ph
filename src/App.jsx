@@ -1827,7 +1827,7 @@ export default function App({ session, user, isReadOnly = false }) {
       {viewMode === 'table' && (
         <main
           ref={tableScrollerRef}
-          className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto md:overflow-hidden max-md:gap-2 max-md:px-2 max-md:pt-2"
+          className="harvest-table-theme cane-table-list flex-1 min-h-0 max-w-[1560px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5 overflow-y-auto tablet:overflow-hidden phone:gap-2 phone:px-2 phone:pt-2"
         >
           <div className="shrink-0 cane-mobile-kpi-wrap">
             <KpiStrip

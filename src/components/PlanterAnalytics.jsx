@@ -8,6 +8,7 @@ import {
 import AnalyticsSelect from './AnalyticsSelect';
 import LiveStatusPill from './LiveStatusPill';
 import Skeleton, { useDelayedSkeleton } from './Skeleton.jsx';
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from '../utils/viewport.js';
 import './PlanterAnalytics.css';
 
 const METRICS = [
@@ -419,7 +420,7 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
             aria-describedby={id + '-instructions'} style={{ left, right: width - right, top, bottom: height - baseline }}
             onPointerMove={event => { if (event.pointerType !== 'touch') showPointerPeriod(event); }}
             onClick={event => {
-              if (event.detail > 0) showPointerPeriod(event, window.matchMedia('(width < 768px)').matches);
+              if (event.detail > 0) showPointerPeriod(event, matchesMediaQuery(PHONE_MEDIA_QUERY));
             }}
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setFocusIndex(available.at(-1).index); }}
             onBlur={() => { setFocusIndex(null); setHoverIndex(null); }}
@@ -431,7 +432,7 @@ function HarvestChartPlot({ id, title, subtitle, days, series, field, unit, week
         {bridges.length > 0 && <span><i className="planter-analytics-gap-key" aria-hidden="true" /> Dashed line · No logs</span>}
         {partial && <span><i className="planter-analytics-partial-key" aria-hidden="true" /> Partial week</span>}
       </div>
-      {isMeasured && peak && <p className="planter-analytics-muted text-xs md:hidden">Tap the chart for details</p>}
+      {isMeasured && peak && <p className="planter-analytics-muted text-xs tablet:hidden">Tap the chart for details</p>}
       <span id={id + '-instructions'} className="sr-only">Use the left and right arrow keys to read each period. Home and End jump to the first and last period. Escape dismisses the details.</span>
       <div role="status" className="sr-only">
         {focusIndex !== null && activeIndex === focusIndex && active &&
