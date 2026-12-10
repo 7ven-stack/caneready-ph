@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, LoaderCircle } from 'lucide-react';
-import { parseMillTicket, parseWeeklyMillReport, removeMillReportRules } from '../utils/parseMillTicket.js';
+import { parseMillTicket, parseSpreadsheetMillReport, parseWeeklyMillReport, removeMillReportRules } from '../utils/parseMillTicket.js';
 
 const reportDateFormat = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'UTC' });
+const reportRateFormat = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 async function prepareTicketImage(file, cleanTable = false) {
   const url = URL.createObjectURL(file);
@@ -23,7 +24,19 @@ async function prepareTicketImage(file, cleanTable = false) {
       removeMillReportRules(pixels.data, pixels.width, pixels.height);
       ctx.putImageData(pixels, 0, 0);
     }
-    return canvas;
+    if (!cleanTable) return canvas;
+
+    // Enlarge small text after clearing the grid and leave room around cropped tables.
+    const detailScale = Math.min(3, 2400 / Math.max(canvas.width, canvas.height));
+    const padding = 16;
+    const detail = document.createElement('canvas');
+    detail.width = Math.round(canvas.width * detailScale) + padding * 2;
+    detail.height = Math.round(canvas.height * detailScale) + padding * 2;
+    const detailContext = detail.getContext('2d');
+    detailContext.fillStyle = '#fff';
+    detailContext.fillRect(0, 0, detail.width, detail.height);
+    detailContext.drawImage(canvas, padding, padding, detail.width - padding * 2, detail.height - padding * 2);
+    return detail;
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -57,20 +70,22 @@ export default function MillTicketScanner({ onRead }) {
     setSelectedId('');
     try {
       const canvas = await prepareTicketImage(file);
-      const { createWorker } = await import('tesseract.js');
+      const { createWorker, PSM } = await import('tesseract.js');
       if (currentScan.current !== scan) return;
       scan.worker = await createWorker('eng');
       if (currentScan.current !== scan) return;
       const { data } = await scan.worker.recognize(canvas);
       if (currentScan.current !== scan) return;
-      let report = parseWeeklyMillReport(data.text);
+      let report = parseSpreadsheetMillReport(data.text) ?? parseWeeklyMillReport(data.text);
       let values = report === null ? parseMillTicket(data.text) : null;
       if (report !== null || (values.netTons === null && values.lkgTc === null)) {
         const detailedImage = await prepareTicketImage(file, true);
         if (currentScan.current !== scan) return;
+        await scan.worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+        if (currentScan.current !== scan) return;
         const { data: detailed } = await scan.worker.recognize(detailedImage);
         if (currentScan.current !== scan) return;
-        const detailedReport = parseWeeklyMillReport(detailed.text);
+        const detailedReport = parseSpreadsheetMillReport(detailed.text) ?? parseWeeklyMillReport(detailed.text);
         if (detailedReport !== null && (report === null || detailedReport.length >= report.length)) report = detailedReport;
         if (report === null) values = parseMillTicket(detailed.text);
       }
@@ -78,7 +93,7 @@ export default function MillTicketScanner({ onRead }) {
         setDeliveries(report);
         setNotice(report.length
           ? `${report.length} ${report.length === 1 ? 'delivery' : 'deliveries'} read. Choose one and check the readings before applying.`
-          : 'Weekly report detected. Try a close-up of the delivery table to read the rows.');
+          : 'Delivery table detected. Try a clearer image of the table to read the rows.');
         return;
       }
       if (values.netTons === null && values.lkgTc === null) {
@@ -100,7 +115,7 @@ export default function MillTicketScanner({ onRead }) {
 
   return (
     <div className="space-y-1.5">
-      <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(event) => {
+      <input ref={input} type="file" accept="image/*" hidden onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         void scanFile(file);
@@ -114,13 +129,14 @@ export default function MillTicketScanner({ onRead }) {
       {deliveries.length > 0 && (
         <div className="space-y-2">
           <label className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-200">
-            <span>Delivery from weekly report</span>
+            <span>Delivery from report</span>
             <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}
               className="block min-h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 text-slate-900 focus-visible:outline-emerald-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
               <option value="">Choose a delivery</option>
               {deliveries.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {reportDateFormat.format(new Date(row.date))} · Car {row.car} · Ticket {row.ticket}
+                  {reportDateFormat.format(new Date(row.date))}
+                  {row.ticket ? ` · Car ${row.car} · Ticket ${row.ticket}` : ` · ${row.netTons.toFixed(3)} MT`}
                 </option>
               ))}
             </select>
@@ -128,7 +144,7 @@ export default function MillTicketScanner({ onRead }) {
           {selected && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs tabular-nums text-slate-700 dark:text-slate-200">
-                {selected.netTons.toFixed(3)} MT · {selected.lkgTc.toFixed(2)} LKG/TC
+                {selected.netTons.toFixed(3)} MT · {reportRateFormat.format(selected.lkgTc)} LKG/TC
               </span>
               <button type="button" onClick={() => {
                 onRead(selected);

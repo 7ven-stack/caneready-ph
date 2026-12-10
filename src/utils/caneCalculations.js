@@ -829,6 +829,38 @@ export function deriveEntryFromRunningTotal({ reported, logged, remainingHa }) {
   return { newTons, newHa, newLkgTc, canDeriveLkgTc, errors };
 }
 
+export function getRunningTotalRecheckIds(harvestEntries) {
+  // Stable sorting keeps the original order for entries with matching dates and timestamps.
+  const entries = [...normalizeHarvestEntries(harvestEntries)].sort((a, b) => {
+    const dateOrder = a.date.localeCompare(b.date);
+    if (dateOrder) return dateOrder;
+    const timeA = a.recordedAt ? Date.parse(a.recordedAt) : -Infinity;
+    const timeB = b.recordedAt ? Date.parse(b.recordedAt) : -Infinity;
+    return timeA === timeB ? 0 : timeA - timeB;
+  });
+  const reasons = new Map();
+  let loggedTons = 0;
+  let loggedHa = 0;
+
+  for (const { id, source, rawReported, tonsNetCane, areaHa } of entries) {
+    loggedTons += tonsNetCane ?? 0;
+    loggedHa += areaHa ?? 0;
+    if (source !== 'inspector_total' || !rawReported) continue;
+
+    const { totalTons, totalHa } = rawReported;
+    const mismatches = [];
+    if (Number.isFinite(totalTons) && (loggedTons < totalTons - 0.0005 || loggedTons > totalTons + 0.0005)) {
+      mismatches.push(`Logged tons changed since this report: now ${Number(loggedTons.toFixed(4))} t, report said ${Number(totalTons.toFixed(4))} t.`);
+    }
+    if (Number.isFinite(totalHa) && (loggedHa < totalHa - 0.005 || loggedHa > totalHa + 0.005)) {
+      mismatches.push(`Logged area changed since this report: now ${Number(loggedHa.toFixed(3))} ha, report said ${Number(totalHa.toFixed(3))} ha.`);
+    }
+    if (mismatches.length) reasons.set(id, mismatches.join(' '));
+  }
+
+  return { ids: [...reasons.keys()], reasons };
+}
+
 function getCreditedHarvestAreaHa(areaHa, entries) {
   const loggedHa = sumLoggedHarvestAreaHa(entries);
   return Number(Math.min(areaHa || loggedHa, loggedHa).toFixed(2));

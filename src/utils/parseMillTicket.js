@@ -4,6 +4,8 @@ const YIELD_LABEL = /\b(?:[l1i]k[gs]\s*(?:\/|per|:)?\s*t[c0o]|sugar\s+yield|yiel
 const READING = /^\s*[:=|\s-]*\s*(?:\(?\s*(?:MT|ton(?:ne)?s?|[l1i]kg\s*\/\s*tc)\s*\)?\s*[:=|]*\s*)?([0-9Oil]+(?:[.,][0-9Oil]+)*)(?![\p{L}\p{N}])/iu;
 const REPORT_ROW = /^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})[^\p{L}\p{N}]+(\d{3,6})[^\p{L}\p{N}]+(\d{5,9})[^\p{L}\p{N}]+\d{1,3}(?!\d)/u;
 const REPORT_VALUE = /^[^\p{L}\p{N}+\-]*([0-9OILS]+(?:[.,][0-9OILS]+)?)(?![\p{L}\p{N}])/iu;
+const SPREADSHEET_HEADER = /\b[l1i]kg\s*\/\s*t[c0o]\b.*\bnet\s+cane\s*[^\p{L}\p{N}]*ton(?:ne)?s?\b.*\bdate\b/iu;
+const SPREADSHEET_ROW = /(?:^|[\s|])(\d+[.,]\d{1,3})[\s|]+(\d+[.,]\d{1,3})[\s|]+(\d{4}-\d{2}-\d{2})\s*\|?\s*$/;
 
 function cleanLines(text) {
   return String(text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -61,6 +63,27 @@ function readReportColumns(tail) {
   return values;
 }
 
+function isReportDate(date) {
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+export function parseSpreadsheetMillReport(text, limits = LIMITS) {
+  const lines = cleanLines(text);
+  const header = lines.findIndex((line) => SPREADSHEET_HEADER.test(line));
+  if (header === -1) return null;
+
+  return lines.slice(header + 1).flatMap((line, index) => {
+    const match = SPREADSHEET_ROW.exec(line);
+    if (!match) return [];
+    const [, rate, tons, date] = match;
+    const lkgTc = readMeasurement(rate, limits.lkgTc ?? LIMITS.lkgTc);
+    const netTons = readMeasurement(tons, limits.netTons ?? LIMITS.netTons);
+    if (lkgTc === null || netTons === null || !isReportDate(date)) return [];
+    return [{ id: `row:${index}`, date, netTons, lkgTc }];
+  });
+}
+
 // Null identifies a single ticket. An empty array identifies a report with no reliable rows.
 export function parseWeeklyMillReport(text, limits = LIMITS) {
   const lines = cleanLines(text);
@@ -74,8 +97,7 @@ export function parseWeeklyMillReport(text, limits = LIMITS) {
     hasDeliveryTable = true;
     const [, month, day, year, car, ticket] = match;
     const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
-    const parsedDate = new Date(date);
-    if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) continue;
+    if (!isReportDate(date)) continue;
     const values = readReportColumns(line.slice(match[0].length));
     if (!values) continue;
     const [netTons, sugar, lkgTc] = values;

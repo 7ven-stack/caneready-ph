@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   X,
   Calendar,
   MapPin,
   CheckCircle2,
+  FileText,
   Layers,
   Pencil,
   Save,
@@ -33,6 +35,7 @@ import {
   getHarvestTracker,
   summarizeLoggedHarvest,
   deriveEntryFromRunningTotal,
+  getRunningTotalRecheckIds,
 } from '../utils/caneCalculations';
 import { getStatusColors } from '../utils/statusColors.js';
 import { hasLotCuts, MILLING_DESTINATIONS } from '../services/lotService';
@@ -460,6 +463,13 @@ export default function LotInspectorDrawer({
     if (isEditingInfo && drawerBodyRef.current) drawerBodyRef.current.scrollTop = 0;
   }, [isEditingInfo, lotId]);
 
+  const rawHarvestEntries = renderedLot?.harvestEntries;
+  const entries = useMemo(
+    () => (rawHarvestEntries ? normalizeHarvestEntries(rawHarvestEntries) : []),
+    [rawHarvestEntries]
+  );
+  const recheck = useMemo(() => getRunningTotalRecheckIds(entries), [entries]);
+
   if (!renderedLot) return null;
 
   const styles = getStatusColors(renderedLot.status);
@@ -469,7 +479,6 @@ export default function LotInspectorDrawer({
   const geometryLocked = hasLotCuts(renderedLot);
   const planSummary = getHarvestPlanSummary(renderedLot);
 
-  const entries = normalizeHarvestEntries(renderedLot.harvestEntries);
   const isHistoryTab = activeTab === 'dispatch';
   const newestEntries = [...entries].reverse().sort((a, b) => b.date.localeCompare(a.date));
   const today = getHarvestDay();
@@ -1507,48 +1516,95 @@ export default function LotInspectorDrawer({
               )}
               {isHistoryTab && (newestEntries.length > 0 ? (
                 <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50/60 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-800/30">
-                  {newestEntries.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums">
-                          <span>Harvested <time dateTime={entry.date}>{formatDate(entry.date)}</time></span>
-                          <span>—</span>
-                          <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                            {entry.areaHa === null ? 'Production only' : `${entry.areaHa.toFixed(2)} ha`}
-                          </span>
-                          {hasNumber(entry.tonsNetCane) && (
-                            <span className="text-slate-600 dark:text-slate-300">
-                              · {formatNumber(entry.tonsNetCane, 3)} MT
+                  {newestEntries.map((entry) => {
+                    const isFromReportTotal = entry.source === 'inspector_total';
+                    const recheckReason = recheck.reasons.get(entry.id) || null;
+                    const reportTotalParts = [];
+                    if (isFromReportTotal) {
+                      if (hasNumber(entry.rawReported?.totalTons)) {
+                        reportTotalParts.push(`Report total ${formatNumber(entry.rawReported.totalTons, 3)} t`);
+                      }
+                      if (hasNumber(entry.tonsNetCane)) {
+                        reportTotalParts.push(
+                          `${reportTotalParts.length ? 'added' : 'Added'} ${formatNumber(entry.tonsNetCane, 3)} t`
+                        );
+                      }
+                    }
+
+                    return (
+                      <li
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900 dark:text-white tabular-nums">
+                            <span>Harvested <time dateTime={entry.date}>{formatDate(entry.date)}</time></span>
+                            <span>—</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                              {entry.areaHa === null ? 'Production only' : `${entry.areaHa.toFixed(2)} ha`}
                             </span>
+                            {hasNumber(entry.tonsNetCane) && (
+                              <span className="text-slate-600 dark:text-slate-300">
+                                · {formatNumber(entry.tonsNetCane, 3)} MT
+                              </span>
+                            )}
+                            {hasNumber(entry.lkgTc) && (
+                              <span className="text-slate-600 dark:text-slate-300">
+                                · {formatNumber(entry.lkgTc, 3)} LKG/TC
+                              </span>
+                            )}
+                          </div>
+                          {(isFromReportTotal || recheckReason) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {isFromReportTotal && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/90 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700/80 dark:text-slate-100">
+                                  <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  From report total
+                                </span>
+                              )}
+                              {recheckReason && (
+                                <span
+                                  role="status"
+                                  aria-label={`Recheck: ${recheckReason}`}
+                                  title={recheckReason}
+                                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200"
+                                >
+                                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  Recheck
+                                </span>
+                              )}
+                            </div>
                           )}
-                          {hasNumber(entry.lkgTc) && (
-                            <span className="text-slate-600 dark:text-slate-300">
-                              · {formatNumber(entry.lkgTc, 3)} LKG/TC
-                            </span>
+                          {reportTotalParts.length > 0 && (
+                            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums break-words">
+                              {reportTotalParts.join(' · ')}
+                            </p>
+                          )}
+                          {recheckReason && (
+                            <p className="mt-0.5 text-[11px] leading-snug text-amber-900 dark:text-amber-200 break-words">
+                              {recheckReason}
+                            </p>
+                          )}
+                          {entry.notes && (
+                            <p className="mt-0.5 text-[11px] text-slate-500 break-words">
+                              {entry.notes}
+                            </p>
                           )}
                         </div>
-                        {entry.notes && (
-                          <p className="mt-0.5 text-[11px] text-slate-500 break-words">
-                            {entry.notes}
-                          </p>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveHarvestCut(entry.id)}
+                            title="Delete harvest log entry"
+                            aria-label={`Delete harvest log entry from ${formatDate(entry.date)}`}
+                            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:text-slate-400 dark:hover:bg-rose-950 dark:hover:text-rose-300"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
-                      </div>
-                      {!isReadOnly && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveHarvestCut(entry.id)}
-                          title="Delete harvest log entry"
-                          aria-label={`Delete harvest log entry from ${formatDate(entry.date)}`}
-                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 dark:text-slate-400 dark:hover:bg-rose-950 dark:hover:text-rose-300"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-xs text-slate-600 dark:text-slate-300">{ongoing
