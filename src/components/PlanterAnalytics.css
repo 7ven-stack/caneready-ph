@@ -994,7 +994,7 @@ html.dark .analytics-root {
   .analytics-root { container: harvest-viewport / size; }
 }
 
-@media (width < 768px) {
+@media (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
   .planter-analytics-scroll {
     scrollbar-gutter: auto;
     padding-block-start: 0;
@@ -1145,7 +1145,7 @@ html.dark .analytics-root {
   .planter-analytics-expander { inline-size: 2.75rem; }
 }
 
-@media (width < 768px) and (prefers-reduced-motion: no-preference) {
+@media ((max-width: 767.98px) or ((max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape))) and (prefers-reduced-motion: no-preference) {
   .planter-analytics-chart-range label > span,
   .planter-analytics-show-rankings,
   .planter-analytics-kpi-info {

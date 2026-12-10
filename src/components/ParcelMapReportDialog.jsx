@@ -3,8 +3,9 @@ import {
   ArrowLeftRight, Check, ChevronDown, Download, ImagePlus, LoaderCircle,
   Map as MapIcon, Maximize2, Minimize2, Minus, PanelLeftClose, PanelLeftOpen,
   Plus, RefreshCw, RotateCcw, Search, Sparkles, X, Undo2, Redo2, MessageSquare, Share2,
-  SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2,
+  SlidersHorizontal, Images, Palette, Type, Layers, Grip, Mouse, BringToFront, Trash2, MoreHorizontal,
 } from 'lucide-react';
+import { DESKTOP_MEDIA_QUERY, matchesMediaQuery, useIsDesktopViewport, useIsPhoneViewport } from '../utils/viewport.js';
 import { DEFAULT_PLOT_APPEARANCE, getMapReportTitle, getReportTextDefaults, getUniqueReportParcels, MAP_REPORT_RESOLUTIONS, MAP_REPORT_ZOOM, prepareParcelMapReport } from '../utils/parcelMapReport.js';
 import { sumParcelAreaHa } from '../utils/caneCalculations.js';
 import { ReportMapZoomControl, ReportPreviewCanvas } from './ParcelMapReportEditing.jsx';
@@ -261,11 +262,15 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   const [thumbnails, setThumbnails] = useState([]);
   const [preview, setPreview] = useState(null);
   const [previewZoom, setPreviewZoom] = useState(1);
+  const isDesktop = useIsDesktopViewport();
+  const isPhone = useIsPhoneViewport();
   const [isFullscreen, setIsFullscreen] = useState(true);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => !matchesMediaQuery(DESKTOP_MEDIA_QUERY));
   const [panel, setPanel] = useState('settings');
   const [showComment, setShowComment] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [showHeaderMore, setShowHeaderMore] = useState(false);
+  const [showTabMore, setShowTabMore] = useState(false);
   const [copying, setCopying] = useState(false);
   const [selection, setSelection] = useState([]);
   const [selectedPlotColor, setSelectedPlotColor] = useState(null);
@@ -665,9 +670,9 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   const secondaryButton = ' border border-slate-300 bg-white text-slate-700 enabled:hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:enabled:hover:bg-slate-800';
   const primaryButton = ' bg-[#047857] text-white enabled:hover:bg-[#065f46]';
   const pill = 'rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200';
-  const iconButton = `grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:enabled:hover:bg-slate-800 dark:enabled:hover:text-slate-100 ${focusRing}`;
-  const ghostTopButton = `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:enabled:hover:bg-slate-800 dark:enabled:hover:text-slate-100 ${focusRing}`;
-  const tipBadge = 'pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-100 opacity-0 shadow-md transition-opacity duration-150 group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100 motion-reduce:transition-none dark:bg-slate-100 dark:text-slate-900';
+  const iconButton = `grid h-11 w-11 lg:h-9 lg:w-9 shrink-0 place-items-center rounded-lg text-slate-600 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:enabled:hover:bg-slate-800 dark:enabled:hover:text-slate-100 ${focusRing}`;
+  const ghostTopButton = `inline-flex h-11 min-w-11 lg:h-9 lg:min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:enabled:hover:bg-slate-800 dark:enabled:hover:text-slate-100 ${focusRing}`;
+  const tipBadge = 'pointer-events-none invisible absolute top-full z-50 mt-1.5 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-slate-100 opacity-0 shadow-md transition-opacity duration-150 [@media(hover:hover)]:group-hover/tip:visible [@media(hover:hover)]:group-hover/tip:opacity-100 [@media(hover:hover)]:group-has-[:focus-visible]/tip:visible [@media(hover:hover)]:group-has-[:focus-visible]/tip:opacity-100 motion-reduce:transition-none dark:bg-slate-100 dark:text-slate-900';
   const dimensions = MAP_REPORT_RESOLUTIONS.find((size) => size.width === (preview?.width ?? width)) ?? MAP_REPORT_RESOLUTIONS[2];
   // Fit follows the observed stage size, including fullscreen and sidebar changes.
   const aspect = dimensions.width / dimensions.height;
@@ -804,7 +809,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
   const SidebarIcon = isSidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
   const sidebarLabel = isSidebarCollapsed ? 'Show report settings' : 'Hide report settings to focus the canvas';
   const selectedPlotStyle = { ...plotAppearance, ...plotStyles[plotSelection.at(-1)] };
-  const plotToolButton = `grid h-8 w-7 place-items-center rounded enabled:hover:bg-slate-700 disabled:opacity-35 ${focusRing}`;
+  const plotToolButton = `grid h-11 w-11 lg:h-8 lg:w-7 place-items-center rounded enabled:hover:bg-slate-700 disabled:opacity-35 ${focusRing}`;
   const selectedResolution = MAP_REPORT_RESOLUTIONS.find((size) => size.width === width) ?? dimensions;
   const printWidthIn = (selectedResolution.width / dpi).toFixed(1);
   const printHeightIn = (selectedResolution.height / dpi).toFixed(1);
@@ -859,6 +864,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
 
   function openPanel(id) {
     setPanel(id);
+    setShowTabMore(false);
     if (isSidebarCollapsed) setIsSidebarCollapsed(false);
     settingsRef.current?.scrollTo(0, 0);
   }
@@ -913,6 +919,12 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
         if (showCloseConfirm) {
           event.preventDefault();
           setShowCloseConfirm(false);
+        } else if (showHeaderMore) {
+          event.preventDefault();
+          setShowHeaderMore(false);
+        } else if (showTabMore) {
+          event.preventDefault();
+          setShowTabMore(false);
         } else if (showShare) {
           event.preventDefault();
           closeShare();
@@ -959,16 +971,16 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
         : 'm-auto h-[min(43rem,calc(100dvh_-_max(1rem,env(safe-area-inset-top)_+_env(safe-area-inset-bottom))))] w-[calc(100%_-_1rem)] max-w-[68rem] rounded-2xl border border-slate-200 sm:h-[min(43rem,calc(100dvh_-_2rem))] sm:w-[calc(100%_-_2rem)] dark:border-slate-700'}`}
     >
       <div className="flex h-full min-h-0 flex-col">
-        <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-slate-200/90 bg-slate-50/95 px-3 py-2 sm:px-4 dark:border-slate-800 dark:bg-slate-900/95">
+        <header className={`relative z-30 flex shrink-0 items-center justify-between border-b border-slate-200/90 bg-slate-50/95 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] dark:border-slate-800 dark:bg-slate-900/95 ${isDesktop ? 'flex-wrap gap-x-3 gap-y-1.5 sm:px-4' : 'flex-nowrap gap-1.5'}`}>
           {/* Left: Sidebar toggle, report identity, status chip, Undo/Redo */}
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:gap-2">
             <span className="group/tip relative inline-flex shrink-0">
               <button
                 type="button"
                 aria-label={sidebarLabel}
                 title={sidebarLabel}
                 aria-expanded={!isSidebarCollapsed}
-                onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                onClick={() => { setShowHeaderMore(false); setIsSidebarCollapsed(!isSidebarCollapsed); }}
                 className={iconButton}
               >
                 <SidebarIcon className="h-4 w-4" aria-hidden="true" />
@@ -976,7 +988,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
               <span role="tooltip" className={`${tipBadge} left-0`}>{sidebarLabel}</span>
             </span>
 
-            <div className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#047857] text-emerald-50 sm:grid">
+            <div className="hidden h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#047857] text-emerald-50 lg:grid">
               <MapIcon className="h-4 w-4" aria-hidden="true" />
             </div>
 
@@ -989,16 +1001,18 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                 Plotted area report{' '}
                 <span className="font-medium text-slate-500 dark:text-slate-400">/ {displayReportTitle}</span>
               </h2>
-              <span
-                role="status"
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight ${draftChipState.tone}`}
-              >
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${draftChipState.dot}`} />
-                <span className="truncate max-w-[11rem]">{draftChipState.label}</span>
-              </span>
+              {isDesktop && (
+                <span
+                  role="status"
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium leading-tight ${draftChipState.tone}`}
+                >
+                  <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${draftChipState.dot}`} />
+                  <span className="truncate max-w-[11rem]">{draftChipState.label}</span>
+                </span>
+              )}
             </div>
 
-            <div className="ml-1 flex shrink-0 items-center gap-0.5 border-l border-slate-200 pl-2 dark:border-slate-800" role="group" aria-label="History">
+            <div className="flex shrink-0 items-center gap-0.5 border-l border-slate-200 pl-1.5 lg:ml-1 lg:pl-2 dark:border-slate-800" role="group" aria-label="History">
               <span className="group/tip relative inline-flex">
                 <button
                   type="button"
@@ -1032,7 +1046,8 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
             </div>
           </div>
 
-          {/* Center: Grid snapping & Zoom (- Fit screen + with zoom %) */}
+          {/* Center: Grid snapping & Zoom (- Fit screen + with zoom %) — inline on desktop only */}
+          {isDesktop && (
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
@@ -1072,7 +1087,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-slate-700 transition-colors enabled:hover:bg-slate-200/70 disabled:opacity-40 dark:text-slate-200 dark:enabled:hover:bg-slate-700 ${focusRing}`}
               >
                 <span>Fit screen</span>
-                <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300">
                   {Math.round(previewZoom * 100)}%
                 </span>
               </button>
@@ -1112,61 +1127,77 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
               <span>Fit to plots</span>
             </button>
           </div>
+          )}
 
-          {/* Right: Quiet ghost collaboration buttons, Reset layout, Fullscreen, Close */}
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label="Draft comment"
-              title="Draft comment"
-              aria-expanded={showComment}
-              disabled={!ready}
-              onClick={() => { setShowShare(false); setShowComment(!showComment); }}
-              className={ghostTopButton}
-            >
-              <MessageSquare className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden xl:inline">Comment</span>
-            </button>
+          {/* Right: Quiet ghost collaboration buttons, Reset layout, Fullscreen, Close (or More menu on mobile/tablet) */}
+          <div className="flex shrink-0 items-center gap-0.5 lg:gap-1">
+            {isDesktop ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="Draft comment"
+                  title="Draft comment"
+                  aria-expanded={showComment}
+                  disabled={!ready}
+                  onClick={() => { setShowShare(false); setShowComment(!showComment); }}
+                  className={ghostTopButton}
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden xl:inline">Comment</span>
+                </button>
 
-            <button
-              ref={shareButtonRef}
-              type="button"
-              aria-label="Share PNG"
-              title="Share PNG"
-              aria-expanded={showShare}
-              aria-controls={showShare ? 'report-share-options' : undefined}
-              disabled={!canSave}
-              onClick={() => { setShowComment(false); setShowShare(!showShare); }}
-              className={ghostTopButton}
-            >
-              <Share2 className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden xl:inline">Share</span>
-            </button>
+                <button
+                  ref={shareButtonRef}
+                  type="button"
+                  aria-label="Share PNG"
+                  title="Share PNG"
+                  aria-expanded={showShare}
+                  aria-controls={showShare ? 'report-share-options' : undefined}
+                  disabled={!canSave}
+                  onClick={() => { setShowComment(false); setShowShare(!showShare); }}
+                  className={ghostTopButton}
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden xl:inline">Share</span>
+                </button>
 
-            <button
-              type="button"
-              aria-label="Reset layout"
-              title="Reset layout to default positions"
-              onClick={resetLayout}
-              disabled={!preview || working || saving || !!layoutDraft}
-              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 px-2.5 text-xs font-semibold text-slate-700 transition-colors enabled:hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:enabled:hover:bg-slate-800 ${focusRing}`}
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Reset layout</span>
-            </button>
+                <button
+                  type="button"
+                  aria-label="Reset layout"
+                  title="Reset layout to default positions"
+                  onClick={resetLayout}
+                  disabled={!preview || working || saving || !!layoutDraft}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 px-2.5 text-xs font-semibold text-slate-700 transition-colors enabled:hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:enabled:hover:bg-slate-800 ${focusRing}`}
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  <span>Reset layout</span>
+                </button>
 
-            <span className="group/tip relative inline-flex">
+                <span className="group/tip relative inline-flex">
+                  <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    title={fullscreenLabel}
+                    aria-label={fullscreenLabel}
+                    className={iconButton}
+                  >
+                    <FullscreenIcon className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <span role="tooltip" className={`${tipBadge} right-0`}>{fullscreenLabel}</span>
+                </span>
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={toggleFullscreen}
-                title={fullscreenLabel}
-                aria-label={fullscreenLabel}
+                aria-label="More report tools"
+                title="More report tools"
+                aria-expanded={showHeaderMore}
+                onClick={() => { setShowShare(false); setShowComment(false); setShowHeaderMore((open) => !open); }}
                 className={iconButton}
               >
-                <FullscreenIcon className="h-4 w-4" aria-hidden="true" />
+                <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
               </button>
-              <span role="tooltip" className={`${tipBadge} right-0`}>{fullscreenLabel}</span>
-            </span>
+            )}
 
             <span className="group/tip relative inline-flex">
               <button
@@ -1182,6 +1213,138 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
               <span role="tooltip" className={`${tipBadge} right-0`}>Close (Esc)</span>
             </span>
           </div>
+
+          {!isDesktop && showHeaderMore && (
+            <div
+              role="group"
+              aria-label="More report tools"
+              className="absolute right-3 top-full z-40 mt-1 flex max-h-[min(68dvh,26rem)] w-72 max-w-[calc(100%_-_1.5rem)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  role="status"
+                  className={`inline-flex min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium leading-tight ${draftChipState.tone}`}
+                >
+                  <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${draftChipState.dot}`} />
+                  <span className="truncate">{draftChipState.label}</span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close more tools"
+                  onClick={() => setShowHeaderMore(false)}
+                  className={iconButton}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={snapping}
+                disabled={!ready}
+                onClick={() => update({ snapping: !snapping })}
+                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-slate-200/90 bg-slate-100/70 px-3 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 ${focusRing}`}
+              >
+                <span>Grid snapping</span>
+                <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition-colors ${snapping ? 'bg-[#047857]' : 'bg-slate-400 dark:bg-slate-600'}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-slate-50 transition-all ${snapping ? 'right-0.5' : 'left-0.5'}`} />
+                </span>
+              </button>
+
+              <div role="group" aria-label="Preview zoom" className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1 rounded-lg border border-slate-200/90 bg-slate-100/70 p-1 dark:border-slate-700 dark:bg-slate-800/70">
+                <button
+                  type="button"
+                  aria-label="Zoom out (−)"
+                  disabled={!preview || previewZoom <= 0.5}
+                  onClick={() => zoomBy(-0.15)}
+                  className={`grid h-11 w-11 place-items-center rounded-md text-slate-700 disabled:opacity-40 dark:text-slate-200 ${focusRing}`}
+                >
+                  <Minus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Fit screen (0), current zoom ${Math.round(previewZoom * 100)}%`}
+                  disabled={!preview}
+                  onClick={() => { fitPreview(); setShowHeaderMore(false); }}
+                  className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:text-slate-200 ${focusRing}`}
+                >
+                  <span>Fit screen</span>
+                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                    {Math.round(previewZoom * 100)}%
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom in (+)"
+                  disabled={!preview || previewZoom >= 2.5}
+                  onClick={() => zoomBy(0.15)}
+                  className={`grid h-11 w-11 place-items-center rounded-md text-slate-700 disabled:opacity-40 dark:text-slate-200 ${focusRing}`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={!preview || working || saving || !!layoutDraft}
+                onClick={() => {
+                  update((current) => ({
+                    mapScale: 1,
+                    transforms: Object.fromEntries(
+                      Object.entries(current.transforms).filter(([id]) => !id.startsWith('plot:'))
+                    ),
+                  }));
+                  fitPreview();
+                  setShowHeaderMore(false);
+                }}
+                className={`flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-200/90 bg-slate-100/70 px-3 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 ${focusRing}`}
+              >
+                <Maximize2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Fit map to plots</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={!ready}
+                  onClick={() => { setShowHeaderMore(false); setShowShare(false); setShowComment(true); }}
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-100/70 px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 ${focusRing}`}
+                >
+                  <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Comment</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canSave}
+                  onClick={() => { setShowHeaderMore(false); setShowComment(false); setShowShare(true); }}
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-100/70 px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 ${focusRing}`}
+                >
+                  <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => { resetLayout(); setShowHeaderMore(false); }}
+                disabled={!preview || working || saving || !!layoutDraft}
+                className={`flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-200/90 px-3 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 ${focusRing}`}
+              >
+                <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Reset layout</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { toggleFullscreen(); setShowHeaderMore(false); }}
+                className={`flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-200/90 px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200 ${focusRing}`}
+              >
+                <FullscreenIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{fullscreenLabel}</span>
+              </button>
+            </div>
+          )}
 
           {showShare && <div id="report-share-options" role="group" aria-label="Share PNG"
             onBlur={(event) => {
@@ -1199,72 +1362,149 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
           </div>}
           {showComment && <div className="absolute right-3 top-full z-40 mt-1 w-72 max-w-[calc(100%_-_1.5rem)] rounded-xl border border-slate-200 bg-slate-50 p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <label className="block space-y-2 text-xs font-semibold">Draft comment
-              <textarea autoFocus rows={3} value={comment} onChange={(event) => update({ comment: event.target.value }, 'comment')} className="block w-full rounded-md border border-slate-300 bg-transparent p-2 text-sm dark:border-slate-700" />
+              <textarea autoFocus rows={3} value={comment} onChange={(event) => update({ comment: event.target.value }, 'comment')} className="block w-full rounded-md border border-slate-300 bg-transparent p-2 text-base lg:text-sm dark:border-slate-700" />
             </label>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Saved on this device.</p>
           </div>}
         </header>
 
-        <div className={`relative grid min-h-0 flex-1 grid-cols-1 grid-rows-1 ${isSidebarCollapsed ? '' : 'lg:grid-cols-[21rem_minmax(0,1fr)]'}`}>
+        <div className={`relative grid min-h-0 flex-1 grid-cols-1 grid-rows-1 ${isDesktop && !isSidebarCollapsed ? 'lg:grid-cols-[21rem_minmax(0,1fr)]' : ''}`}>
           <aside
             hidden={isSidebarCollapsed}
-            className="min-h-0 min-w-0 border-slate-200 bg-slate-50/95 transition-transform duration-150 motion-reduce:transition-none max-lg:fixed max-lg:inset-x-0 max-lg:bottom-[3.75rem] max-lg:z-30 max-lg:flex max-lg:max-h-[48dvh] max-lg:flex-col max-lg:rounded-t-2xl max-lg:border-t max-lg:shadow-2xl lg:border-r lg:bg-slate-50/60 dark:border-slate-800 dark:bg-slate-900/95 dark:lg:bg-slate-900/60"
+            className={`min-h-0 min-w-0 border-slate-200 bg-slate-50/95 transition-transform duration-150 motion-reduce:transition-none dark:border-slate-800 dark:bg-slate-900/95 ${
+              isDesktop
+                ? 'border-r bg-slate-50/60 dark:bg-slate-900/60'
+                : 'absolute inset-x-0 bottom-0 z-30 flex max-h-[min(62%,26rem)] [@media(max-height:500px)]:max-h-[78%] flex-col rounded-t-2xl border-t shadow-2xl pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]'
+            }`}
           >
-            {/* Mobile / Tablet Bottom-Sheet Handle & Collapse Bar (<1024px) */}
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-3 py-1.5 lg:hidden dark:border-slate-800">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                Report tools · {editorTabs.find(([id]) => id === panel)?.[1]}
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsSidebarCollapsed(true)}
-                aria-label="Collapse tools drawer"
-                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 ${focusRing}`}
-              >
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Hide</span>
-              </button>
-            </div>
-            <div className="flex h-full min-h-0 flex-col lg:flex-row">
-              {/* Left Rail (horizontal tab strip on <1024px bottom sheet, vertical rail on >=1024px) */}
-              <nav aria-label="Report editor panels" className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-200 bg-slate-100/70 p-1.5 lg:w-16 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-b-0 lg:border-r dark:border-slate-800 dark:bg-slate-950/80">
-                {editorTabs.map(([id, label, Icon]) => {
-                  const isActive = panel === id;
-                  return (
+            {/* Mobile / Tablet Bottom-Sheet Handle & Collapse Bar (<1024px or landscape phone) */}
+            {!isDesktop && (
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-3 py-1 dark:border-slate-800">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Report tools · {editorTabs.find(([id]) => id === panel)?.[1]}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setShowTabMore(false); setIsSidebarCollapsed(true); }}
+                  aria-label="Collapse tools drawer"
+                  className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md px-3 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 ${focusRing}`}
+                >
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                  <span>Hide</span>
+                </button>
+              </div>
+            )}
+            <div className={`flex h-full min-h-0 ${isDesktop ? 'flex-row' : 'flex-col'}`}>
+              {/* Non-scrolling Tab Bar: 4+More grid on phone, 6-col grid on tablet, vertical rail on desktop */}
+              <div className={isDesktop ? 'flex shrink-0' : 'relative shrink-0'}>
+                <nav
+                  aria-label="Report editor panels"
+                  className={
+                    isDesktop
+                      ? 'flex w-[4.5rem] shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto border-r border-slate-200 bg-slate-100/70 p-1.5 dark:border-slate-800 dark:bg-slate-950/80'
+                      : `grid shrink-0 gap-1 border-b border-slate-200 bg-slate-100/70 p-1.5 dark:border-slate-800 dark:bg-slate-950/80 ${isPhone ? 'grid-cols-5' : 'grid-cols-6'}`
+                  }
+                >
+                  {(isDesktop || !isPhone
+                    ? editorTabs
+                    : editorTabs.filter(([id]) => ['settings', 'photos', 'styling', 'layers'].includes(id))
+                  ).map(([id, label, Icon]) => {
+                    const isActive = panel === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => openPanel(id)}
+                        onDragOver={id === 'photos' ? (event) => allowDrivePhotoDrop(event, 'photos-tab') : undefined}
+                        onDragLeave={id === 'photos' ? leaveDriveDropTarget : undefined}
+                        onDrop={id === 'photos' ? handleDrivePhotoDrop : undefined}
+                        className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-xs font-semibold leading-tight transition-colors duration-150 motion-reduce:transition-none lg:min-h-12 lg:w-full ${
+                          isActive
+                            ? 'bg-emerald-50/90 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
+                            : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                        } ${driveDropTarget === 'photos-tab' && id === 'photos' ? 'ring-2 ring-inset ring-emerald-500' : ''} ${focusRing}`}
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#047857] lg:bottom-2 lg:left-0 lg:right-auto lg:top-2 lg:h-auto lg:w-1 lg:rounded-r-full lg:rounded-tl-none dark:bg-emerald-400"
+                          />
+                        )}
+                        <span
+                          className={`grid h-6 w-8 place-items-center rounded-md transition-colors duration-150 motion-reduce:transition-none ${
+                            isActive
+                              ? 'bg-[#047857] text-emerald-50 shadow-2xs dark:bg-emerald-500 dark:text-slate-950'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="truncate max-w-full">{label}</span>
+                      </button>
+                    );
+                  })}
+                  {!isDesktop && isPhone && (
                     <button
-                      key={id}
                       type="button"
-                      aria-pressed={isActive}
-                      onClick={() => openPanel(id)}
-                      onDragOver={id === 'photos' ? (event) => allowDrivePhotoDrop(event, 'photos-tab') : undefined}
-                      onDragLeave={id === 'photos' ? leaveDriveDropTarget : undefined}
-                      onDrop={id === 'photos' ? handleDrivePhotoDrop : undefined}
-                      className={`relative flex min-h-11 min-w-14 flex-1 shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-semibold leading-tight transition-colors duration-150 motion-reduce:transition-none lg:min-h-12 lg:w-full lg:flex-none ${
-                        isActive
+                      aria-expanded={showTabMore}
+                      aria-label="More report panels"
+                      onClick={() => setShowTabMore((open) => !open)}
+                      className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-xs font-semibold leading-tight transition-colors duration-150 motion-reduce:transition-none ${
+                        showTabMore || panel === 'drive' || panel === 'text'
                           ? 'bg-emerald-50/90 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
                           : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                      } ${driveDropTarget === 'photos-tab' && id === 'photos' ? 'ring-2 ring-inset ring-emerald-500' : ''} ${focusRing}`}
+                      } ${focusRing}`}
                     >
-                      {isActive && (
+                      {(panel === 'drive' || panel === 'text') && (
                         <span
                           aria-hidden="true"
-                          className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#047857] lg:bottom-2 lg:left-0 lg:right-auto lg:top-2 lg:h-auto lg:w-1 lg:rounded-r-full lg:rounded-tl-none dark:bg-emerald-400"
+                          className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#047857] dark:bg-emerald-400"
                         />
                       )}
                       <span
                         className={`grid h-6 w-8 place-items-center rounded-md transition-colors duration-150 motion-reduce:transition-none ${
-                          isActive
+                          showTabMore || panel === 'drive' || panel === 'text'
                             ? 'bg-[#047857] text-emerald-50 shadow-2xs dark:bg-emerald-500 dark:text-slate-950'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                       </span>
-                      <span>{label}</span>
+                      <span className="truncate max-w-full">More</span>
                     </button>
-                  );
-                })}
-              </nav>
+                  )}
+                </nav>
+                {!isDesktop && isPhone && showTabMore && (
+                  <div
+                    role="group"
+                    aria-label="More report panels"
+                    className="grid grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 px-2 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    {editorTabs
+                      .filter(([id]) => id === 'drive' || id === 'text')
+                      .map(([id, label, Icon]) => {
+                        const isActive = panel === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => openPanel(id)}
+                            className={`flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                              isActive
+                                ? 'border-[#047857] bg-emerald-50/90 text-emerald-900 dark:border-emerald-500 dark:bg-emerald-950/70 dark:text-emerald-200'
+                                : 'border-slate-200 bg-slate-100/70 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200'
+                            } ${focusRing}`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
 
               {/* Focused Panel Content */}
               <section
@@ -1296,7 +1536,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         <span id="report-res-heading" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                           Resolution
                         </span>
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">16:11.3 aspect</span>
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">16:11.3 aspect</span>
                       </div>
                       <div role="radiogroup" aria-labelledby="report-res-heading" className="grid grid-cols-2 gap-1.5">
                         {resolutionOptions.map((option) => {
@@ -1315,7 +1555,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               } ${focusRing}`}
                             >
                               <span className="text-xs font-bold">{option.quality}</span>
-                              <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{option.label}</span>
+                              <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{option.label}</span>
                             </button>
                           );
                         })}
@@ -1340,7 +1580,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               role="radio"
                               aria-checked={active}
                               onClick={() => update({ dpi: option.value })}
-                              className={`min-h-8 rounded-md px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                              className={`min-h-11 lg:min-h-8 rounded-md px-1.5 text-xs font-semibold tabular-nums transition-colors ${
                                 active
                                   ? 'bg-[#047857] text-emerald-50 shadow-2xs dark:bg-emerald-600'
                                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100'
@@ -1359,16 +1599,16 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                       className="rounded-xl border border-slate-200/90 bg-slate-100/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/60"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Output specification
                         </p>
                         {working ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
                             <LoaderCircle className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                             <span>Rendering {selectedResolution.width}px…</span>
                           </span>
                         ) : previewReady ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#047857] dark:text-emerald-400">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#047857] dark:text-emerald-400">
                             <Check className="h-3 w-3" aria-hidden="true" />
                             <span>Applied</span>
                           </span>
@@ -1463,7 +1703,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                             ? 'Click or drop field photos here'
                             : `Add more photos (${4 - photos.length} remaining)`}
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           PNG, JPG, or WebP · Up to 4 corner photos
                         </span>
                       </button>
@@ -1476,7 +1716,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                             type="button"
                             disabled={working || saving}
                             onClick={() => pickPhotos(false)}
-                            className={`rounded-md px-2 py-1 text-xs font-semibold text-emerald-800 enabled:hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-300 dark:enabled:hover:bg-emerald-950/50 ${focusRing}`}
+                            className={`inline-flex min-h-11 lg:min-h-0 items-center rounded-md px-2 py-1 text-xs font-semibold text-emerald-800 enabled:hover:bg-emerald-50 disabled:opacity-50 dark:text-emerald-300 dark:enabled:hover:bg-emerald-950/50 ${focusRing}`}
                           >
                             Replace all
                           </button>
@@ -1496,7 +1736,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               setSwapSource(null);
                               setError('');
                             }}
-                            className={`rounded-md px-2 py-1 text-xs font-medium text-rose-700 enabled:hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:enabled:hover:bg-rose-950/50 ${focusRing}`}
+                            className={`inline-flex min-h-11 lg:min-h-0 items-center rounded-md px-2 py-1 text-xs font-medium text-rose-700 enabled:hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:enabled:hover:bg-rose-950/50 ${focusRing}`}
                           >
                             Clear all
                           </button>
@@ -1546,7 +1786,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                 }`}
                               >
                                 <img src={url} alt={name} title={name} draggable={false} className="h-full w-full object-cover" />
-                                <div className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[11px] font-bold text-slate-100 shadow-xs">
+                                <div className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-xs font-bold text-slate-100 shadow-xs">
                                   <Grip className="h-3 w-3 text-slate-300" aria-hidden="true" />
                                   <span>{photoCorners[slot]}</span>
                                 </div>
@@ -1564,7 +1804,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                         swapPhotos(photos, swapSource, index);
                                       }
                                     }}
-                                    className={`absolute bottom-1.5 left-1.5 inline-flex h-7 items-center gap-1 rounded-md bg-slate-900/85 px-1.5 text-[11px] font-semibold text-slate-100 hover:bg-slate-900 disabled:opacity-50 ${focusRing}`}
+                                    className={`absolute bottom-1.5 left-1.5 inline-flex h-11 lg:h-7 items-center gap-1 rounded-md bg-slate-900/85 px-2.5 lg:px-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-900 disabled:opacity-50 ${focusRing}`}
                                   >
                                     <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
                                     <span>Swap</span>
@@ -1576,7 +1816,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                   aria-label={`Remove ${name}`}
                                   title={`Remove ${name}`}
                                   onClick={() => removePhoto(index)}
-                                  className={`absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md bg-slate-900/85 text-slate-100 transition-colors enabled:hover:bg-rose-600 disabled:opacity-50 ${focusRing}`}
+                                  className={`absolute right-1.5 top-1.5 grid h-11 w-11 lg:h-7 lg:w-7 place-items-center rounded-md bg-slate-900/85 text-slate-100 transition-colors enabled:hover:bg-rose-600 disabled:opacity-50 ${focusRing}`}
                                 >
                                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
@@ -1603,7 +1843,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-700 dark:text-slate-300">Live preview</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">Satellite contrast</span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">Satellite contrast</span>
                       </div>
                       <div className="relative flex h-24 items-center justify-center overflow-hidden rounded-xl border border-slate-300/80 bg-gradient-to-br from-emerald-950 via-slate-900 to-emerald-900 p-3 shadow-inner dark:border-slate-700">
                         <svg viewBox="0 0 180 72" className="h-full w-full max-w-[180px] overflow-visible" aria-label="Sample parcel style preview">
@@ -1616,7 +1856,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                             strokeLinejoin="round"
                           />
                         </svg>
-                        <span className="absolute bottom-1.5 right-2 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-200">
+                        <span className="absolute bottom-1.5 right-2 rounded bg-slate-950/75 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-200">
                           {Math.round((plotAppearance.fillOpacity ?? 0.55) * 100)}% fill · {plotAppearance.outlineWidth ?? 4}px border
                         </span>
                       </div>
@@ -1636,7 +1876,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               color: plotAppearance.fillColor ?? '#f43f5e',
                             })
                           }
-                          className={`text-[11px] font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
+                          className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 text-xs font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
                         >
                           Custom hex…
                         </button>
@@ -1650,7 +1890,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               type="button"
                               aria-pressed={active}
                               onClick={() => update({ plotAppearance: { ...plotAppearance, fillColor: swatch.value } })}
-                              className={`flex min-h-9 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                              className={`flex min-h-11 lg:min-h-9 items-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors ${
                                 active
                                   ? 'border-[#047857] bg-emerald-50/90 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-100'
                                   : 'border-slate-200 bg-slate-100/70 text-slate-700 hover:bg-slate-200/60 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200'
@@ -1692,7 +1932,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         onChange={(event) =>
                           update({ plotAppearance: { ...plotAppearance, fillOpacity: Number(event.target.value) } })
                         }
-                        className="h-2 w-full cursor-pointer accent-[#047857]"
+                        className="h-11 lg:h-2 w-full cursor-pointer accent-[#047857]"
                       />
                     </div>
 
@@ -1710,7 +1950,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               color: plotAppearance.outlineColor ?? '#f8fafc',
                             })
                           }
-                          className={`text-[11px] font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
+                          className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 text-xs font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
                         >
                           Custom hex…
                         </button>
@@ -1724,7 +1964,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                               type="button"
                               aria-pressed={active}
                               onClick={() => update({ plotAppearance: { ...plotAppearance, outlineColor: swatch.value } })}
-                              className={`flex min-h-9 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                              className={`flex min-h-11 lg:min-h-9 items-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors ${
                                 active
                                   ? 'border-[#047857] bg-emerald-50/90 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-100'
                                   : 'border-slate-200 bg-slate-100/70 text-slate-700 hover:bg-slate-200/60 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200'
@@ -1766,28 +2006,28 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         onChange={(event) =>
                           update({ plotAppearance: { ...plotAppearance, outlineWidth: Number(event.target.value) } })
                         }
-                        className="h-2 w-full cursor-pointer accent-[#047857]"
+                        className="h-11 lg:h-2 w-full cursor-pointer accent-[#047857]"
                       />
                     </div>
 
                     {/* Clearly labeled "Custom plot colors" legend note */}
                     <div className="space-y-1.5 rounded-xl border border-slate-200/90 bg-slate-100/70 p-3 dark:border-slate-800 dark:bg-slate-800/60">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Map legend note
                         </span>
                         {(plotAppearance.fillColor || plotAppearance.outlineColor || hasCustomPlotStyles) && (
                           <button
                             type="button"
                             onClick={() => update({ plotAppearance: DEFAULT_PLOT_APPEARANCE, plotStyles: {} })}
-                            className={`text-[11px] font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
+                            className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 text-xs font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
                           >
                             Reset to status
                           </button>
                         )}
                       </div>
                       <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{legendColorModeNote}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
                         When both fill and outline use custom colors, the legend displays &ldquo;Custom plot colors&rdquo; instead of harvest status.
                       </p>
                     </div>
@@ -1804,7 +2044,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           <button
                             type="button"
                             onClick={() => update({ dirtyTextFields: {} })}
-                            className={`text-xs font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
+                            className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 text-xs font-semibold text-[#047857] hover:underline dark:text-emerald-400 ${focusRing}`}
                           >
                             Reset defaults
                           </button>
@@ -1822,7 +2062,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="text"
                           value={reportCustomText.kicker}
                           onChange={(event) => editReportText('kicker', event.target.value)}
-                          className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                          className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-base lg:text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                         />
                       </label>
 
@@ -1832,7 +2072,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="text"
                           value={reportCustomText.title}
                           onChange={(event) => editReportText('title', event.target.value)}
-                          className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                          className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-base lg:text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                         />
                       </label>
 
@@ -1842,7 +2082,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="text"
                           value={reportCustomText.subtitle}
                           onChange={(event) => editReportText('subtitle', event.target.value)}
-                          className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                          className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-base lg:text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                         />
                       </label>
                     </div>
@@ -1855,7 +2095,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                             key={index}
                             className="space-y-1.5 rounded-xl border border-slate-200/90 bg-slate-100/60 p-2.5 dark:border-slate-800 dark:bg-slate-800/50"
                           >
-                            <label className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            <label className="flex min-h-11 lg:min-h-0 items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
                               <span>Card {index + 1}</span>
                               <input
                                 type="checkbox"
@@ -1871,14 +2111,14 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                   aria-label={`Stat ${index + 1} label`}
                                   value={stat.label}
                                   onChange={(event) => editReportText(`stats.${index}.label`, event.target.value)}
-                                  className={`h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${focusRing}`}
+                                  className={`h-11 lg:h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-base lg:text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${focusRing}`}
                                 />
                                 <input
                                   type="text"
                                   aria-label={`Stat ${index + 1} value`}
                                   value={stat.value}
                                   onChange={(event) => editReportText(`stats.${index}.value`, event.target.value)}
-                                  className={`h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${focusRing}`}
+                                  className={`h-11 lg:h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-base lg:text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${focusRing}`}
                                 />
                               </div>
                             )}
@@ -1894,7 +2134,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="text"
                           value={reportCustomText.legendTitle}
                           onChange={(event) => editReportText('legendTitle', event.target.value)}
-                          className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                          className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-base lg:text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                         />
                       </label>
                       <label className="block space-y-1">
@@ -1903,7 +2143,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="text"
                           value={reportCustomText.legendSubtitle}
                           onChange={(event) => editReportText('legendSubtitle', event.target.value)}
-                          className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                          className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 px-2.5 text-base lg:text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                         />
                       </label>
                     </div>
@@ -1937,7 +2177,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           type="button"
                           disabled={working || saving || selectedParcels.length === parcels.length}
                           onClick={() => update({ excludedPlots: new Set() })}
-                          className={`font-semibold text-[#047857] enabled:hover:underline disabled:opacity-40 dark:text-emerald-400 ${focusRing}`}
+                          className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 font-semibold text-[#047857] enabled:hover:underline disabled:opacity-40 dark:text-emerald-400 ${focusRing}`}
                         >
                           Select all
                         </button>
@@ -1951,7 +2191,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                             update({ excludedPlots: nextExcluded });
                             setSelection([]);
                           }}
-                          className={`font-semibold text-slate-600 enabled:hover:underline disabled:opacity-40 dark:text-slate-300 ${focusRing}`}
+                          className={`inline-flex min-h-11 lg:min-h-0 items-center px-2 lg:px-0 font-semibold text-slate-600 enabled:hover:underline disabled:opacity-40 dark:text-slate-300 ${focusRing}`}
                         >
                           Clear
                         </button>
@@ -1967,14 +2207,14 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         onChange={(event) => setPlotSearch(event.target.value)}
                         placeholder="Search planter, hacienda, lot ID…"
                         aria-label="Search plots"
-                        className={`h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
+                        className={`h-11 lg:h-9 w-full rounded-lg border border-slate-200 bg-slate-100/70 pl-8 pr-11 lg:pr-7 text-base lg:text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${focusRing}`}
                       />
                       {plotSearch && (
                         <button
                           type="button"
                           aria-label="Clear plot search"
                           onClick={() => setPlotSearch('')}
-                          className="absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          className="absolute right-0 lg:right-1.5 top-1/2 grid h-11 w-11 lg:h-6 lg:w-6 -translate-y-1/2 place-items-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1996,14 +2236,16 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                           const swatchOutline = customStyle?.outlineColor ?? plotAppearance.outlineColor ?? '#f8fafc';
                           return (
                             <li key={lot.id} className="flex items-center gap-1.5 px-2 py-1.5">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                aria-label={`Include ${lot.planter || lot.id}`}
-                                disabled={working || saving}
-                                onChange={() => togglePlot(index, lotId)}
-                                className={`h-4 w-4 shrink-0 cursor-pointer accent-[#047857] ${focusRing}`}
-                              />
+                              <label className="grid h-11 w-11 lg:h-6 lg:w-6 shrink-0 cursor-pointer place-items-center">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  aria-label={`Include ${lot.planter || lot.id}`}
+                                  disabled={working || saving}
+                                  onChange={() => togglePlot(index, lotId)}
+                                  className={`h-4 w-4 shrink-0 cursor-pointer accent-[#047857] ${focusRing}`}
+                                />
+                              </label>
 
                               <button
                                 type="button"
@@ -2018,7 +2260,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                     color: swatchFill,
                                   })
                                 }
-                                className={`grid h-6 w-6 shrink-0 place-items-center rounded-md border border-slate-300/80 disabled:opacity-40 dark:border-slate-700 ${focusRing}`}
+                                className={`grid h-11 w-11 lg:h-6 lg:w-6 shrink-0 place-items-center rounded-md border border-slate-300/80 disabled:opacity-40 dark:border-slate-700 ${focusRing}`}
                               >
                                 <span
                                   aria-hidden="true"
@@ -2034,12 +2276,12 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                 type="button"
                                 onClick={() => togglePlot(index)}
                                 disabled={working || saving}
-                                className="min-w-0 flex-1 text-left"
+                                className="min-h-11 lg:min-h-0 min-w-0 flex-1 py-1 text-left"
                               >
                                 <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
                                   {lot.planter || lot.id}
                                 </p>
-                                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                                   {[lot.hacienda, `${areaFormat.format(Number(lot.areaHa) || 0)} ha`].filter(Boolean).join(' · ')}
                                 </p>
                               </button>
@@ -2060,7 +2302,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                                         : [id]
                                     );
                                   }}
-                                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-200/70 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-300 ${focusRing}`}
+                                  className={`grid h-11 w-11 lg:h-7 lg:w-7 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-slate-200/70 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-300 ${focusRing}`}
                                 >
                                   <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
@@ -2081,14 +2323,14 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--harvest-divider)] bg-[var(--harvest-surface)] px-3 py-2 text-xs text-[var(--harvest-ink)]">
                 <p role={driveImport.retry ? 'alert' : 'status'}>{driveImport.message}</p>
                 {driveImport.retry && (
-                  <button type="button" className={`min-h-9 rounded-md px-2 font-semibold ${focusRing}`}
+                  <button type="button" className={`min-h-11 lg:min-h-9 rounded-md px-3 lg:px-2 font-semibold ${focusRing}`}
                     disabled={!ready || working || saving}
                     onClick={() => void addDrivePhoto(driveImport.retry.reference, driveImport.retry.slot)}>Retry</button>
                 )}
               </div>
             )}
             {preview && !isCanvasHintDismissed && (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-xs text-slate-600 [@media(hover:none)]:hidden [@media(max-height:500px)]:hidden dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300">
                 <p className="inline-flex min-w-0 items-center gap-1.5">
                   <Mouse className="h-3.5 w-3.5 shrink-0 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
                   <span className="truncate">
@@ -2100,7 +2342,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                   aria-label="Dismiss canvas hint"
                   title="Dismiss hint"
                   onClick={() => setIsCanvasHintDismissed(true)}
-                  className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 ${focusRing}`}
+                  className={`grid h-11 w-11 lg:h-6 lg:w-6 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 ${focusRing}`}
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -2111,7 +2353,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                 <div
                   role="status"
                   aria-live="polite"
-                  className="pointer-events-none absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-slate-700 shadow-xs backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200"
+                  className="pointer-events-none absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-700 shadow-xs backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200"
                 >
                   {isMapZoomDirty ? (
                     previewError ? (
@@ -2163,7 +2405,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                         <button
                           type="button"
                           onClick={() => openPanel('layers')}
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100/80 px-3 text-xs font-semibold text-slate-700 transition-colors duration-150 hover:bg-slate-200/70 motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 ${focusRing}`}
+                          className={`inline-flex h-11 lg:h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100/80 px-3 text-xs font-semibold text-slate-700 transition-colors duration-150 hover:bg-slate-200/70 motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 ${focusRing}`}
                         >
                           <span>Choose plots</span>
                         </button>
@@ -2361,7 +2603,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
           </section>
         </div>
 
-        <footer className="relative z-30 flex shrink-0 flex-col gap-2 border-t border-slate-200/90 bg-slate-50/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-900/95">
+        <footer className="relative z-30 flex shrink-0 flex-col gap-2 border-t border-slate-200/90 bg-slate-50/95 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pt-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex min-w-0 items-center gap-2 text-xs">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
@@ -2384,7 +2626,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                   type="button"
                   onClick={() => void generatePreview()}
                   disabled={!ready || working || saving || selectedParcels.length === 0}
-                  className={`inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200 ${focusRing}`}
+                  className={`inline-flex min-h-11 lg:min-h-7 items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-3 lg:px-2 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200 ${focusRing}`}
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   <span>Retry</span>
@@ -2403,7 +2645,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                 type="button"
                 onClick={() => void generatePreview()}
                 disabled={!ready || working || saving || selectedParcels.length === 0}
-                className={`${button}${secondaryButton} min-h-10 w-full duration-150 motion-reduce:transition-none`}
+                className={`${button}${secondaryButton} min-h-11 lg:min-h-10 w-full duration-150 motion-reduce:transition-none`}
               >
                 <GenerateIcon className={`h-4 w-4 shrink-0 ${working ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
                 <span>{generateLabel}</span>
@@ -2415,7 +2657,7 @@ export default function ParcelMapReportDialog({ report, imagery, drivePhotos, on
                 type="button"
                 disabled={!canSave}
                 onClick={() => void saveReport()}
-                className={`${button} min-h-10 w-full duration-150 motion-reduce:transition-none ${
+                className={`${button} min-h-11 lg:min-h-10 w-full duration-150 motion-reduce:transition-none ${
                   canSave
                     ? 'bg-[#047857] text-emerald-50 hover:bg-[#065f46]'
                     : 'bg-slate-200/80 text-slate-400 disabled:opacity-100 dark:bg-slate-800 dark:text-slate-500'

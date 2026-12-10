@@ -56,7 +56,7 @@
   position: relative;
   isolation: isolate;
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--auth-vh, 100dvh);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -146,7 +146,7 @@ html.dark .cr-login,
 
 .cr-topbar {
   width: 100%;
-  padding: clamp(16px, 2.5vw, 28px) clamp(18px, 3.5vw, 40px) 0;
+  padding: max(clamp(16px, 2.5vw, 28px), env(safe-area-inset-top, 0px)) max(clamp(18px, 3.5vw, 40px), env(safe-area-inset-right, 0px)) 0 max(clamp(18px, 3.5vw, 40px), env(safe-area-inset-left, 0px));
   display: flex;
   align-items: center;
 }
@@ -358,8 +358,8 @@ html.dark .cr-login,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   transform: translateY(-50%);
   color: var(--cr-icon);
@@ -479,7 +479,7 @@ html.dark .cr-login,
 .cr-footer {
   width: 100%;
   margin: 0;
-  padding: 0 16px clamp(14px, 2.2vw, 24px);
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) max(clamp(14px, 2.2vw, 24px), env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
@@ -491,7 +491,7 @@ html.dark .cr-login,
 
 .cr-status {
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--auth-vh, 100dvh);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -557,7 +557,7 @@ html.dark .cr-login,
   }
 
   .cr-topbar {
-    padding: 14px 16px 0;
+    padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
   }
 
   .cr-page-brand-mark {
@@ -596,5 +596,41 @@ html.dark .cr-login,
   .cr-form {
     gap: 14px;
     margin-top: 20px;
+  }
+}
+
+/* Keep focused inputs and the Sign in button above on-screen keyboards and in short landscape */
+@media (max-height: 520px) {
+  .cr-topbar {
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+  }
+
+  .cr-main {
+    padding: 8px 0;
+    align-items: flex-start;
+  }
+
+  .cr-card-tile,
+  .cr-hint,
+  .cr-footer {
+    display: none;
+  }
+
+  .cr-sign-in {
+    padding: 14px 18px;
+    border-radius: 20px;
+  }
+
+  .cr-title {
+    font-size: 20px;
+  }
+
+  .cr-form {
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .cr-field {
+    gap: 4px;
   }
 }

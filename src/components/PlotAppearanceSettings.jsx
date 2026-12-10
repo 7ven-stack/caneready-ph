@@ -108,9 +108,9 @@ function CustomColorDialog({ color, onDone, onCancel }) {
                 setDigits(event.target.value.trim().replace(/^#/, '').slice(0, 6));
                 setCopyStatus('');
               }}
-              className="min-h-11 min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
+              className="min-h-11 min-w-0 flex-1 bg-transparent font-mono text-base lg:text-sm outline-none"
             />
-            <button type="button" aria-label="Copy hex code" title="Copy hex code" disabled={!isValid} onClick={copyColor} className={`grid h-8 w-8 shrink-0 place-items-center rounded text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700 ${focusRing}`}>
+            <button type="button" aria-label="Copy hex code" title="Copy hex code" disabled={!isValid} onClick={copyColor} className={`grid h-11 w-11 lg:h-8 lg:w-8 shrink-0 place-items-center rounded text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-700 ${focusRing}`}>
               <Copy className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
@@ -121,8 +121,8 @@ function CustomColorDialog({ color, onDone, onCancel }) {
           <p role="status" className={copyStatus ? 'mt-1 text-xs text-slate-600 dark:text-slate-300' : 'sr-only'}>{copyStatus}</p>
         </div>
         <div className="flex justify-end gap-2">
-          <button ref={cancelRef} type="button" onClick={dismiss} className={`min-h-10 rounded-full px-3 text-sm font-semibold text-[#172c64] hover:bg-slate-100 dark:text-blue-200 dark:hover:bg-slate-800 ${focusRing}`}>Cancel</button>
-          <button ref={doneRef} type="button" onClick={apply} disabled={!isValid} className={`min-h-10 rounded-full bg-[#172c64] px-5 text-sm font-semibold text-white hover:bg-[#204382] disabled:opacity-50 ${focusRing}`}>Done</button>
+          <button ref={cancelRef} type="button" onClick={dismiss} className={`min-h-11 lg:min-h-10 rounded-full px-3 text-sm font-semibold text-[#172c64] hover:bg-slate-100 dark:text-blue-200 dark:hover:bg-slate-800 ${focusRing}`}>Cancel</button>
+          <button ref={doneRef} type="button" onClick={apply} disabled={!isValid} className={`min-h-11 lg:min-h-10 rounded-full bg-[#172c64] px-5 text-sm font-semibold text-white hover:bg-[#204382] disabled:opacity-50 ${focusRing}`}>Done</button>
         </div>
       </div>
     </dialog>
@@ -239,11 +239,11 @@ export function ColorPicker({ label, color, onSave, onCancel }) {
           max="360"
           value={hsv.h}
           onChange={(event) => setHsv((current) => ({ ...current, h: Number(event.target.value) }))}
-          className={`h-9 w-full cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)] [&::-webkit-slider-thumb]:-mt-2 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#172c64] [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)] [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#172c64] ${focusRing}`}
+          className={`h-11 lg:h-9 w-full cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)] [&::-webkit-slider-thumb]:-mt-2 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#172c64] [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)] [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#172c64] ${focusRing}`}
         />
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={dismiss} className={`min-h-10 rounded-full px-4 text-sm font-semibold text-[#172c64] hover:bg-slate-100 dark:text-blue-200 dark:hover:bg-slate-800 ${focusRing}`}>Cancel</button>
-          <button ref={saveRef} type="button" onClick={() => { dialogRef.current.close(); onSave(hex); }} className={`min-h-10 rounded-full bg-[#172c64] px-5 text-sm font-semibold text-white hover:bg-[#204382] ${focusRing}`}>Save</button>
+          <button type="button" onClick={dismiss} className={`min-h-11 lg:min-h-10 rounded-full px-4 text-sm font-semibold text-[#172c64] hover:bg-slate-100 dark:text-blue-200 dark:hover:bg-slate-800 ${focusRing}`}>Cancel</button>
+          <button ref={saveRef} type="button" onClick={() => { dialogRef.current.close(); onSave(hex); }} className={`min-h-11 lg:min-h-10 rounded-full bg-[#172c64] px-5 text-sm font-semibold text-white hover:bg-[#204382] ${focusRing}`}>Save</button>
         </div>
       </div>
       {editingHex && <CustomColorDialog color={hex} onCancel={() => setEditingHex(false)} onDone={(value) => {
@@ -257,7 +257,7 @@ export function ColorPicker({ label, color, onSave, onCancel }) {
 export default function PlotAppearanceSettings({ appearance, onChange, disabled, expanded }) {
   const [picker, setPicker] = useState(null);
   const inputFrame = 'min-w-0 rounded-md border border-slate-300 px-1.5 dark:border-slate-600';
-  const control = `flex h-8 w-full items-center justify-between gap-1 rounded-sm px-1 text-xs ${focusRing}`;
+  const control = `flex h-11 lg:h-8 w-full items-center justify-between gap-1 rounded-sm px-1 text-base lg:text-xs ${focusRing}`;
   const rows = [
     { label: 'Outline', property: 'outlineWidth', caption: 'Width', values: OUTLINE_WIDTHS, format: (value) => `${value} px`, colorKey: 'outlineColor', initialColor: '#ffffff' },
     { label: 'Fill', property: 'fillOpacity', caption: 'Opacity', values: FILL_OPACITIES, format: (value) => `${Math.round(value * 100)}%`, colorKey: 'fillColor', initialColor: '#8793a4' },
@@ -274,13 +274,13 @@ export default function PlotAppearanceSettings({ appearance, onChange, disabled,
           <div key={row.label} className="grid grid-cols-[3.25rem_1fr_1fr] items-center gap-1.5">
             <span className="text-xs font-semibold">{row.label}</span>
             <fieldset className={inputFrame}>
-              <legend className="px-1 text-[11px] text-slate-500 dark:text-slate-400">{row.caption}</legend>
+              <legend className="px-1 text-xs text-slate-500 dark:text-slate-400">{row.caption}</legend>
               <select aria-label={`${row.label} ${row.caption.toLowerCase()}`} value={appearance[row.property]} onChange={(event) => onChange({ ...appearance, [row.property]: Number(event.target.value) })} className={control + ' bg-transparent dark:[color-scheme:dark]'}>
                 {row.values.map((value) => <option key={value} value={value}>{row.format(value)}</option>)}
               </select>
             </fieldset>
             <fieldset className={inputFrame}>
-              <legend className="px-1 text-[11px] text-slate-500 dark:text-slate-400">Color</legend>
+              <legend className="px-1 text-xs text-slate-500 dark:text-slate-400">Color</legend>
               <button type="button" aria-haspopup="dialog" aria-label={`${row.label} color, ${appearance[row.colorKey] ?? 'by harvest status'}`} onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setPicker(row);
@@ -292,7 +292,7 @@ export default function PlotAppearanceSettings({ appearance, onChange, disabled,
           </div>
         ))}
         {Object.entries(DEFAULT_PLOT_APPEARANCE).some(([key, value]) => appearance[key] !== value) && (
-          <button type="button" onClick={() => onChange(DEFAULT_PLOT_APPEARANCE)} className={`rounded text-xs font-semibold text-emerald-800 hover:underline dark:text-emerald-300 ${focusRing}`}>Reset appearance</button>
+          <button type="button" onClick={() => onChange(DEFAULT_PLOT_APPEARANCE)} className={`inline-flex min-h-11 lg:min-h-0 items-center rounded text-xs font-semibold text-emerald-800 hover:underline dark:text-emerald-300 ${focusRing}`}>Reset appearance</button>
         )}
       </fieldset>
       {picker && (

@@ -32,8 +32,8 @@ export default function DrivePhotoActions({ photo, source, overlay = false }) {
     : 'relative z-20';
   const visibility = overlay && copyState === 'idle' && !error ? '[@media(hover:hover)]:opacity-0' : '';
   const buttonClassName = overlay
-    ? 'inline-flex min-h-[28px] items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold text-slate-50 transition-colors hover:bg-slate-100/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400'
-    : 'inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-lg border border-slate-100/20 bg-slate-800/70 px-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
+    ? 'inline-flex min-h-[44px] min-w-[44px] lg:min-h-[28px] lg:min-w-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold text-slate-50 transition-colors hover:bg-slate-100/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400'
+    : 'inline-flex min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 items-center justify-center gap-1 rounded-lg border border-slate-100/20 bg-slate-800/70 px-2.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
 
   return (
     <div className={`flex shrink-0 items-center gap-0.5 ${placement} ${visibility}`}>

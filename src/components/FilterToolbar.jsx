@@ -12,24 +12,11 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
+import { useIsPhoneViewport } from '../utils/viewport.js';
 
-// True while the viewport is phone-sized (re-evaluates on rotate/resize)
+// True while the viewport is phone-sized (portrait or short landscape)
 function useIsNarrow() {
-  const query = '(width < 768px)';
-  const [isNarrow, setIsNarrow] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(query).matches
-      : false
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia(query);
-    const onChange = (e) => setIsNarrow(e.matches);
-    setIsNarrow(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, [query]);
-  return isNarrow;
+  return useIsPhoneViewport();
 }
 
 function CustomFilterDropdown({
@@ -105,7 +92,7 @@ function CustomFilterDropdown({
       {isOpen && (
         <div
           className={
-            'harvest-table-menu harvest-table-control absolute z-50 mt-1.5 min-w-full w-56 max-w-[calc(100vw-1.5rem)] py-1.5 max-h-[min(16rem,50vh)] overflow-y-auto animate-drawer-item ' +
+            'harvest-table-menu harvest-table-control absolute z-50 mt-1.5 min-w-full w-56 max-w-[calc(100vw-1.5rem)] py-1.5 max-h-[min(16rem,50dvh)] overflow-y-auto animate-drawer-item ' +
             (align === 'right' ? 'right-0' : 'left-0')
           }
         >
@@ -415,7 +402,7 @@ export default function FilterToolbar({
       </div>
 
       {/* Right: Custom Filter Dropdowns + Density Toggle + Live Count */}
-      <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:shrink-0">
+      <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:min-w-0 md:max-w-full">
         <CustomFilterDropdown
           icon={MapPin}
           value={cityFilter}

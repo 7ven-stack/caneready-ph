@@ -174,7 +174,7 @@ export default function LotHarvestCard({
             {lkgTcVal !== null ? (
               <>
                 {formatNumber(lkgTcVal, 3)}
-                <span className="ml-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">LKG/TC</span>
+                <span className="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">LKG/TC</span>
               </>
             ) : (
               <span className="font-normal text-slate-400 dark:text-slate-500">—</span>
@@ -206,7 +206,7 @@ export default function LotHarvestCard({
                 </span>
               )}
               {entrySourceTag && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   {entrySourceTag}
                 </span>
               )}

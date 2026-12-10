@@ -21,7 +21,7 @@ const fieldNames = Object.fromEntries([
     [`stats.${index}.value`, `Metric ${index + 1} value`],
   ]),
 ]);
-const inputStyle = 'min-h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+const inputStyle = 'min-h-11 lg:min-h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-base lg:text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
 export function ReportMapZoomControl({ zoom, range = MAP_REPORT_ZOOM, disabled, onChange }) {
   const sliderId = useId();
@@ -92,7 +92,7 @@ export function ReportTextSettings({ text, onChange, onReset, expanded }) {
           Show map legend
         </label>
         {inputs(legendFields)}
-        <button type="button" onClick={onReset} className="min-h-9 rounded-md px-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
+        <button type="button" onClick={onReset} className="min-h-11 lg:min-h-9 rounded-md px-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
           Reset text to defaults
         </button>
       </div>
@@ -455,7 +455,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
           ))}
         </div>
       )}
-      <canvas ref={canvas} width={REPORT_SIZE.width} height={REPORT_SIZE.height} aria-label="Plotted area report preview" role="img" className="block h-full w-full"
+      <canvas ref={canvas} width={REPORT_SIZE.width} height={REPORT_SIZE.height} aria-label="Plotted area report preview" role="img" className="block h-full w-full max-w-full max-h-full"
         onClick={(event) => {
           if (!interactive) return;
           const id = prepared.hitPlot(layout, pointAt(event));
@@ -487,7 +487,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
           {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-20 border-t border-violet-400/75" style={{ top: `${100 * guides.y / REPORT_SIZE.height}%` }} />}
           {activeText && <button type="button" onClick={(event) => openEditor(activeText.field, event.currentTarget)}
             aria-label={`Edit selected ${fieldNames[activeText.field].toLowerCase()}`}
-            className="absolute z-20 min-h-8 -translate-x-1/2 rounded-md bg-slate-900 px-3 text-xs font-semibold text-white shadow-md hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-emerald-500"
+            className="absolute z-20 min-h-11 lg:min-h-8 -translate-x-1/2 rounded-md bg-slate-900 px-3 text-xs font-semibold text-white shadow-md hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-emerald-500"
             style={{ left: `clamp(3.25rem, ${100 * boxCenter(activeText).x / REPORT_SIZE.width}%, calc(100% - 3.25rem))`,
               top: `min(calc(100% - 2rem), calc(${100 * (activeText.y + activeText.height) / REPORT_SIZE.height}% + 0.6rem))` }}>
             Edit text
@@ -518,7 +518,7 @@ export function ReportPreviewCanvas({ prepared, layout, text, onChangeText, onDr
                 <span>{fieldNames[editingField]}</span>
                 <input ref={editor} type="text" value={fieldValue(text, editingField)} onChange={(event) => onChangeText(editingField, event.target.value)} className={inputStyle + ' pr-9'} />
               </label>
-              <button type="button" onClick={closeEditor} aria-label="Done editing" className="absolute bottom-2 right-2 grid h-9 w-9 place-items-center rounded-md text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
+              <button type="button" onClick={closeEditor} aria-label="Done editing" className="absolute bottom-2 right-2 grid h-11 w-11 lg:h-9 lg:w-9 place-items-center rounded-md text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-950">
                 <Check className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
