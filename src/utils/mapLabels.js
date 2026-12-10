@@ -35,6 +35,8 @@ function truncateText(value, maxLen) {
   return str.slice(0, Math.max(1, maxLen - 1)) + '…';
 }
 
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from './viewport.js';
+
 function prefersReducedMotion() {
   return (
     typeof window !== 'undefined' &&
@@ -47,13 +49,7 @@ function prefersReducedMotion() {
  * Reuse the app's existing mobile viewport/pointer checks (`useMobileScroll.js` / `ParcelMapView.jsx`).
  */
 export function isMobileLabelViewport() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return (
-    window.matchMedia('(pointer: coarse) and (max-width: 767px)').matches ||
-    window.matchMedia('(width < 768px)').matches
-  );
+  return matchesMediaQuery(PHONE_MEDIA_QUERY);
 }
 
 function estimateLabelBox(title, { isMobile }) {

@@ -70,8 +70,8 @@
     --harvest-row-hover: #1a2c42;
     --harvest-progress-track-bg: #1e2e46;
     --harvest-divider: var(--cr-border);
-    --harvest-primary-solid: #059669;
-    --harvest-primary-hover: #047857;
+    --harvest-primary-solid: #047857;
+    --harvest-primary-hover: #065f46;
     --harvest-on-primary: var(--harvest-ink);
     --harvest-teal: #34d399;
     --harvest-orange: #fb923c;
@@ -542,8 +542,8 @@ html.dark [class*="bg-slate-50/"] {
   background-color: #0b1120 !important;
 }
 
-html.dark .bg-white,
-html.dark [class*="bg-white/"] {
+html.dark .bg-white:not(.cane-brand-tile),
+html.dark [class*="bg-white/"]:not(.cane-brand-tile) {
   background-color: #0f172a !important;
 }
 
@@ -590,7 +590,7 @@ html.dark .text-slate-500 {
   color: #94a3b8 !important;
 }
 html.dark .text-slate-400 {
-  color: #64748b !important;
+  color: #94a3b8 !important;
 }
 
 html.dark input:not([type="checkbox"]):where(:not(.harvest-table-theme *, .analytics-root *)),
@@ -601,7 +601,7 @@ html.dark textarea:where(:not(.harvest-table-theme *, .analytics-root *)) {
   border-color: #334155 !important;
 }
 html.dark input:where(:not(.harvest-table-theme *, .analytics-root *))::placeholder {
-  color: #64748b !important;
+  color: #94a3b8 !important;
 }
 
 html.dark .cane-map-search::placeholder {
@@ -653,7 +653,7 @@ html.dark [class*="bg-rose-50/"] {
 }
 html.dark .text-rose-800,
 html.dark .text-rose-700 {
-  color: #fb7185 !important;
+  color: #fda4af !important;
 }
 html.dark .border-rose-200 {
   border-color: rgba(244, 63, 94, 0.35) !important;
@@ -1119,13 +1119,19 @@ summary,
   }
 }
 
-@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) and (max-height: 500px) {
+@media (min-width: 768px) and (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --mobile-nav-h: 0px;
+  }
+}
+
+@media (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
   .cane-labels-compact .cane-map-label-sub {
     display: none;
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
   .cane-app-shell {
     --cane-map-left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
     --cane-map-right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
@@ -1396,7 +1402,7 @@ summary,
   .cane-app-map .cane-map-mobile-controls .cane-map-compass { touch-action: none; }
 
   .cane-map-mobile-lot {
-    max-height: min(60dvh, calc(100dvh - var(--mobile-nav-h) - env(safe-area-inset-bottom, 0px)));
+    max-height: min(56dvh, calc(100dvh - var(--mobile-nav-h, 0px) - 7.5rem - env(safe-area-inset-bottom, 0px)));
     padding: 0 max(0.75rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.75rem, env(safe-area-inset-left, 0px));
   }
 
@@ -1467,25 +1473,31 @@ summary,
   }
 
   .cane-map-view[data-sheet-crowded] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions, .cane-map-toolbar-chips),
+  .cane-map-view[data-lot-selected] :is(.cane-map-search-form, .cane-map-layers),
+  .cane-map-view[data-map-mode] :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-actions, .cane-map-toolbar-chips),
   .cane-app-map:has(.cane-map-tool-banner) :is(.cane-map-search-form, .cane-map-layers, .cane-map-toolbar-chips > button) {
     display: none;
   }
 
+  .cane-map-view[data-lot-selected] .cane-map-toolbar-actions {
+    top: 8px;
+  }
+
   .cane-app-map .cane-gis-overlay {
     right: var(--cane-map-right);
-    bottom: calc(var(--mobile-nav-h) + 4.5rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h, 0px) + 0.75rem + env(safe-area-inset-bottom, 0px));
     left: var(--cane-map-left);
     z-index: 35;
     transform: none;
   }
 
   .cane-app-map .cane-map-action-bar {
-    bottom: calc(var(--mobile-nav-h, 3.5rem) + 4.25rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h, 0px) + 0.75rem + env(safe-area-inset-bottom, 0px));
     width: calc(100vw - 1rem);
   }
 }
 
-@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+@media ((max-width: 767.98px) or ((max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape))) and (prefers-reduced-motion: reduce) {
   .cane-app-map :is(.cane-navbar, .cane-map-view, .cane-map-tool-banner),
   .cane-app-map :is(.cane-navbar, .cane-map-view, .cane-map-tool-banner) * {
     transition: none !important;
@@ -1673,7 +1685,7 @@ body:has(.cane-app-shell) {
 
   [data-mobile-table-sheet] > [role="dialog"] {
     max-inline-size: none;
-    block-size: 100dvh;
+    block-size: var(--drawer-vh, 100dvh);
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     border-inline-start: 0;
@@ -1891,6 +1903,14 @@ body:has(.cane-app-shell) {
   }
 }
 
+@media (pointer: coarse), (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* ==========================================================================
    Mobile-only Facebook-style scroll mode (html[data-mobile-scroll="true"])
    Desktop rendering and behavior are 100% untouched.
@@ -1898,6 +1918,19 @@ body:has(.cane-app-shell) {
 html[data-mobile-scroll="true"] .cane-app-shell {
   block-size: 100dvh;
   max-block-size: 100dvh;
+}
+
+html[data-mobile-scroll="true"],
+html[data-mobile-scroll="true"] * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+html[data-mobile-scroll="true"]::-webkit-scrollbar,
+html[data-mobile-scroll="true"] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 html[data-mobile-scroll="true"] :is(
@@ -1912,27 +1945,8 @@ html[data-mobile-scroll="true"] :is(
   [data-mobile-table-sheet] [role="dialog"],
   [data-mobile-table-sheet] .overflow-y-auto
 ) {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-}
-
-html[data-mobile-scroll="true"] :is(
-  .scroll-clean,
-  .cane-table-list,
-  .planter-analytics-scroll,
-  .planter-analytics-ranking-body,
-  .cane-table-filter-sheet,
-  .cane-mobile-overflow,
-  .cane-notification-list,
-  .harvest-table-menu,
-  [data-mobile-table-sheet] [role="dialog"],
-  [data-mobile-table-sheet] .overflow-y-auto
-)::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
 }
 
 html[data-mobile-scroll="true"] .cane-table-list {

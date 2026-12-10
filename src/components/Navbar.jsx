@@ -272,11 +272,11 @@ const handleInstallClick = async () => {
 
   return (
     <>
-    <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors h-14 flex shrink-0 items-center select-none">
+    <header className="cane-navbar sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors min-h-14 pt-[env(safe-area-inset-top,0px)] flex shrink-0 items-center select-none">
       <div className="max-w-[1920px] w-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
         {/* Brand Identity & Project Switcher */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-          <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
+          <div className="cane-brand-tile w-9 h-9 md:w-10 md:h-10 rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-600 shadow-sm flex items-center justify-center shrink-0 p-1">
             <img src="/hpco-logo.png" alt="HPCO logo" className="h-full w-full object-contain" draggable={false} />
           </div>
           {!projectSwitcher && (
@@ -285,7 +285,7 @@ const handleInstallClick = async () => {
             </span>
           )}
           {SHOW_STATUS_BADGES && isReadOnly && (
-            <span className="sm:hidden inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+            <span className="sm:hidden inline-flex items-center text-xs font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               View Only
             </span>
           )}
@@ -295,12 +295,12 @@ const handleInstallClick = async () => {
                 HPCO Harvest Profile
               </h1>
               {!isPlantingMode && (
-                <span className="hidden xl:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
+                <span className="hidden xl:inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
                   CY 2026-2027
                 </span>
               )}
               {SHOW_STATUS_BADGES && isReadOnly && (
-                <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                <span className="inline-flex items-center text-xs font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                   View Only
                 </span>
               )}
@@ -320,7 +320,14 @@ const handleInstallClick = async () => {
                 </IconButton>
               )}
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
+            <p
+              title={
+                isPlantingMode
+                  ? `Planting Project · ${activePlantingProject.name}`
+                  : 'Planter Harvest Schedule, Field Hectarage & GIS Coordinate Monitor'
+              }
+              className="text-xs text-slate-500 dark:text-slate-400 truncate hidden lg:block"
+            >
               {isPlantingMode
                 ? `Planting Project · ${activePlantingProject.name}`
                 : 'Planter Harvest Schedule, Field Hectarage & GIS Coordinate Monitor'}

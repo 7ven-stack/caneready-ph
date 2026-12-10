@@ -177,21 +177,21 @@ export default function NotificationPanel({
 
   return (
     <>
-      {/* Mobile dim backdrop (<640px) */}
+      {/* Mobile dim backdrop (phone portrait & short landscape) */}
       <div
         aria-hidden="true"
         onClick={() => onClose?.({ restoreFocus: false })}
-        className="fixed inset-0 z-[1290] bg-slate-900/40 dark:bg-slate-950/60 backdrop-blur-[1px] sm:hidden"
+        className="fixed inset-0 z-[1290] bg-slate-900/40 dark:bg-slate-950/60 backdrop-blur-[1px] tablet:hidden"
       />
 
       <div
         role="dialog"
         aria-modal="false"
         aria-label="Notifications"
-        className="cane-navbar-notifications fixed inset-x-0 bottom-0 z-[1300] flex max-h-[82dvh] flex-col rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[400px] sm:max-w-[calc(100vw-1.5rem)] sm:max-h-[min(70vh,calc(100dvh-5rem))] sm:rounded-xl animate-drawer-item"
+        className="cane-navbar-notifications fixed inset-x-0 bottom-0 z-[1300] flex max-h-[82dvh] flex-col rounded-t-2xl border border-[var(--harvest-divider)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl tablet:absolute tablet:inset-x-auto tablet:bottom-auto tablet:right-0 tablet:top-full tablet:mt-2.5 tablet:w-[400px] tablet:max-w-[calc(100vw-1.5rem)] tablet:max-h-[min(70dvh,calc(100dvh-5rem))] tablet:rounded-xl animate-drawer-item"
       >
         {/* Optional mobile drag handle */}
-        <div className="flex justify-center pt-2 pb-1 sm:hidden" aria-hidden="true">
+        <div className="flex justify-center pt-2 pb-1 tablet:hidden" aria-hidden="true">
           <span className="h-1 w-10 rounded-full bg-[var(--harvest-divider)]" />
         </div>
 
@@ -203,7 +203,7 @@ export default function NotificationPanel({
                 Notifications
               </h2>
               {unreadCount > 0 && (
-                <span className="rounded-full bg-[var(--harvest-track)] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[var(--harvest-muted)]">
+                <span className="rounded-full bg-[var(--harvest-track)] px-2 py-0.5 text-xs font-bold tabular-nums text-[var(--harvest-muted)]">
                   {unreadCount} unread
                 </span>
               )}
@@ -261,7 +261,7 @@ export default function NotificationPanel({
                     />
                   )}
                   <span>{tab.label}</span>
-                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                  <span className="font-mono text-xs opacity-75 tabular-nums">
                     {tab.count}
                   </span>
                 </button>
@@ -329,7 +329,7 @@ export default function NotificationPanel({
               {groupedSections.map((section) => (
                 <section key={section.id} aria-label={section.label} className="relative">
                   <div className="sticky top-0 z-20 border-y border-[var(--harvest-divider)] bg-[var(--harvest-track)] px-4 py-1.5 shadow-2xs">
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--harvest-muted)]">
                       {section.label}
                     </h3>
                   </div>
@@ -382,7 +382,7 @@ export default function NotificationPanel({
                                   (item.isRead ? 'font-medium' : 'font-semibold')
                                 }
                               >
-                                <span className="font-mono text-[11px] font-bold text-[var(--harvest-muted)]">
+                                <span className="font-mono text-xs font-bold text-[var(--harvest-muted)]">
                                   {lot.id}
                                 </span>
                                 {' · '}
@@ -400,7 +400,7 @@ export default function NotificationPanel({
                               {/* Line 3: ONE relative-time label only */}
                               <span
                                 className={
-                                  'block text-[11px] font-medium tabular-nums ' +
+                                  'block text-xs font-medium tabular-nums ' +
                                   style.timeClass
                                 }
                               >
