@@ -33,7 +33,17 @@ function snapToPlotEdge(map, latLng, outerRing) {
 
 const toPosition = ({ lng, lat }) => [lng, lat];
 
-export default function SplitPlotTool({ map, lot, rings, onCancel, onSaved, onError }) {
+export default function SplitPlotTool({
+  map,
+  lot,
+  rings,
+  onCancel,
+  onSaved,
+  onError,
+  onCommitSplit = null,
+  title = null,
+  infoTooltip = null,
+}) {
   const [points, setPoints] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -108,7 +118,9 @@ export default function SplitPlotTool({ map, lot, rings, onCancel, onSaved, onEr
     setError('');
     let result;
     try {
-      result = await splitFarmLot(lot, preview.polygons);
+      result = onCommitSplit
+        ? await onCommitSplit(lot, preview.polygons)
+        : await splitFarmLot(lot, preview.polygons);
     } catch {
       result = { ok: false, error: 'Could not reach the database to save the split.' };
     }
@@ -127,7 +139,7 @@ export default function SplitPlotTool({ map, lot, rings, onCancel, onSaved, onEr
   return (
     <MapActionBar
       mode="split"
-      title={`Split plot ${lot.id}`}
+      title={title || `Split plot ${lot.id}`}
       status={
         <SplitStepIndicator
           currentStep={currentStep}
@@ -137,7 +149,7 @@ export default function SplitPlotTool({ map, lot, rings, onCancel, onSaved, onEr
         />
       }
       hint={preview?.needsEnd && !error ? preview.error : undefined}
-      infoTooltip="The larger piece keeps the original lot ID and its harvest logs."
+      infoTooltip={infoTooltip || 'The larger piece keeps the original lot ID and its harvest logs.'}
       error={inlineError}
       busy={saving}
       onUndo={() => {
