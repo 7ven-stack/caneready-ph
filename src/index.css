@@ -1904,7 +1904,7 @@ body:has(.cane-app-shell) {
   }
 }
 
-@media (pointer: coarse), (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
+@media (pointer: coarse) and (max-width: 1023.98px), (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
   select,
   textarea {
