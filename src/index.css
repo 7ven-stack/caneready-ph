@@ -1435,7 +1435,7 @@ summary,
     text-overflow: ellipsis;
   }
 
-  .cane-map-view #todays-mapping {
+  .cane-map-view #todays-mapping:not(.cane-map-sheet) {
     top: 8rem;
     max-block-size: calc(100% - 8.5rem - var(--cane-sheet-height, 64px));
   }
@@ -1449,6 +1449,7 @@ summary,
 
   @media (prefers-reduced-motion: no-preference) {
     .cane-map-mobile-lot { animation: cane-mobile-enter 180ms ease-out; }
+    .cane-map-mobile-stack > #todays-mapping.cane-map-sheet { animation: cane-mobile-enter 180ms ease-out; }
     .cane-app-map .cane-map-tools-sheet[open] { animation: cane-mobile-enter 180ms ease-out; }
   }
 
