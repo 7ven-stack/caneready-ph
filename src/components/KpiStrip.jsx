@@ -237,7 +237,7 @@ export default function KpiStrip({
         </dialog>
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] tablet:grid-cols-4 xl:grid-cols-8 phone:hidden">
+      <div className="grid grid-cols-2 gap-px bg-[var(--harvest-divider)] md:grid-cols-4 xl:grid-cols-8 phone:hidden">
         {summaries.map((stat) => {
           const isTotal = stat.key === 'ALL';
           const isSelected = statusFilter === stat.key;
@@ -325,7 +325,7 @@ export default function KpiStrip({
         })}
       </div>
 
-      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3.5 py-2.5 text-xs sm:px-4 tablet:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(8rem,1fr)_auto] phone:hidden">
+      <div className="harvest-table-divider grid items-center gap-x-4 gap-y-2 border-t px-3.5 py-2.5 text-xs sm:px-4 md:grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(8rem,1fr)_auto] phone:hidden">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="harvest-table-muted font-medium">
             Field area by status
@@ -386,7 +386,7 @@ export default function KpiStrip({
               {...hoverProps(stat.key)}
               title={`${stat.label}: ${AREA_FORMAT.format(stat.ha)} ha (${formatShare(stat.pct)})`}
               className={
-                'relative inline-flex min-h-11 lg:min-h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium enabled:cursor-pointer motion-safe:transition-colors ' +
+                'relative inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium enabled:cursor-pointer motion-safe:transition-colors ' +
                 FILTER_FOCUS + ' ' +
                 (statusFilter === stat.key
                   ? 'harvest-table-selected harvest-table-ink font-semibold'

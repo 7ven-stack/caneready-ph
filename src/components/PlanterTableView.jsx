@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useIsDesktopViewport } from '../utils/viewport.js';
+import { useIsTabletUpViewport } from '../utils/viewport.js';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -159,7 +159,7 @@ export default React.memo(function PlanterTableView({
   }, [subscribeRemoteFlash]);
 
   const [mobileLimit, setMobileLimit] = useState(MOBILE_INITIAL_STEP);
-  const isDesktop = useIsDesktopViewport();
+  const isDesktop = useIsTabletUpViewport();
   const pageSize = chosenPageSize ?? (isDesktop ? 30 : 'ALL');
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -289,8 +289,8 @@ export default React.memo(function PlanterTableView({
   };
 
   const isCompact = density === 'compact';
-  const cellPad = isCompact ? 'py-2 px-1.5 xl:px-2.5' : 'py-3 px-2 xl:px-3';
-  const headPad = isCompact ? 'py-2.5 px-1.5 xl:px-2.5' : 'py-3 px-2 xl:px-3';
+  const cellPad = isCompact ? 'py-2 px-2.5' : 'py-3 px-3';
+  const headPad = isCompact ? 'py-2.5 px-2.5' : 'py-3 px-3';
 
   const renderSortIcon = (col) => {
     if (sortCol !== col)
@@ -703,7 +703,7 @@ export default React.memo(function PlanterTableView({
             className="flex-1 min-h-0 overflow-x-auto overflow-y-auto focus-visible:outline-none"
           >
             <table className="w-full text-left border-collapse">
-              <thead className="harvest-table-header harvest-table-track sticky top-0 z-20 text-xs font-semibold uppercase tracking-wider harvest-table-muted select-none">
+              <thead className="harvest-table-header harvest-table-track sticky top-0 z-20 text-[11px] font-semibold uppercase tracking-wider harvest-table-muted select-none">
                 <tr>
                   {!isReadOnly && (
                     <th className={headPad + ' w-10 text-center'}>
@@ -718,7 +718,7 @@ export default React.memo(function PlanterTableView({
                   )}
                   <th
                     onClick={() => handleSortHeader('planter')}
-                    className={headPad + ' min-w-[130px] xl:min-w-[165px] group cursor-pointer harvest-table-sort transition-colors'}
+                    className={headPad + ' min-w-[165px] group cursor-pointer harvest-table-sort transition-colors'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Planter &amp; Contact</span>
@@ -727,7 +727,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('association')}
-                    className={headPad + ' hidden xl:table-cell w-24 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-24 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Assoc.</span>
@@ -736,7 +736,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('location')}
-                    className={headPad + ' min-w-[135px] xl:min-w-[180px] group cursor-pointer harvest-table-sort transition-colors'}
+                    className={headPad + ' min-w-[180px] group cursor-pointer harvest-table-sort transition-colors'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Hacienda &amp; Location</span>
@@ -745,7 +745,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('area')}
-                    className={headPad + ' w-20 xl:w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>Hectarage</span>
@@ -754,7 +754,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('progress')}
-                    className={headPad + ' w-28 xl:w-36 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-36 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Harvest Progress</span>
@@ -763,7 +763,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('tonsNetCane')}
-                    className={headPad + ' hidden xl:table-cell w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-24 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>Net Cane</span>
@@ -772,7 +772,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('lkgTc')}
-                    className={headPad + ' hidden xl:table-cell w-20 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-20 text-right group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>LKG/TC</span>
@@ -781,7 +781,7 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('harvestDate')}
-                    className={headPad + ' min-w-[125px] xl:min-w-[165px] group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' min-w-[165px] group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Harvest Date</span>
@@ -790,14 +790,14 @@ export default React.memo(function PlanterTableView({
                   </th>
                   <th
                     onClick={() => handleSortHeader('status')}
-                    className={headPad + ' w-28 xl:w-36 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
+                    className={headPad + ' w-36 group cursor-pointer harvest-table-sort transition-colors whitespace-nowrap'}
                   >
                     <div className="inline-flex items-center gap-1">
                       <span>Status</span>
                       {renderSortIcon('status')}
                     </div>
                   </th>
-                  <th className={headPad + ' text-right w-16 xl:w-20 whitespace-nowrap'}>
+                  <th className={headPad + ' text-right w-20 whitespace-nowrap'}>
                     {isReadOnly ? <span className="sr-only">View</span> : 'Actions'}
                   </th>
                 </tr>
@@ -849,7 +849,7 @@ export default React.memo(function PlanterTableView({
                         </td>
                       )}
 
-                      <td className={cellPad + ' max-w-[145px] xl:max-w-[200px]'}>
+                      <td className={cellPad + ' max-w-[200px]'}>
                         <div
                           title={lot.planter}
                           className="font-semibold harvest-table-ink text-[13px] leading-snug truncate"
@@ -861,13 +861,13 @@ export default React.memo(function PlanterTableView({
                         </div>
                       </td>
 
-                      <td className={cellPad + ' hidden xl:table-cell whitespace-nowrap'}>
+                      <td className={cellPad + ' whitespace-nowrap'}>
                         <span className="harvest-table-assoc-badge harvest-table-ink inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold">
                           {lot.association || '—'}
                         </span>
                       </td>
 
-                      <td className={cellPad + ' max-w-[155px] xl:max-w-[215px]'}>
+                      <td className={cellPad + ' max-w-[215px]'}>
                         <div
                           title={lot.hacienda}
                           className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate"
@@ -913,7 +913,7 @@ export default React.memo(function PlanterTableView({
                         </div>
                       </td>
 
-                      <td className={cellPad + ' hidden xl:table-cell text-right whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
                         {hasTons ? (
                           <div className="text-[13px] font-bold harvest-table-ink leading-tight">
                             {formatNumber(tonsVal, 2)}{' '}
@@ -924,7 +924,7 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' hidden xl:table-cell text-right whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' text-right whitespace-nowrap tabular-nums'}>
                         {hasLkg ? (
                           <div className="text-[13px] font-bold harvest-table-ink leading-tight">
                             {formatNumber(lkgVal, 3)}
@@ -934,7 +934,7 @@ export default React.memo(function PlanterTableView({
                         )}
                       </td>
 
-                      <td className={cellPad + ' max-w-[145px] xl:max-w-[195px] whitespace-nowrap tabular-nums'}>
+                      <td className={cellPad + ' max-w-[195px] whitespace-nowrap tabular-nums'}>
                         {lot.plannedHarvestDate ? (
                           <div>
                             <div className="font-semibold harvest-table-ink text-[12.5px] leading-snug truncate">
