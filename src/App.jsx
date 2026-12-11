@@ -781,6 +781,9 @@ export default function App({ session, user, isReadOnly = false }) {
     setPlantingViewMode('map');
     setLocatePlantingField({ fieldId: field.id, nonce: Date.now() });
   }, []);
+  const handleConsumeLocatePlantingField = useCallback((nonce) => {
+    setLocatePlantingField((prev) => (!prev || (nonce && prev.nonce !== nonce) ? prev : null));
+  }, []);
   const activePlantingProjectsOnly = useMemo(
     () => plantingProjects.filter((project) => !project.archivedAt),
     [plantingProjects]
@@ -866,6 +869,7 @@ export default function App({ session, user, isReadOnly = false }) {
     setMergeSelectedIds([]);
     setMergePrimaryId('');
     setPendingPlantingPolygon(null);
+    setLocatePlantingField(null);
     setPlantingViewMode('map');
     setActiveProjectId(nextProjectId);
   }, [setActiveProjectId]);
@@ -1053,7 +1057,6 @@ export default function App({ session, user, isReadOnly = false }) {
               ...prev.filter((f) => String(f.id) !== String(res.field.id)),
             ]);
             setPendingPlantingPolygon(null);
-            void reloadPlantingFields();
           }
           showToast('success', 'Planting Field Registered', `Saved to "${activePlantingProject.name}".`);
         }
@@ -1063,7 +1066,7 @@ export default function App({ session, user, isReadOnly = false }) {
       }
     },
     [isReadOnly, activeProjectId, activePlantingProject, pendingPlantingPolygon, markPlantingLocalWrite,
-      notifyReadOnly, reloadPlantingFields, setPlantingFields, showToast]
+      notifyReadOnly, setPlantingFields, showToast]
   );
 
   const handleUpdatePlantingField = useCallback(
@@ -2457,6 +2460,7 @@ export default function App({ session, user, isReadOnly = false }) {
               drivePhotos={drivePhotos}
               onOpenDrivePhotos={handleOpenDrivePhotos}
               locateFieldRequest={locatePlantingField}
+              onConsumeLocateField={handleConsumeLocatePlantingField}
               confirmAction={confirmProjectAction}
               showToast={showToast}
               mapViewGetterRef={plantingMapViewGetterRef}
