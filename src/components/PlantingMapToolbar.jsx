@@ -41,6 +41,7 @@ export default function PlantingMapToolbar({
   onClearCoordError,
   onSearchSubmit,
   onClearSearch,
+  onSearchFocusChange,
   basemapKey = 'googleSat',
   onChangeBasemap,
   canFitAll = false,
@@ -229,6 +230,8 @@ export default function PlantingMapToolbar({
                 onClearSearch?.();
               }
             }}
+            onFocus={() => onSearchFocusChange?.(true)}
+            onBlur={() => onSearchFocusChange?.(false)}
             placeholder={
               isPhone
                 ? 'Lat, Long or planter…'

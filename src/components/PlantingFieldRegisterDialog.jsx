@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Calendar, LoaderCircle, RefreshCw, RotateCcw, Sprout, X } from 'lucide-react';
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from '../utils/viewport.js';
 import {
   PLANTING_TO_HARVEST_MONTHS,
   computePlantingFieldAreaHa,
@@ -47,7 +48,9 @@ export default function PlantingFieldRegisterDialog({
   const [submitError, setSubmitError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const overlayRef = useRef(null);
   const dialogRef = useRef(null);
+  const formRef = useRef(null);
   const planterInputRef = useRef(null);
   const openerRef = useRef(null);
 
@@ -140,6 +143,50 @@ export default function PlantingFieldRegisterDialog({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isSaving, onCancel]);
 
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined' || !window.visualViewport) return undefined;
+    const viewport = window.visualViewport;
+    const overlay = overlayRef.current;
+    if (!overlay) return undefined;
+    let frame = 0;
+    let previousHeight = viewport.height;
+    const syncViewport = () => {
+      cancelAnimationFrame(frame);
+      if (
+        !(matchesMediaQuery(PHONE_MEDIA_QUERY) || matchesMediaQuery('(pointer: coarse)')) ||
+        viewport.scale !== 1
+      ) {
+        overlay.style.removeProperty('--planting-dialog-height');
+        overlay.style.removeProperty('--planting-dialog-top');
+        return;
+      }
+      overlay.style.setProperty('--planting-dialog-height', `${Math.round(viewport.height)}px`);
+      overlay.style.setProperty('--planting-dialog-top', `${Math.round(viewport.offsetTop)}px`);
+      if (viewport.height < previousHeight || viewport.height < window.innerHeight - 80) {
+        frame = requestAnimationFrame(() => {
+          const body = formRef.current;
+          const active = document.activeElement;
+          if (!body?.contains(active)) return;
+          const bounds = body.getBoundingClientRect();
+          const focus = active.getBoundingClientRect();
+          if (focus.bottom > bounds.bottom - 8) body.scrollTop += focus.bottom - bounds.bottom + 8;
+          else if (focus.top < bounds.top + 8) body.scrollTop -= bounds.top - focus.top + 8;
+        });
+      }
+      previousHeight = viewport.height;
+    };
+    syncViewport();
+    viewport.addEventListener('resize', syncViewport);
+    viewport.addEventListener('scroll', syncViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', syncViewport);
+      viewport.removeEventListener('scroll', syncViewport);
+      overlay.style.removeProperty('--planting-dialog-height');
+      overlay.style.removeProperty('--planting-dialog-top');
+    };
+  }, [isOpen]);
+
   if (!isOpen || isReadOnly) return null;
 
   const handlePlantingDateChange = (nextDate) => {
@@ -219,7 +266,8 @@ export default function PlantingFieldRegisterDialog({
 
   const content = (
     <div
-      className="fixed inset-0 z-[1550] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs"
+      ref={overlayRef}
+      className="fixed inset-0 z-[1550] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs phone:bottom-auto phone:top-[var(--planting-dialog-top,0px)] phone:h-[var(--planting-dialog-height,100dvh)]"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSaving) onCancel?.();
       }}
@@ -229,7 +277,7 @@ export default function PlantingFieldRegisterDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-2xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg max-h-[92dvh] phone:max-h-[calc(var(--planting-dialog-height,100dvh)-1.5rem)] flex flex-col rounded-2xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--cr-border)] px-4 py-3.5 sm:px-5 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -257,7 +305,7 @@ export default function PlantingFieldRegisterDialog({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-4 sm:p-5 space-y-3.5">
+        <form ref={formRef} onSubmit={handleSubmit} className="overflow-y-auto p-4 sm:p-5 space-y-3.5">
           {/* Read-only polygon area summary */}
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--cr-border)] bg-[var(--harvest-canvas)]/75 px-3.5 py-2.5 text-xs">
             <span className="font-medium text-[var(--harvest-muted)]">Plotted field area</span>
@@ -383,7 +431,7 @@ export default function PlantingFieldRegisterDialog({
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex min-h-5 items-center justify-between gap-2">
               <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--harvest-ink)]">
                 <Calendar className="h-3.5 w-3.5 text-[var(--harvest-muted)]" aria-hidden="true" />
                 <span>Expected harvest date</span>
