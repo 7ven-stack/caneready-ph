@@ -38,6 +38,7 @@ import FilterToolbar from './components/FilterToolbar';
 import PlanterTableView from './components/PlanterTableView';
 import PlanterAnalytics from './components/PlanterAnalytics';
 import LotInspectorDrawer from './components/LotInspectorDrawer';
+import { buildDatasetCityResolver } from './utils/cityNormalizer.js';
 import { classifyPendingError } from './utils/pendingSync.js';
 import { sendToTerminal } from './utils/terminalLogger.js';
 import { SetHarvestDateModal, RegisterLotModal } from './components/Modals';
@@ -470,14 +471,16 @@ export default function App({ session, user, isReadOnly = false }) {
     // Read localStorage once per recompute, not once per lot.
     const absorbedIds = getAbsorbedLotIds();
     const multiMap = getSavedMultiPolygonsMap();
+    const filteredRawLots = lots.filter((lot) => !absorbedIds.has(String(lot.id)));
+    const resolveCity = buildDatasetCityResolver(filteredRawLots);
 
-    return lots
-      .filter((lot) => !absorbedIds.has(String(lot.id)))
+    return filteredRawLots
       .map((lot) => {
         const normalizedAssoc =
           String(lot.association || '').toLowerCase() === 'independent'
             ? 'Private'
             : lot.association || 'APSSI';
+        const normalizedCity = resolveCity(lot.city);
 
         const savedMulti =
           (Array.isArray(lot.multiCoordinates) && lot.multiCoordinates.length > 1
@@ -496,8 +499,9 @@ export default function App({ session, user, isReadOnly = false }) {
             : null);
 
         return {
-          ...evaluateLotMetrics({ ...lot, association: normalizedAssoc }, referenceDate),
+          ...evaluateLotMetrics({ ...lot, association: normalizedAssoc, city: normalizedCity }, referenceDate),
           association: normalizedAssoc,
+          city: normalizedCity,
           multiCoordinates: savedMulti,
           parcelCount: savedMulti ? savedMulti.length : 1,
           pendingSync: Boolean(lot.pendingSync || pendingLotIds.has(lot.id)),
@@ -508,7 +512,7 @@ export default function App({ session, user, isReadOnly = false }) {
   const evaluatedLots = useMemo(() => evaluateLots(rawLots), [evaluateLots, rawLots]);
 
   const cities = useMemo(
-    () => Array.from(new Set(evaluatedLots.map((l) => l.city).filter(Boolean))),
+    () => Array.from(new Set(evaluatedLots.map((l) => l.city).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
     [evaluatedLots]
   );
 
