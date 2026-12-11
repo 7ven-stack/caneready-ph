@@ -8,6 +8,7 @@ import {
   describeHarvestPlan,
   getHarvestDay,
   getKpiStatusBucket,
+  getLotHarvestEntries,
 } from './utils/caneCalculations';
 import {
   fetchAllLots,
@@ -2227,19 +2228,57 @@ export default function App({ session, user, isReadOnly = false }) {
     return handleUpdateLotDetails(lotId, { ...existing, ...updates, coordinates: existing.coordinates });
   };
 
-  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage) => {
+  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage, deliveries) => {
     if (isReadOnly) {
       notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
 
     // Dispatch writes replace the JSON, so keep tracker records across schedule and log edits.
-    const currentLot = rawLots.find((lot) => lot.id === lotId);
+    const currentLot = rawLotsRef.current.find((lot) => lot.id === lotId);
+    let importedCount = 0;
+    let pendingParcelWrite;
+    if (deliveries) {
+      if (!currentLot) return { ok: false, error: 'This parcel is no longer available.' };
+      pendingParcelWrite = getPendingOperations().find((operation) => operation.lotId === lotId);
+      if (currentLot.pendingSync && !pendingParcelWrite) {
+        return { ok: false, error: 'This parcel is saving another change. Try again when it finishes.' };
+      }
+      const existingEntries = getLotHarvestEntries(currentLot);
+      const existingIds = new Set(existingEntries.map(({ id }) => id));
+      const today = getHarvestDay();
+      const newEntries = deliveries.filter((entry) => {
+        if (existingIds.has(entry.id) || entry.date > today) return false;
+        existingIds.add(entry.id);
+        return true;
+      });
+      importedCount = newEntries.length;
+      if (!importedCount) return { ok: true, importedCount };
+      const harvestEntries = [...existingEntries, ...newEntries];
+      if (harvestEntries.length > 1000) {
+        return { ok: false, error: 'This parcel’s harvest log can hold up to 1,000 entries.' };
+      }
+      incomingDispatch = { scheduledDate: currentLot.plannedHarvestDate ?? null, ...currentLot.dispatch, harvestEntries };
+      harvestLogMessage = `Imported ${importedCount} mill ${importedCount === 1 ? 'delivery' : 'deliveries'}.`;
+    }
     const dispatchData = {
       ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
       ...(currentLot?.dispatch?.harvestActivity?.length ? { harvestActivity: currentLot.dispatch.harvestActivity } : {}),
       ...incomingDispatch,
     };
+
+    // Check the parcel version before applying an import locally so a stale scan cannot replace newer entries.
+    let importResult;
+    if (deliveries) {
+      markLocalWrite(lotId);
+      importResult = pendingParcelWrite
+        ? { ok: false, error: 'This parcel has changes waiting to sync' }
+        : await updateLotDispatch(lotId, dispatchData, { expectedVersion: currentLot.rowVersion });
+      if (importResult.code === 'LOT_CONFLICT') {
+        await syncLots();
+        return { ok: false, error: 'This parcel changed while saving. Review the deliveries and try again.' };
+      }
+    }
 
     setRawLots((prev) =>
       prev.map((lot) =>
@@ -2263,7 +2302,7 @@ export default function App({ session, user, isReadOnly = false }) {
     );
 
     markLocalWrite(lotId);
-    const res = await updateLotDispatch(lotId, dispatchData);
+    const res = importResult ?? await updateLotDispatch(lotId, dispatchData);
     if (!res.ok) {
       const nextQueue = enqueuePendingOperation({
         type: 'UPDATE_DISPATCH',
@@ -2277,7 +2316,7 @@ export default function App({ session, user, isReadOnly = false }) {
         `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Pending (${lotId})`,
         `${res.error}. Queued for automatic retry.`
       );
-      return res;
+      return deliveries ? { ...res, importedCount, queued: true } : res;
     }
 
     markLocalWrite(lotId, res.data?.row_version);
@@ -2293,7 +2332,7 @@ export default function App({ session, user, isReadOnly = false }) {
         ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
         : `${lotId} harvest date cleared.`)
     );
-    return res;
+    return deliveries ? { ...res, importedCount } : res;
   };
 
   const handleBulkScheduleHarvest = async (
