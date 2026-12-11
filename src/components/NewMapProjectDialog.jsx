@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, LoaderCircle, MapPin, RefreshCw, Sprout, X } from 'lucide-react';
+import { PHONE_MEDIA_QUERY, matchesMediaQuery } from '../utils/viewport.js';
 
 export default function NewMapProjectDialog({
   isOpen = false,
@@ -20,7 +21,9 @@ export default function NewMapProjectDialog({
   const [submitError, setSubmitError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const overlayRef = useRef(null);
   const dialogRef = useRef(null);
+  const formRef = useRef(null);
   const nameInputRef = useRef(null);
   const openerRef = useRef(null);
   const titleId = useId();
@@ -86,6 +89,50 @@ export default function NewMapProjectDialog({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isSaving, onClose]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined' || !window.visualViewport) return undefined;
+    const viewport = window.visualViewport;
+    const overlay = overlayRef.current;
+    if (!overlay) return undefined;
+    let frame = 0;
+    let previousHeight = viewport.height;
+    const syncViewport = () => {
+      cancelAnimationFrame(frame);
+      if (
+        !(matchesMediaQuery(PHONE_MEDIA_QUERY) || matchesMediaQuery('(pointer: coarse)')) ||
+        viewport.scale !== 1
+      ) {
+        overlay.style.removeProperty('--planting-dialog-height');
+        overlay.style.removeProperty('--planting-dialog-top');
+        return;
+      }
+      overlay.style.setProperty('--planting-dialog-height', `${Math.round(viewport.height)}px`);
+      overlay.style.setProperty('--planting-dialog-top', `${Math.round(viewport.offsetTop)}px`);
+      if (viewport.height < previousHeight || viewport.height < window.innerHeight - 80) {
+        frame = requestAnimationFrame(() => {
+          const body = formRef.current;
+          const active = document.activeElement;
+          if (!body?.contains(active)) return;
+          const bounds = body.getBoundingClientRect();
+          const focus = active.getBoundingClientRect();
+          if (focus.bottom > bounds.bottom - 8) body.scrollTop += focus.bottom - bounds.bottom + 8;
+          else if (focus.top < bounds.top + 8) body.scrollTop -= bounds.top - focus.top + 8;
+        });
+      }
+      previousHeight = viewport.height;
+    };
+    syncViewport();
+    viewport.addEventListener('resize', syncViewport);
+    viewport.addEventListener('scroll', syncViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', syncViewport);
+      viewport.removeEventListener('scroll', syncViewport);
+      overlay.style.removeProperty('--planting-dialog-height');
+      overlay.style.removeProperty('--planting-dialog-top');
+    };
+  }, [isOpen]);
 
   if (!isOpen || isReadOnly) return null;
 
@@ -156,7 +203,8 @@ export default function NewMapProjectDialog({
 
   const content = (
     <div
-      className="fixed inset-0 z-[1550] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs"
+      ref={overlayRef}
+      className="fixed inset-0 z-[1550] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs phone:bottom-auto phone:top-[var(--planting-dialog-top,0px)] phone:h-[var(--planting-dialog-height,100dvh)]"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose?.();
       }}
@@ -166,9 +214,9 @@ export default function NewMapProjectDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-md rounded-2xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[92dvh] phone:max-h-[calc(var(--planting-dialog-height,100dvh)-1.5rem)] flex flex-col rounded-2xl border border-[var(--cr-border)] bg-[var(--harvest-surface)] text-[var(--harvest-ink)] shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--cr-border)] px-4 py-3.5 sm:px-5">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--cr-border)] px-4 py-3.5 sm:px-5 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
               <Sprout className="h-4 w-4" aria-hidden="true" />
@@ -188,7 +236,7 @@ export default function NewMapProjectDialog({
           </button>
         </div>
 
-        <form onSubmit={handleFormSubmit} className="p-4 sm:p-5 space-y-4">
+        <form ref={formRef} onSubmit={handleFormSubmit} className="overflow-y-auto p-4 sm:p-5 space-y-4">
           {!isRename && (
             <p className="text-xs leading-relaxed text-[var(--harvest-muted)]">
               Create a separate workspace for newly planted sugarcane fields. Planting fields stay

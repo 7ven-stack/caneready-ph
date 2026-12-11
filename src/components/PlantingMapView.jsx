@@ -283,6 +283,7 @@ export default React.memo(function PlantingMapView({
   drivePhotos = null,
   onOpenDrivePhotos = null,
   locateFieldRequest = null,
+  onConsumeLocateField = null,
   confirmAction,
   showToast,
   mapViewGetterRef,
@@ -323,6 +324,7 @@ export default React.memo(function PlantingMapView({
   const [searchedPin, setSearchedPin] = useState(null);
   const [isSearchPopupOpen, setIsSearchPopupOpen] = useState(false);
   const [copiedSearchPin, setCopiedSearchPin] = useState(false);
+  const [isToolbarSearchFocused, setIsToolbarSearchFocused] = useState(false);
 
   // Admin GIS modes ('view' | 'draw' | 'reshape' | 'cut') + Merge / Split / KML
   const [mapMode, setMapMode] = useState('view');
@@ -388,6 +390,7 @@ export default React.memo(function PlantingMapView({
   const haloLayersRef = useRef(new Map());
   const markerLayersRef = useRef(new Map());
   const fittedProjectIdRef = useRef(null);
+  const handledLocateNonceRef = useRef(0);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   const isDrawingRef = useRef(isDrawing);
@@ -948,7 +951,7 @@ export default React.memo(function PlantingMapView({
     map.on('click', handleMapClick);
 
     const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize({ pan: false });
+      map.invalidateSize({ pan: true, animate: false });
       syncSearchPopupPosition();
     });
     resizeObserver.observe(container);
@@ -2439,14 +2442,18 @@ export default React.memo(function PlantingMapView({
     setCoordError('No matching coordinate or planting field found.');
   };
 
-  // External locate request (e.g., from Planting Table row action)
+  // External locate request (e.g., from Planting Table row action) — consume once per nonce
   useEffect(() => {
-    if (!locateFieldRequest?.fieldId) return;
-    const match = fields.find((f) => String(f.id) === String(locateFieldRequest.fieldId));
-    if (match) {
-      flyToFieldWithoutZoomingOut(match);
-    }
-  }, [locateFieldRequest, fields, flyToFieldWithoutZoomingOut]);
+    const nonce = locateFieldRequest?.nonce;
+    const targetId = locateFieldRequest?.fieldId;
+    if (!nonce || !targetId || handledLocateNonceRef.current === nonce) return;
+    if (!mapInstanceRef.current || !fields.length) return;
+    const match = fields.find((f) => String(f.id) === String(targetId));
+    if (!match) return;
+    handledLocateNonceRef.current = nonce;
+    flyToFieldWithoutZoomingOut(match);
+    onConsumeLocateField?.(nonce);
+  }, [locateFieldRequest, fields, flyToFieldWithoutZoomingOut, onConsumeLocateField]);
 
   const handleCopyPin = async () => {
     const text = searchedPin?.coordDisplay || '';
@@ -2709,18 +2716,24 @@ export default React.memo(function PlantingMapView({
 
   const sheetSnapPoints = useMemo(() => {
     const peek = 64;
-    const half = Math.max(240, Math.round(workH * 0.48));
-    const full = Math.max(half + 60, Math.round(workH * 0.86));
+    const full =
+      workH > 0
+        ? Math.max(peek, Math.min(workH - 56, Math.round(workH * (isPhone ? 0.85 : 0.86))))
+        : 320;
+    const half = Math.min(
+      full,
+      Math.max(peek + (isPhone ? 24 : 48), Math.round(workH * 0.48))
+    );
     return [
       ['peek', peek],
       ['half', half],
       ['full', full],
     ];
-  }, [workH]);
+  }, [workH, isPhone]);
 
   const snapHeight =
     (sheetSnapPoints.find(([name]) => name === sheetSnap) || sheetSnapPoints[0])[1];
-  const sheetHeight = sheetDragH ?? snapHeight;
+  const sheetHeight = Math.min(sheetDragH ?? snapHeight, sheetSnapPoints[2][1]);
   const showSheetBody = sheetHeight > 92;
 
   const startSheetDrag = useCallback(
@@ -2988,7 +3001,9 @@ export default React.memo(function PlantingMapView({
           : undefined
       }
       data-sheet-crowded={
-        isPhone && !showMobileCard && showSheetBody && workH - sheetHeight < 176 ? 'true' : undefined
+        isPhone && !showMobileCard && !isToolbarSearchFocused && showSheetBody && workH - sheetHeight < 176
+          ? 'true'
+          : undefined
       }
       data-dock-covered={
         isPhone && !showMobileCard && workH > 0 && workH - sheetHeight < 280 ? 'true' : undefined
@@ -3004,6 +3019,7 @@ export default React.memo(function PlantingMapView({
         onClearCoordError={() => setCoordError('')}
         onSearchSubmit={handleSearchSubmit}
         onClearSearch={handleClearSearch}
+        onSearchFocusChange={setIsToolbarSearchFocused}
         basemapKey={basemapKey}
         onChangeBasemap={setBasemapKey}
         canFitAll={visibleFilteredFields.length > 0}
