@@ -13,27 +13,27 @@
   --analytics-scrollbar: var(--harvest-muted);
   --analytics-accent-text: var(--harvest-teal);
   --analytics-selected: var(--harvest-selected);
-  --analytics-track: var(--harvest-track);
-  --analytics-chart-accent: var(--harvest-teal);
-  /* Harvest status colors shared by the donut, its legend, and the Area breakdown bar. */
-  --analytics-status-cut: var(--cr-status-harvested);
-  --analytics-status-partly-cut: var(--cr-status-partial);
-  --analytics-status-no-cut: var(--cr-status-planned);
-  /* Peak highlight in the logged charts: neutral ink tone so it never reads as a harvest status color. */
-  --analytics-chart-peak: color-mix(in oklab, var(--analytics-text) 82%, var(--analytics-surface));
-  --analytics-tooltip-shadow: 0 6px 20px color-mix(in oklab, var(--analytics-text) 10%, transparent);
+  --analytics-track: var(--harvest-progress-track-bg, var(--harvest-track));
+  --analytics-chart-accent: color-mix(in oklab, var(--cr-status-harvested, #10b981) 70%, var(--harvest-primary-solid));
+  /* Harvest area status colors aligned with the updated Table harvest progress palette (emerald / orange / cool slate). */
+  --analytics-status-cut: var(--cr-status-harvested, #10b981);
+  --analytics-status-partly-cut: var(--cr-status-partial, #f97316);
+  --analytics-status-no-cut: color-mix(in oklab, var(--cr-status-nodate, #64748b) 68%, var(--harvest-track));
+  /* Peak highlight in the logged charts: neutral dark slate so it never reads as a harvest status color. */
+  --analytics-chart-peak: color-mix(in oklab, var(--analytics-text) 84%, var(--analytics-surface));
+  --analytics-tooltip-shadow: 0 8px 24px -4px color-mix(in oklab, var(--analytics-text) 14%, transparent);
   --analytics-space-1: 0.25rem;
   --analytics-space-2: 0.5rem;
   --analytics-space-3: 0.75rem;
   --analytics-space-4: 1rem;
   --analytics-radius-control: var(--harvest-control-radius);
-  --analytics-radius-card: var(--harvest-card-radius);
+  --analytics-radius-card: 0.875rem;
   --analytics-radius-workspace: 1.25rem;
   --analytics-type-label: 0.75rem;
   --analytics-type-body: 0.875rem;
-  --analytics-type-value: 1.625rem;
+  --analytics-type-value: 1.75rem;
   --analytics-select-width: 9rem;
-  --analytics-donut-size: 12rem;
+  --analytics-donut-size: 12.25rem;
   --analytics-directory-body-height: clamp(360px, 50dvh, 560px);
   --analytics-directory-header-height: 2.5rem;
   --analytics-directory-name-min: 15rem;
@@ -42,7 +42,9 @@
 
 html.dark .analytics-root {
   color-scheme: dark;
-  --analytics-tooltip-shadow: 0 10px 28px -4px rgba(2, 6, 23, 0.72);
+  --analytics-chart-accent: var(--cr-status-harvested, #34d399);
+  --analytics-status-no-cut: color-mix(in oklab, var(--cr-status-nodate, #94a3b8) 58%, var(--harvest-track));
+  --analytics-tooltip-shadow: 0 12px 30px -4px rgba(2, 6, 23, 0.76);
 }
 
 .analytics-root {
@@ -202,29 +204,23 @@ html.dark .analytics-root {
   gap: 0.375rem;
 }
 
-.planter-analytics-harvest-grid {
+.planter-analytics-overview {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.planter-analytics-top-row {
   display: grid;
   min-inline-size: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "kpis" "donut" "chart" "rankings" "pacing" "breakdown";
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
-.planter-analytics-kpi-grid { grid-area: kpis; }
-.planter-analytics-area { grid-area: donut; }
-.planter-analytics-chart-card { grid-area: chart; }
-.planter-analytics-pacing { grid-area: pacing; }
-.planter-analytics-breakdown { grid-area: breakdown; }
-.planter-analytics-rankings { grid-area: rankings; }
-
 @media (min-width: 768px) {
-  .planter-analytics-harvest-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas:
-      "kpis kpis"
-      "donut chart"
-      "pacing breakdown"
-      "rankings rankings";
+  .planter-analytics-top-row {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 1.95fr);
   }
 }
 
@@ -418,9 +414,10 @@ html.dark .analytics-root {
 }
 
 .planter-analytics-card-title {
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.5rem;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.375rem;
 }
 
 .planter-analytics-ranking-slots {
@@ -451,9 +448,9 @@ html.dark .analytics-root {
 
 .planter-analytics-legend-mark {
   display: inline-block;
-  inline-size: 0.375rem;
-  block-size: 0.375rem;
-  margin-inline-end: 0.375rem;
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  margin-inline-end: 0.4375rem;
   border-radius: 50%;
 }
 
@@ -512,8 +509,313 @@ html.dark .analytics-root {
 .planter-analytics-area-legend > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--analytics-space-2);
+  padding: 0.3125rem 0.5rem;
+  margin-inline: -0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.planter-analytics-area-legend > div[data-active] {
+  border-color: var(--analytics-border);
+  background: color-mix(in oklab, var(--analytics-subtle) 75%, var(--analytics-surface));
+}
+
+.planter-analytics-area-legend > div[data-active] dt {
+  color: var(--analytics-text);
+  font-weight: 600;
+}
+
+.planter-analytics-donut-caption {
+  margin-block-start: 0.1875rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.planter-analytics-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1875rem 0.5625rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--analytics-subtle) 70%, var(--analytics-surface));
+  color: var(--analytics-muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.025em;
+  line-height: 1.2;
+}
+
+.planter-analytics-district-tag {
+  color: var(--analytics-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.planter-analytics-summary-accent {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.4375rem;
+  border: 1px solid color-mix(in oklab, var(--analytics-status-cut) 42%, var(--analytics-border));
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--analytics-status-cut) 12%, var(--analytics-surface));
+  color: var(--analytics-accent-text);
+  font-weight: 650;
+}
+
+.planter-analytics-donut-segment {
+  cursor: pointer;
+  outline: none;
+}
+
+.planter-analytics-donut-arc {
+  transition: stroke-width 140ms ease, opacity 140ms ease;
+}
+
+.planter-analytics-donut-segment[data-dimmed] .planter-analytics-donut-arc {
+  opacity: 0.28;
+}
+
+.planter-analytics-donut-segment:focus-visible .planter-analytics-donut-arc {
+  filter: drop-shadow(0 0 2px var(--analytics-focus));
+}
+
+.planter-analytics-donut-tooltip {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 0.125rem;
+  inline-size: max-content;
+  max-inline-size: min(11.5rem, calc(100% - 0.5rem));
+  padding: 0.4375rem 0.6875rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: 0.625rem;
+  background: var(--analytics-surface);
+  box-shadow: var(--analytics-tooltip-shadow);
+  color: var(--analytics-text);
+  font-size: var(--analytics-type-label);
+  line-height: 1.25;
+  pointer-events: none;
+}
+
+.planter-analytics-donut-tooltip-values {
+  display: flex;
   align-items: baseline;
-  gap: var(--analytics-space-1);
+  gap: 0.25rem;
+  padding-inline-start: 0.875rem;
+}
+
+.planter-analytics-district-summary {
+  line-height: 1.35;
+}
+
+.planter-analytics-city-chip {
+  display: inline-flex;
+  min-block-size: 1.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline: 0.5625rem 0.4375rem;
+  border: 1px solid color-mix(in oklab, var(--harvest-teal) 50%, var(--analytics-border));
+  border-radius: 9999px;
+  background: var(--analytics-selected);
+  color: var(--analytics-text);
+  font-size: 0.6875rem;
+  line-height: 1;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.planter-analytics-city-chip:hover {
+  border-color: var(--harvest-teal);
+  background: color-mix(in oklab, var(--harvest-teal) 20%, var(--analytics-surface));
+}
+
+.planter-analytics-city-chip-dot {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--analytics-status-cut);
+}
+
+.planter-analytics-city-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  margin-inline-start: 0.125rem;
+  padding-inline-start: 0.375rem;
+  border-inline-start: 1px solid var(--analytics-border);
+  color: var(--analytics-accent-text);
+  font-weight: 650;
+}
+
+.planter-analytics-city-clear-inline {
+  display: inline-flex;
+  min-block-size: 1.5rem;
+  align-items: center;
+  padding-inline: 0.5625rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: 9999px;
+  background: var(--analytics-surface);
+  color: var(--analytics-accent-text);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.planter-analytics-city-clear-inline:hover {
+  border-color: var(--harvest-teal);
+  background: var(--analytics-selected);
+}
+
+.planter-analytics-cities {
+  min-block-size: 0;
+}
+
+.planter-analytics-city-scroll {
+  min-block-size: 0;
+  padding: 2px;
+  margin: -2px;
+}
+
+@media (min-width: 768px) {
+  .planter-analytics-cities {
+    overflow: hidden;
+  }
+
+  .planter-analytics-city-scroll {
+    max-block-size: 24rem;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--analytics-scrollbar) transparent;
+    scrollbar-gutter: stable;
+  }
+}
+
+.planter-analytics-city-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+}
+
+@media (min-width: 640px) {
+  .planter-analytics-city-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.planter-analytics-city-card {
+  display: grid;
+  min-inline-size: 0;
+  min-block-size: 4.5rem;
+  align-content: center;
+  gap: 0.4375rem;
+  padding: 0.6875rem 0.875rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: 0.6875rem;
+  background: color-mix(in oklab, var(--analytics-surface) 94%, var(--analytics-subtle));
+  color: var(--analytics-text);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.planter-analytics-city-card:not(.planter-analytics-city-card-skeleton) {
+  cursor: pointer;
+}
+
+.planter-analytics-city-card:not(.planter-analytics-city-card-skeleton):hover {
+  border-color: color-mix(in oklab, var(--harvest-teal) 52%, var(--analytics-border));
+  background: color-mix(in oklab, var(--harvest-row-hover) 55%, var(--analytics-surface));
+  box-shadow: 0 2px 6px -2px color-mix(in oklab, var(--analytics-text) 10%, transparent);
+}
+
+.planter-analytics-city-card[data-selected] {
+  border-color: var(--harvest-teal);
+  background: var(--analytics-selected);
+  box-shadow: inset 0 0 0 1px var(--harvest-teal);
+}
+
+.planter-analytics-city-name {
+  color: var(--analytics-accent-text);
+  font-size: var(--analytics-type-body);
+  letter-spacing: -0.005em;
+  line-height: 1.25;
+}
+
+.planter-analytics-city-pct {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0.0625rem 0.4375rem;
+  border: 1px solid color-mix(in oklab, var(--analytics-status-cut) 38%, var(--analytics-border));
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--analytics-status-cut) 11%, var(--analytics-surface));
+  color: var(--analytics-accent-text);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.planter-analytics-city-pct[data-zero] {
+  border-color: var(--analytics-border);
+  background: var(--analytics-subtle);
+  color: var(--analytics-muted);
+}
+
+.planter-analytics-city-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  color: var(--analytics-muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.planter-analytics-city-legend strong {
+  color: var(--analytics-text);
+  font-weight: 650;
+}
+
+.planter-analytics-city-sep {
+  color: color-mix(in oklab, var(--analytics-muted) 55%, transparent);
+}
+
+.planter-analytics-city-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  white-space: nowrap;
+}
+
+.planter-analytics-city-stat > i {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+
+.planter-analytics-city-progress {
+  inline-size: 100%;
+  block-size: 0.375rem;
+  overflow: hidden;
+  border: 1px solid var(--analytics-border);
+  border-radius: 9999px;
+  background: var(--analytics-track);
+}
+
+.planter-analytics-city-progress-fill {
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--analytics-status-cut);
+  transition: width 180ms ease;
 }
 
 .planter-analytics-area-legend dd {
@@ -541,23 +843,27 @@ html.dark .analytics-root {
   display: grid;
   min-inline-size: 0;
   flex: none;
-  grid-template-columns: repeat(3, 2.75rem);
+  grid-template-columns: repeat(3, minmax(2.5rem, auto));
+  gap: 2px;
   padding: 2px;
-  border-radius: 9999px;
+  border: 1px solid var(--analytics-border);
+  border-radius: 0.6875rem;
   color: var(--analytics-muted);
-  background: var(--analytics-subtle);
+  background: color-mix(in oklab, var(--analytics-subtle) 75%, var(--analytics-surface));
 }
 
 .planter-analytics-chart-range label > span {
   display: grid;
-  min-inline-size: 2.75rem;
-  min-block-size: 2.75rem;
+  min-inline-size: 2.375rem;
+  min-block-size: 1.875rem;
+  padding-inline: 0.5625rem;
   place-content: center;
   grid-auto-flow: column;
-  border-radius: 9999px;
+  border-radius: 0.5rem;
   cursor: pointer;
   font-size: var(--analytics-type-label);
   font-weight: 650;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .planter-analytics-chart-range input:enabled + span:hover {
@@ -569,7 +875,7 @@ html.dark .analytics-root {
 .planter-analytics-chart-range input:enabled:checked + span:hover {
   color: var(--harvest-on-primary);
   background: var(--harvest-primary-solid);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--analytics-text) 25%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--analytics-text) 20%, transparent);
 }
 
 .planter-analytics-chart-range input:focus-visible + span,
@@ -587,19 +893,22 @@ html.dark .analytics-root {
   display: grid;
   max-inline-size: 100%;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 0.125rem;
-  border-radius: 9999px;
-  background: var(--analytics-subtle);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--analytics-border);
+  border-radius: 0.6875rem;
+  background: color-mix(in oklab, var(--analytics-subtle) 75%, var(--analytics-surface));
 }
 
 .planter-analytics-range button {
-  min-inline-size: 2.75rem;
-  min-block-size: 2.75rem;
-  padding-inline: 0.625rem;
-  border-radius: 9999px;
+  min-inline-size: 2.5rem;
+  min-block-size: 1.875rem;
+  padding-inline: 0.6875rem;
+  border-radius: 0.5rem;
   color: var(--analytics-muted);
   font-size: var(--analytics-type-label);
   font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .planter-analytics-range button:hover {
@@ -610,7 +919,7 @@ html.dark .analytics-root {
 .planter-analytics-range button[aria-pressed='true'] {
   color: var(--harvest-on-primary);
   background: var(--harvest-primary-solid);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--analytics-text) 25%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--analytics-text) 20%, transparent);
 }
 
 .planter-analytics-ranking-metric {
@@ -623,11 +932,12 @@ html.dark .analytics-root {
 
 .planter-analytics-metric-toggle {
   flex: none;
-  inline-size: clamp(7.25rem, 15vw, 11rem);
+  inline-size: auto;
+  grid-template-columns: repeat(2, auto);
 }
 
 .planter-analytics-metric-toggle button {
-  padding-inline: var(--analytics-space-1);
+  padding-inline: 0.6875rem;
 }
 
 .planter-analytics-sample-badge {
@@ -665,9 +975,10 @@ html.dark .analytics-root {
 
 .planter-analytics-chart-tooltip {
   flex-wrap: wrap;
-  padding: var(--analytics-space-1) var(--analytics-space-2);
-  border-radius: var(--analytics-radius-control);
-  background: var(--analytics-subtle);
+  padding: 0.25rem 0.5625rem;
+  border: 1px solid var(--analytics-border);
+  border-radius: 0.5rem;
+  background: color-mix(in oklab, var(--analytics-subtle) 75%, var(--analytics-surface));
   line-height: 1rem;
 }
 
@@ -997,9 +1308,9 @@ html.dark .analytics-root {
 @media (max-width: 767.98px), (max-width: 1023.98px) and (max-height: 500px) and (orientation: landscape) {
   .planter-analytics-scroll {
     scrollbar-gutter: auto;
-    padding-block-start: 0;
+    padding-block-start: 0.5rem;
     padding-inline: max(0.5rem, env(safe-area-inset-left, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
-    scroll-padding-block-start: 3.75rem;
+    scroll-padding-block-start: 1rem;
     /* The mobile shell already reserves the nav height outside this scroller. */
     scroll-padding-block-end: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
   }
@@ -1007,38 +1318,22 @@ html.dark .analytics-root {
   .planter-analytics-workspace { padding-inline: 0; }
 
   .planter-analytics-data,
-  .planter-analytics-harvest-grid,
-  .planter-analytics-kpi-grid { gap: 0.5rem; }
-
-  .planter-analytics-overview-header { display: contents; }
-
-  .planter-analytics-display {
-    padding-block-start: 0.5rem;
-    font-size: 1.5rem;
-    line-height: 2rem;
-    font-weight: 600;
-    letter-spacing: -0.025em;
-  }
-
-  .planter-analytics-overview-actions {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 5;
-    padding-block-end: 0.5rem;
-    background: var(--analytics-page);
-  }
+  .planter-analytics-overview,
+  .planter-analytics-top-row,
+  .planter-analytics-kpi-grid { gap: 0.625rem; }
 
   .planter-analytics-data[data-refreshing] { opacity: 1; }
   .planter-analytics-data[data-refreshing] > :is(.planter-analytics-overview, .planter-analytics-directory) { opacity: 0.7; }
 
-  .planter-analytics-chart-range {
+  .planter-analytics-chart-controls {
     inline-size: 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    justify-content: space-between;
   }
 
   .analytics-root :is(.planter-analytics-control, .planter-analytics-option, .planter-analytics-range button,
-    .planter-analytics-chart-range label > span, .planter-analytics-directory-more button, .planter-analytics-table button) {
-    min-block-size: 3rem;
+    .planter-analytics-chart-range label > span, .planter-analytics-city-chip, .planter-analytics-city-clear-inline,
+    .planter-analytics-directory-more button, .planter-analytics-table button) {
+    min-block-size: 2.5rem;
   }
 
   .analytics-root :is(.planter-analytics-control, .planter-analytics-range button, .planter-analytics-option,
@@ -1085,7 +1380,7 @@ html.dark .analytics-root {
   .planter-analytics-plot { min-block-size: clamp(220px, 64cqi, 15rem); }
   .planter-analytics-chart-legend:empty { display: none; }
 
-  .planter-analytics-metric-toggle { inline-size: 8.5rem; }
+  .planter-analytics-metric-toggle { inline-size: auto; }
   .planter-analytics-range button { font-size: var(--analytics-type-label); }
 
   .planter-analytics-pacing-stats,
@@ -1153,64 +1448,53 @@ html.dark .analytics-root {
   }
 }
 
-@container harvest-viewport (min-height: 40rem) {
+@container harvest-viewport (min-height: 34rem) {
   .planter-analytics-scroll {
     overflow: hidden;
-    padding: 0.75rem;
+    padding-block: 0.625rem 0.75rem;
   }
 
   .planter-analytics-workspace,
-  .planter-analytics-data {
+  .planter-analytics-data,
+  .planter-analytics-overview {
+    display: flex;
+    flex-direction: column;
     block-size: 100%;
+    min-block-size: 0;
   }
 
   .planter-analytics-workspace { padding-block-end: 0; }
 
-  .planter-analytics-data { grid-template-rows: auto auto minmax(0, 1fr); }
-
-  .planter-analytics-overview-header {
-    align-items: center;
-    padding-block-end: 0;
-  }
-
-  .planter-analytics-display { font-size: 1.875rem; }
-  .planter-analytics-directory-toggle { display: inline-flex; align-items: center; }
-
-  .planter-analytics-data:not([data-show-directory]) > .planter-analytics-directory,
-  .planter-analytics-data[data-show-directory] > .planter-analytics-overview,
-  .planter-analytics-data[data-show-directory] .planter-analytics-chart-range,
-  .planter-analytics-data[data-show-directory] .planter-analytics-range-meta {
-    display: none;
-  }
-
-  .planter-analytics-harvest-grid {
-    grid-template-columns: minmax(13rem, 1.25fr) minmax(0, 2.55fr) minmax(15rem, 1.25fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "kpis kpis rankings"
-      "donut chart rankings"
-      "pacing breakdown rankings";
+  .planter-analytics-overview {
+    flex: 1;
     gap: 0.75rem;
   }
 
-  .planter-analytics-kpi-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.75rem;
-  }
-
-  .planter-analytics-analysis-card,
-  .planter-analytics-kpi {
+  .planter-analytics-top-row {
+    flex: 0 0 clamp(16.5rem, 54%, 29rem);
     min-block-size: 0;
-    padding: 1rem;
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.15fr);
+    gap: 0.75rem;
+  }
+
+  .planter-analytics-cities {
+    flex: 1;
+    min-block-size: 0;
+  }
+
+  .planter-analytics-analysis-card {
+    min-block-size: 0;
+    padding: 0.875rem 1rem;
+    gap: 0.375rem;
+  }
+
+  .planter-analytics-cities.planter-analytics-analysis-card {
     gap: 0.5rem;
   }
 
-  .planter-analytics-kpi {
-    grid-template-rows: auto 1fr auto;
+  .planter-analytics-city-scroll {
+    max-block-size: none;
   }
-
-  .planter-analytics-kpi-value { font-size: clamp(1.375rem, 16cqi, 2rem); }
-  .planter-analytics-kpi-unit { font-size: var(--analytics-type-label); }
 
   .planter-analytics-area-content {
     min-block-size: 0;
@@ -1293,12 +1577,12 @@ html.dark .analytics-root {
   }
 }
 
-html[data-mobile-scroll="true"] :is(.planter-analytics-scroll, .planter-analytics-ranking-body, .planter-analytics-rows) {
+html[data-mobile-scroll="true"] :is(.planter-analytics-scroll, .planter-analytics-city-scroll, .planter-analytics-ranking-body, .planter-analytics-rows) {
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
 }
 
-html[data-mobile-scroll="true"] :is(.planter-analytics-scroll, .planter-analytics-ranking-body, .planter-analytics-rows)::-webkit-scrollbar {
+html[data-mobile-scroll="true"] :is(.planter-analytics-scroll, .planter-analytics-city-scroll, .planter-analytics-ranking-body, .planter-analytics-rows)::-webkit-scrollbar {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
