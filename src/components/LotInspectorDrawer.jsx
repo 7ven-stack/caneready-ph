@@ -562,15 +562,7 @@ export default function LotInspectorDrawer({
 
   const persistHarvestEntries = (nextEntries, message, extra = {}) => {
     if (isReadOnly) return;
-    onSaveDispatch(renderedLot.id, {
-      scheduledDate: renderedLot.plannedHarvestDate || null,
-      precision: renderedLot.harvestPrecision || 'exact',
-      week: renderedLot.harvestWeek || null,
-      notes: renderedLot.harvestNotes || '',
-      contactNumber: renderedLot.contactNumber,
-      association: renderedLot.association,
-      barangay: renderedLot.barangay,
-      city: renderedLot.city,
+    return onSaveDispatch(renderedLot.id, {
       harvestEntries: nextEntries,
       ...extra,
     }, message);
@@ -787,39 +779,28 @@ export default function LotInspectorDrawer({
     setIsEditingInfo(true);
   };
 
-  const handleHarvestDateSubmit = (e) => {
+  const handleHarvestDateSubmit = async (e) => {
     e.preventDefault();
     if (isReadOnly || deliveryImport.current === renderedLot.id) return;
     const harvest = harvestPayloadFromPicker(plan);
     if (!harvest.scheduledDate) return;
-    onSaveDispatch(renderedLot.id, {
+    const res = await onSaveDispatch(renderedLot.id, {
       scheduledDate: harvest.scheduledDate,
       precision: harvest.precision,
       week: harvest.week,
       notes: harvestNotes.trim(),
-      contactNumber: renderedLot.contactNumber,
-      association: renderedLot.association,
-      barangay: renderedLot.barangay,
-      city: renderedLot.city,
-      harvestEntries: entries,
     });
-    setIsScheduleOpen(false);
+    if (res?.ok || res?.queued) setIsScheduleOpen(false);
   };
 
-  const handleClearHarvestDate = () => {
+  const handleClearHarvestDate = async () => {
     if (isReadOnly || deliveryImport.current === renderedLot.id) return;
-    onSaveDispatch(renderedLot.id, {
+    const res = await onSaveDispatch(renderedLot.id, {
       scheduledDate: null,
       precision: 'exact',
       week: null,
-      notes: renderedLot.harvestNotes || '',
-      contactNumber: renderedLot.contactNumber,
-      association: renderedLot.association,
-      barangay: renderedLot.barangay,
-      city: renderedLot.city,
-      harvestEntries: entries,
     });
-    setIsScheduleOpen(false);
+    if (res?.ok || res?.queued) setIsScheduleOpen(false);
   };
 
   const handleCancelEdit = () => {

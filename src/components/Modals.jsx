@@ -99,21 +99,18 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
+    const harvest = harvestPayloadFromPicker(plan);
+    if (!harvest.scheduledDate) return;
     setIsSaving(true);
     try {
-      const harvest = harvestPayloadFromPicker(plan);
-      await onSaveDispatch(lot.id, {
+      const res = await onSaveDispatch(lot.id, {
         scheduledDate: harvest.scheduledDate,
         precision: harvest.precision,
         week: harvest.week,
-        notes,
-        contactNumber: lot.contactNumber || '',
-        association: lot.association || 'APSSI',
-        barangay: lot.barangay || 'Brgy. Hawaiian',
-        city: lot.city || 'Silay City',
-        harvestEntries: lot.harvestEntries || [],
+        notes: notes.trim(),
       });
-      onClose();
+      if (res?.ok || res?.queued) onClose();
     } finally {
       setIsSaving(false);
     }
@@ -165,21 +162,22 @@ export function SetHarvestDateModal({ isOpen, lot, onClose, onSaveDispatch }) {
             {lot.plannedHarvestDate && (
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={async () => {
-                  await onSaveDispatch(lot.id, {
-                    scheduledDate: null,
-                    precision: 'exact',
-                    week: null,
-                    notes: '',
-                    contactNumber: lot.contactNumber || '',
-                    association: lot.association || 'APSSI',
-                    barangay: lot.barangay || 'Brgy. Hawaiian',
-                    city: lot.city || 'Silay City',
-                    harvestEntries: lot.harvestEntries || [],
-                  });
-                  onClose();
+                  if (isSaving) return;
+                  setIsSaving(true);
+                  try {
+                    const res = await onSaveDispatch(lot.id, {
+                      scheduledDate: null,
+                      precision: 'exact',
+                      week: null,
+                    });
+                    if (res?.ok || res?.queued) onClose();
+                  } finally {
+                    setIsSaving(false);
+                  }
                 }}
-                className="mr-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-bold"
+                className="mr-auto px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-bold disabled:opacity-50"
               >
                 Clear Date
               </button>

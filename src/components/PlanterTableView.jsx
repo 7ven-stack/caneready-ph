@@ -96,10 +96,11 @@ export default React.memo(function PlanterTableView({
   const [sortDir, setSortDir] = useState('asc');
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkPlan, setBulkPlan] = useState(() => harvestPickerFromLot(null));
-  const [bulkNotes, setBulkNotes] = useState('Planter group harvest schedule');
+  const [bulkNotes, setBulkNotes] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [openMenuLotId, setOpenMenuLotId] = useState(null);
   const [isBulkPickerOpen, setIsBulkPickerOpen] = useState(false);
+  const [isApplyingBulkDate, setIsApplyingBulkDate] = useState(false);
   const menuContainerRef = useRef(null);
   const tableRootRef = useRef(null);
 
@@ -274,18 +275,29 @@ export default React.memo(function PlanterTableView({
     );
   };
 
-  const handleApplyBulkDate = (e) => {
+  const handleApplyBulkDate = async (e) => {
     e.preventDefault();
-    if (isReadOnly || selectedIds.length === 0 || !onBulkScheduleHarvest) return;
+    if (isReadOnly || isApplyingBulkDate || selectedIds.length === 0 || !onBulkScheduleHarvest) return;
     const harvest = harvestPayloadFromPicker(bulkPlan);
     if (!harvest.scheduledDate) return;
-    onBulkScheduleHarvest(selectedIds, {
-      scheduledDate: harvest.scheduledDate,
-      precision: harvest.precision,
-      week: harvest.week,
-      notes: bulkNotes,
-    });
-    setSelectedIds([]);
+    const trimmedNotes = bulkNotes.trim();
+    setIsApplyingBulkDate(true);
+    try {
+      const res = await onBulkScheduleHarvest(selectedIds, {
+        scheduledDate: harvest.scheduledDate,
+        precision: harvest.precision,
+        week: harvest.week,
+        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+      });
+      if (res?.failedIds?.length) {
+        setSelectedIds(res.failedIds);
+      } else {
+        setSelectedIds([]);
+        setBulkNotes('');
+      }
+    } finally {
+      setIsApplyingBulkDate(false);
+    }
   };
 
   const isCompact = density === 'compact';
@@ -1171,9 +1183,10 @@ export default React.memo(function PlanterTableView({
               />
               <button
                 type="submit"
-                className="harvest-table-control harvest-table-primary min-h-9 px-3 font-semibold transition-colors"
+                disabled={isApplyingBulkDate}
+                className="harvest-table-control harvest-table-primary min-h-9 px-3 font-semibold transition-colors disabled:opacity-60"
               >
-                Apply Date
+                {isApplyingBulkDate ? 'Saving...' : 'Apply Date'}
               </button>
             </div>
           )}
