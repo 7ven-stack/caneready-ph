@@ -274,15 +274,91 @@ app.patch('/api/lots/:id/brix', async (req, res) => {
   }
 });
 
+function parseStoredJsonObject(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function mergeStoredDispatch(existingLot, incoming) {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return incoming;
+  const base = parseStoredJsonObject(existingLot?.dispatch);
+  const labelPos = parseStoredJsonObject(existingLot?.labelPos ?? existingLot?.label_pos);
+  const merged = { ...base };
+
+  if (!Object.hasOwn(merged, 'scheduledDate')) {
+    merged.scheduledDate = existingLot?.plannedHarvestDate ?? null;
+  }
+  if (!Object.hasOwn(merged, 'notes') && typeof existingLot?.harvestNotes === 'string') {
+    merged.notes = existingLot.harvestNotes;
+  }
+  for (const key of ['contactNumber', 'association', 'barangay', 'city']) {
+    const fallback = existingLot?.[key] ?? labelPos[key];
+    if (!Object.hasOwn(merged, key) && typeof fallback === 'string') {
+      merged[key] = fallback;
+    }
+  }
+  const fallbackEntries = existingLot?.harvestEntries ?? labelPos.harvestEntries;
+  if (!Object.hasOwn(merged, 'harvestEntries') && Array.isArray(fallbackEntries)) {
+    merged.harvestEntries = fallbackEntries;
+  }
+  const fallbackMulti = existingLot?.multiCoordinates ?? labelPos.multiCoordinates;
+  if (!Object.hasOwn(merged, 'multiCoordinates') && Array.isArray(fallbackMulti)) {
+    merged.multiCoordinates = fallbackMulti;
+  }
+  if (!Object.hasOwn(merged, 'harvestOngoing') && existingLot?.harvestOngoing !== undefined) {
+    merged.harvestOngoing = existingLot.harvestOngoing;
+  }
+  if (!Object.hasOwn(merged, 'harvestActivity') && Array.isArray(existingLot?.harvestActivity)) {
+    merged.harvestActivity = existingLot.harvestActivity;
+  }
+
+  Object.assign(merged, incoming);
+  if (merged.scheduledDate === null && !Object.hasOwn(incoming, 'precision') && !Object.hasOwn(incoming, 'week')) {
+    merged.precision = 'exact';
+    merged.week = null;
+  } else if (merged.precision === 'exact' && !Object.hasOwn(incoming, 'week')) {
+    merged.week = null;
+  }
+  return merged;
+}
+
 app.patch('/api/lots/:id/dispatch', async (req, res) => {
   try {
     const { id } = req.params;
     if (!validLotId(id)) throw new InvalidLotInput();
-    const existingLot = DB_ENGINE !== 'mysql' && DB_ENGINE !== 'mongodb'
-      ? readJsonDb().find((lot) => lot.id === id)
-      : null;
-    const existingEntries = existingLot?.dispatch?.harvestEntries ?? existingLot?.harvestEntries ?? [];
-    const fields = parseDispatch(req.body, existingEntries);
+    if (
+      !req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+      !Object.hasOwn(req.body, 'dispatch') || Object.keys(req.body).some((key) => key !== 'dispatch')
+    ) {
+      throw new InvalidLotInput();
+    }
+
+    let existingLot = null;
+    if (DB_ENGINE === 'mysql' && mysqlPool) {
+      const [rows] = await mysqlPool.query('SELECT labelPos, dispatch FROM farm_lots WHERE id = ?', [id]);
+      if (!rows.length) return lotNotFound(res);
+      existingLot = rows[0];
+    } else if (DB_ENGINE === 'mongodb' && LotModel) {
+      existingLot = await LotModel.findOne({ id }).lean();
+      if (!existingLot) return lotNotFound(res);
+    } else {
+      existingLot = readJsonDb().find((lot) => lot.id === id);
+      if (!existingLot) return lotNotFound(res);
+    }
+
+    const existingDispatch = parseStoredJsonObject(existingLot.dispatch);
+    const existingLabelPos = parseStoredJsonObject(existingLot.labelPos ?? existingLot.label_pos);
+    const existingEntries = existingDispatch.harvestEntries ?? existingLot.harvestEntries ?? existingLabelPos.harvestEntries ?? [];
+    const mergedDispatch = mergeStoredDispatch(existingLot, req.body.dispatch);
+    const fields = parseDispatch({ dispatch: mergedDispatch }, existingEntries);
     const { dispatch } = fields;
 
     if (DB_ENGINE === 'mysql' && mysqlPool) {

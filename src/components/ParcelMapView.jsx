@@ -5236,14 +5236,6 @@ export default React.memo(function ParcelMapView({
     }
 
     onSaveDispatch(cuttingLot.id, {
-      scheduledDate: cuttingLot.plannedHarvestDate || null,
-      precision: cuttingLot.harvestPrecision || 'exact',
-      week: cuttingLot.harvestWeek || null,
-      notes: cuttingLot.harvestNotes || '',
-      contactNumber: cuttingLot.contactNumber,
-      association: cuttingLot.association,
-      barangay: cuttingLot.barangay,
-      city: cuttingLot.city,
       harvestEntries: nextEntries,
     });
 

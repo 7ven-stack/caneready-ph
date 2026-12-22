@@ -18,6 +18,7 @@ import {
   deleteFarmLot,
   updateLotBoundary,
   updateLotDispatch,
+  mergeLotDispatch,
   loadCachedLots,
   saveCachedLots,
   getPendingOperations as readPendingOperations,
@@ -2228,18 +2229,19 @@ export default function App({ session, user, isReadOnly = false }) {
     return handleUpdateLotDetails(lotId, { ...existing, ...updates, coordinates: existing.coordinates });
   };
 
-  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage, deliveries) => {
+  const handleSaveDispatch = async (lotId, incomingDispatch, harvestLogMessage, deliveries, options = {}) => {
+    const { suppressToast = false } = options;
     if (isReadOnly) {
-      notifyReadOnly();
+      if (!suppressToast) notifyReadOnly();
       return { ok: false, error: 'Read-only account' };
     }
 
-    // Dispatch writes replace the JSON, so keep tracker records across schedule and log edits.
+    // Dispatch writes replace the JSON column, so merge patches over existing dispatch data.
     const currentLot = rawLotsRef.current.find((lot) => lot.id === lotId);
+    if (!currentLot) return { ok: false, error: 'This parcel is no longer available.' };
     let importedCount = 0;
     let pendingParcelWrite;
     if (deliveries) {
-      if (!currentLot) return { ok: false, error: 'This parcel is no longer available.' };
       pendingParcelWrite = getPendingOperations().find((operation) => operation.lotId === lotId);
       if (currentLot.pendingSync && !pendingParcelWrite) {
         return { ok: false, error: 'This parcel is saving another change. Try again when it finishes.' };
@@ -2258,14 +2260,14 @@ export default function App({ session, user, isReadOnly = false }) {
       if (harvestEntries.length > 1000) {
         return { ok: false, error: 'This parcel’s harvest log can hold up to 1,000 entries.' };
       }
-      incomingDispatch = { scheduledDate: currentLot.plannedHarvestDate ?? null, ...currentLot.dispatch, harvestEntries };
+      incomingDispatch = { harvestEntries };
       harvestLogMessage = `Imported ${importedCount} mill ${importedCount === 1 ? 'delivery' : 'deliveries'}.`;
     }
-    const dispatchData = {
-      ...(currentLot?.harvestOngoing ? { harvestOngoing: currentLot.harvestOngoing } : {}),
-      ...(currentLot?.dispatch?.harvestActivity?.length ? { harvestActivity: currentLot.dispatch.harvestActivity } : {}),
-      ...incomingDispatch,
-    };
+    const dispatchPatch =
+      incomingDispatch && typeof incomingDispatch === 'object' && !Array.isArray(incomingDispatch)
+        ? incomingDispatch
+        : {};
+    const dispatchData = mergeLotDispatch(currentLot, dispatchPatch);
 
     // Check the parcel version before applying an import locally so a stale scan cannot replace newer entries.
     let importResult;
@@ -2273,7 +2275,10 @@ export default function App({ session, user, isReadOnly = false }) {
       markLocalWrite(lotId);
       importResult = pendingParcelWrite
         ? { ok: false, error: 'This parcel has changes waiting to sync' }
-        : await updateLotDispatch(lotId, dispatchData, { expectedVersion: currentLot.rowVersion });
+        : await updateLotDispatch(lotId, dispatchData, {
+            expectedVersion: currentLot.rowVersion,
+            patch: dispatchPatch,
+          });
       if (importResult.code === 'LOT_CONFLICT') {
         await syncLots();
         return { ok: false, error: 'This parcel changed while saving. Review the deliveries and try again.' };
@@ -2285,16 +2290,16 @@ export default function App({ session, user, isReadOnly = false }) {
         lot.id === lotId
           ? {
               ...lot,
-              plannedHarvestDate: dispatchData?.scheduledDate || null,
-              harvestPrecision: dispatchData?.precision === 'week' ? 'week' : 'exact',
-              harvestWeek: dispatchData?.precision === 'week' ? dispatchData?.week ?? null : null,
-              harvestNotes: dispatchData?.notes || '',
-              harvestEntries: dispatchData?.harvestEntries !== undefined ? dispatchData.harvestEntries : lot.harvestEntries,
-              harvestOngoing:
-                dispatchData && Object.hasOwn(dispatchData, 'harvestOngoing')
-                  ? dispatchData.harvestOngoing
-                  : lot.harvestOngoing ?? null,
-              dispatch: { ...lot.dispatch, ...dispatchData },
+              plannedHarvestDate: dispatchData.scheduledDate,
+              harvestPrecision: dispatchData.precision,
+              harvestWeek: dispatchData.week,
+              harvestNotes: dispatchData.notes,
+              harvestEntries: dispatchData.harvestEntries,
+              harvestOngoing: dispatchData.harvestOngoing ?? null,
+              ...(dispatchData.multiCoordinates !== undefined
+                ? { multiCoordinates: dispatchData.multiCoordinates ?? lot.multiCoordinates }
+                : {}),
+              dispatch: dispatchData,
               pendingSync: true,
             }
           : lot
@@ -2302,36 +2307,64 @@ export default function App({ session, user, isReadOnly = false }) {
     );
 
     markLocalWrite(lotId);
-    const res = importResult ?? await updateLotDispatch(lotId, dispatchData);
+    const res = importResult ?? await updateLotDispatch(lotId, dispatchData, { patch: dispatchPatch });
     if (!res.ok) {
+      const isRetryable = classifyPendingError(res.error) === 'retry';
       const nextQueue = enqueuePendingOperation({
         type: 'UPDATE_DISPATCH',
         lotId,
-        payload: { dispatch: dispatchData },
+        payload: { dispatch: dispatchData, patch: dispatchPatch },
+        expectedVersion: currentLot.rowVersion,
         lastError: res.error,
       });
       setPendingOps(nextQueue);
-      showToast(
-        'warning',
-        `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Pending (${lotId})`,
-        `${res.error}. Queued for automatic retry.`
-      );
-      return deliveries ? { ...res, importedCount, queued: true } : res;
+      if (!suppressToast) {
+        showToast(
+          isRetryable ? 'warning' : 'error',
+          isRetryable
+            ? `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Pending (${lotId})`
+            : `${harvestLogMessage ? 'Harvest Log' : 'Harvest Date'} Save Failed (${lotId})`,
+          isRetryable
+            ? `${res.error}. Queued for automatic retry.`
+            : `${res.error}. Saved locally for review.`
+        );
+      }
+      return deliveries
+        ? { ...res, importedCount, queued: isRetryable }
+        : { ...res, queued: isRetryable };
     }
 
     markLocalWrite(lotId, res.data?.row_version);
     setRawLots((prev) =>
-      prev.map((lot) =>
-        lot.id === lotId ? { ...lot, rowVersion: res.data?.row_version ?? lot.rowVersion, pendingSync: false } : lot
-      )
+      prev.map((lot) => {
+        if (lot.id !== lotId) return lot;
+        const syncedDispatch = res.data?.dispatch
+          ? mergeLotDispatch({ ...lot, dispatch: res.data.dispatch }, {})
+          : dispatchData;
+        return {
+          ...lot,
+          plannedHarvestDate: syncedDispatch.scheduledDate,
+          harvestPrecision: syncedDispatch.precision,
+          harvestWeek: syncedDispatch.week,
+          harvestNotes: syncedDispatch.notes,
+          harvestEntries: syncedDispatch.harvestEntries,
+          harvestOngoing: syncedDispatch.harvestOngoing ?? null,
+          ...(syncedDispatch.multiCoordinates ? { multiCoordinates: syncedDispatch.multiCoordinates } : {}),
+          rowVersion: res.data?.row_version ?? lot.rowVersion,
+          dispatch: syncedDispatch,
+          pendingSync: false,
+        };
+      })
     );
-    showToast(
-      'success',
-      harvestLogMessage ? 'Harvest Log Updated' : 'Planned Harvest Date Saved',
-      harvestLogMessage ?? (dispatchData?.scheduledDate
-        ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
-        : `${lotId} harvest date cleared.`)
-    );
+    if (!suppressToast) {
+      showToast(
+        'success',
+        harvestLogMessage ? 'Harvest Log Updated' : 'Planned Harvest Date Saved',
+        harvestLogMessage ?? (dispatchData?.scheduledDate
+          ? `${lotId} planned for ${describeHarvestPlan(dispatchData)}.`
+          : `${lotId} harvest date cleared.`)
+      );
+    }
     return deliveries ? { ...res, importedCount } : res;
   };
 
@@ -2341,26 +2374,68 @@ export default function App({ session, user, isReadOnly = false }) {
   ) => {
     if (isReadOnly) {
       notifyReadOnly();
-      return;
+      return { ok: false, succeededCount: 0, failedCount: Array.isArray(lotIds) ? lotIds.length : 0, failedIds: lotIds || [] };
     }
-    for (const id of lotIds) {
-      const lotObj = evaluatedLots.find((l) => l.id === id);
-      await handleSaveDispatch(id, {
-        scheduledDate,
-        precision,
-        week,
-        notes: notes || '',
-        contactNumber: lotObj?.contactNumber || '',
-        association: lotObj?.association || 'APSSI',
-        barangay: lotObj?.barangay || '',
-        city: lotObj?.city || 'Silay City',
-      });
+    const uniqueIds = Array.isArray(lotIds) ? [...new Set(lotIds.filter(Boolean))] : [];
+    if (uniqueIds.length === 0) {
+      return { ok: true, succeededCount: 0, failedCount: 0, failedIds: [] };
     }
-    showToast(
-      'success',
-      'Bulk Harvest Date Applied',
-      `Set planned harvest (${describeHarvestPlan({ scheduledDate, precision, week })}) for ${lotIds.length} lot(s).`
-    );
+    const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
+    const schedulePatch = {
+      scheduledDate: scheduledDate || null,
+      precision: precision === 'week' ? 'week' : 'exact',
+      week: precision === 'week' ? week : null,
+      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+    };
+
+    let succeededCount = 0;
+    let queuedCount = 0;
+    let firstError = '';
+    const failedIds = [];
+
+    for (const id of uniqueIds) {
+      const res = await handleSaveDispatch(id, schedulePatch, null, null, { suppressToast: true });
+      if (res?.ok) {
+        succeededCount += 1;
+      } else {
+        failedIds.push(id);
+        if (res?.queued) queuedCount += 1;
+        if (!firstError && res?.error) firstError = res.error;
+      }
+    }
+
+    const failedCount = failedIds.length;
+    const planLabel = scheduledDate
+      ? describeHarvestPlan({ scheduledDate, precision, week })
+      : 'cleared date';
+
+    if (succeededCount > 0 && failedCount === 0) {
+      showToast(
+        'success',
+        'Bulk Harvest Date Applied',
+        `Set planned harvest (${planLabel}) for ${succeededCount} ${succeededCount === 1 ? 'lot' : 'lots'}.`
+      );
+    } else if (succeededCount > 0) {
+      const detail = queuedCount === failedCount
+        ? 'queued offline for retry'
+        : firstError || 'check pending review';
+      showToast(
+        'warning',
+        'Bulk Harvest Date Partially Saved',
+        `Saved ${succeededCount} of ${uniqueIds.length} lots (${planLabel}); ${failedCount} failed (${detail}).`
+      );
+    } else {
+      const allQueued = queuedCount === failedCount && failedCount > 0;
+      showToast(
+        allQueued ? 'warning' : 'error',
+        allQueued ? 'Bulk Harvest Date Pending Sync' : 'Bulk Harvest Date Failed',
+        allQueued
+          ? `0 of ${uniqueIds.length} lots saved online; ${failedCount} failed to reach server and queued for retry.`
+          : `0 of ${uniqueIds.length} lots saved; ${failedCount} failed${firstError ? ` (${firstError})` : ''}.`
+      );
+    }
+
+    return { ok: failedCount === 0, succeededCount, failedCount, failedIds };
   };
 
   const handleExport = async (format) => {

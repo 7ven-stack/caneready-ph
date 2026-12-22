@@ -223,14 +223,35 @@ export function enqueuePendingOperation(op, scope = getLotStorageScope()) {
     (item) =>
       !(item.lotId === op.lotId && item.type === op.type && op.type !== 'CREATE_LOT')
   );
+  let nextOp = op;
+  if (op.type === 'UPDATE_DISPATCH' && previous?.payload) {
+    const prevPatch = previous.payload.patch;
+    const currPatch = op.payload?.patch;
+    const combinedPatch =
+      prevPatch && typeof prevPatch === 'object' && currPatch && typeof currPatch === 'object'
+        ? { ...prevPatch, ...currPatch }
+        : undefined;
+    const combinedDispatch = mergeLotDispatch(
+      { dispatch: previous.payload.dispatch },
+      currPatch ?? op.payload?.dispatch
+    );
+    nextOp = {
+      ...op,
+      payload: {
+        ...op.payload,
+        dispatch: combinedDispatch,
+        ...(combinedPatch ? { patch: combinedPatch } : {}),
+      },
+    };
+  }
   const entry = {
     opId:
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : 'op-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
     timestamp: new Date().toISOString(),
-    ...op,
-    expectedVersion: previous ? previous.expectedVersion : op.expectedVersion,
+    ...nextOp,
+    expectedVersion: previous ? previous.expectedVersion : nextOp.expectedVersion,
     owner: scope.key,
   };
   const next = [...filtered, entry];
@@ -485,9 +506,20 @@ export function fromSqlRow(row, { includeGeometry = true } = {}) {
       notes: harvestNotes,
       contactNumber,
       association,
-      barangay,
-      city,
+      ...(savedBarangay !== undefined
+        ? { barangay: String(savedBarangay ?? '') }
+        : fallbackSeed.barangay !== undefined
+        ? { barangay: String(fallbackSeed.barangay) }
+        : {}),
+      ...(savedCity !== undefined
+        ? { city: String(savedCity ?? '') }
+        : fallbackSeed.city !== undefined
+        ? { city: String(fallbackSeed.city) }
+        : {}),
       harvestEntries,
+      ...(dispatchObj?.multiCoordinates !== undefined
+        ? { multiCoordinates: normalizeMultiCoordinates(dispatchObj.multiCoordinates) }
+        : {}),
       harvestOngoing,
       harvestActivity: normalizeHarvestActivity(dispatchObj?.harvestActivity ?? row.harvestActivity),
     },
@@ -523,26 +555,21 @@ export function mergeLotsWithPendingOps(remoteLots, pendingOps = getPendingOpera
           pendingSync: true,
         });
       } else if (type === 'UPDATE_DISPATCH') {
-        const nextEntries =
-          payload.dispatch?.harvestEntries !== undefined
-            ? normalizeHarvestEntries(payload.dispatch.harvestEntries)
-            : current.harvestEntries;
+        const mergedDispatch = mergeLotDispatch(current, payload?.patch ?? payload?.dispatch);
         lotMap.set(lotId, {
           ...current,
-          plannedHarvestDate: payload.dispatch?.scheduledDate ?? current.plannedHarvestDate ?? null,
-          harvestPrecision:
-            payload.dispatch?.precision === 'week' ? 'week' : 'exact',
-          harvestWeek:
-            payload.dispatch?.precision === 'week'
-              ? payload.dispatch?.week ?? null
-              : null,
-          harvestNotes: payload.dispatch?.notes ?? current.harvestNotes ?? '',
-          harvestEntries: nextEntries,
-          harvestOngoing:
-            payload.dispatch && Object.hasOwn(payload.dispatch, 'harvestOngoing')
-              ? normalizeHarvestOngoing(payload.dispatch.harvestOngoing)
-              : current.harvestOngoing ?? null,
-          dispatch: { ...current.dispatch, ...payload.dispatch, harvestEntries: nextEntries },
+          plannedHarvestDate: mergedDispatch.scheduledDate,
+          harvestPrecision: mergedDispatch.precision,
+          harvestWeek: mergedDispatch.week,
+          harvestNotes: mergedDispatch.notes,
+          harvestEntries: mergedDispatch.harvestEntries,
+          harvestOngoing: mergedDispatch.harvestOngoing ?? null,
+          ...(mergedDispatch.multiCoordinates !== undefined
+            ? { multiCoordinates: mergedDispatch.multiCoordinates ?? current.multiCoordinates }
+            : {}),
+          ...(mergedDispatch.barangay !== undefined ? { barangay: mergedDispatch.barangay } : {}),
+          ...(mergedDispatch.city !== undefined ? { city: mergedDispatch.city } : {}),
+          dispatch: mergedDispatch,
           pendingSync: true,
         });
       }
@@ -1019,25 +1046,148 @@ export async function updateLotBoundary(lotId, coordinates, areaHa, latitude, lo
   };
 }
 
+export function mergeLotDispatch(existingLotOrRow, incomingPatch = {}) {
+  const patch = incomingPatch && typeof incomingPatch === 'object' && !Array.isArray(incomingPatch) ? incomingPatch : {};
+  const hasLotWrapper =
+    existingLotOrRow && typeof existingLotOrRow === 'object' && !Array.isArray(existingLotOrRow) &&
+    ('dispatch' in existingLotOrRow || 'plannedHarvestDate' in existingLotOrRow || 'harvestEntries' in existingLotOrRow || 'label_pos' in existingLotOrRow);
+  const lot = hasLotWrapper ? existingLotOrRow : null;
+  const rawBase = hasLotWrapper ? existingLotOrRow.dispatch : existingLotOrRow;
+  const base =
+    typeof rawBase === 'string'
+      ? safeJsonParse(rawBase, {}) || {}
+      : rawBase && typeof rawBase === 'object' && !Array.isArray(rawBase)
+      ? rawBase
+      : {};
+  const labelPos =
+    typeof lot?.label_pos === 'string'
+      ? safeJsonParse(lot.label_pos, null)
+      : lot?.label_pos ?? lot?.labelPos ?? null;
+
+  const scheduledDate = Object.hasOwn(patch, 'scheduledDate')
+    ? (patch.scheduledDate || null)
+    : (base.scheduledDate ?? lot?.plannedHarvestDate ?? null);
+  const rawPrecision = Object.hasOwn(patch, 'precision')
+    ? patch.precision
+    : (base.precision ?? lot?.harvestPrecision ?? 'exact');
+  const rawWeek = Object.hasOwn(patch, 'week')
+    ? patch.week
+    : (base.week ?? lot?.harvestWeek ?? null);
+  const validWeek = [1, 2, 3, 4].includes(Number(rawWeek)) ? Number(rawWeek) : null;
+  const precision = scheduledDate && rawPrecision === 'week' && validWeek ? 'week' : 'exact';
+  const week = precision === 'week' ? validWeek : null;
+
+  const notes = Object.hasOwn(patch, 'notes') && patch.notes !== undefined
+    ? String(patch.notes ?? '')
+    : String(base.notes ?? base.brigadeLeader ?? lot?.harvestNotes ?? '');
+  const contactNumber = Object.hasOwn(patch, 'contactNumber') && patch.contactNumber !== undefined
+    ? String(patch.contactNumber ?? '')
+    : String(base.contactNumber ?? lot?.contactNumber ?? lot?.contact_number ?? labelPos?.contactNumber ?? '');
+  const association = Object.hasOwn(patch, 'association') && patch.association !== undefined
+    ? String(patch.association ?? '')
+    : String(base.association ?? lot?.association ?? labelPos?.association ?? '');
+
+  const hasPatchBarangay = Object.hasOwn(patch, 'barangay') && patch.barangay !== undefined;
+  const savedBarangay = base.barangay ?? labelPos?.barangay ?? (lot && !lot.gisLocationIncomplete ? lot.barangay : undefined);
+  const hasPatchCity = Object.hasOwn(patch, 'city') && patch.city !== undefined;
+  const savedCity = base.city ?? labelPos?.city ?? (lot && !lot.gisLocationIncomplete ? lot.city : undefined);
+
+  let rawEntries;
+  if (Object.hasOwn(patch, 'harvestEntries') && patch.harvestEntries !== undefined) {
+    rawEntries = patch.harvestEntries;
+  } else if (base.harvestEntries !== undefined && base.harvestEntries !== null) {
+    rawEntries = base.harvestEntries;
+  } else if (lot?.harvestEntries !== undefined && lot?.harvestEntries !== null) {
+    rawEntries = lot.harvestEntries;
+  } else {
+    const legacy = normalizeHarvestEntries(lot?.harvest_entries);
+    rawEntries = legacy.length > 0 ? legacy : (labelPos?.harvestEntries ?? []);
+  }
+  const harvestEntries = normalizeHarvestEntries(rawEntries);
+
+  const hasPatchMulti = Object.hasOwn(patch, 'multiCoordinates');
+  const hasBaseMulti = Object.hasOwn(base, 'multiCoordinates');
+  const multiCoordinates = hasPatchMulti
+    ? normalizeMultiCoordinates(patch.multiCoordinates)
+    : hasBaseMulti
+    ? normalizeMultiCoordinates(base.multiCoordinates)
+    : null;
+
+  const hasPatchOngoing = Object.hasOwn(patch, 'harvestOngoing');
+  const harvestOngoing = normalizeHarvestOngoing(
+    hasPatchOngoing
+      ? patch.harvestOngoing
+      : (base.harvestOngoing !== undefined ? base.harvestOngoing : lot?.harvestOngoing)
+  );
+
+  const hasPatchActivity = Object.hasOwn(patch, 'harvestActivity');
+  const harvestActivity = normalizeHarvestActivity(
+    hasPatchActivity ? patch.harvestActivity : (base.harvestActivity ?? lot?.harvestActivity)
+  );
+
+  return {
+    scheduledDate,
+    precision,
+    week,
+    notes,
+    contactNumber,
+    association,
+    ...(hasPatchBarangay
+      ? { barangay: String(patch.barangay ?? '') }
+      : savedBarangay !== undefined
+      ? { barangay: String(savedBarangay ?? '') }
+      : {}),
+    ...(hasPatchCity
+      ? { city: String(patch.city ?? '') }
+      : savedCity !== undefined
+      ? { city: String(savedCity ?? '') }
+      : {}),
+    harvestEntries,
+    ...(hasPatchMulti || hasBaseMulti ? { multiCoordinates } : {}),
+    ...(harvestOngoing !== null || hasPatchOngoing || Object.hasOwn(base, 'harvestOngoing')
+      ? { harvestOngoing }
+      : {}),
+    ...(harvestActivity.length > 0 || hasPatchActivity || Object.hasOwn(base, 'harvestActivity')
+      ? { harvestActivity }
+      : {}),
+  };
+}
+
 export async function updateLotDispatch(lotId, dispatchData, write = {}) {
-  const { client = supabase, expectedVersion } = write;
+  const { client = supabase, expectedVersion, patch } = write;
   let supabaseError = null;
 
   if (client) {
     try {
-      const query = client
+      const { data: currentRow, error: readError } = await client
         .from('farm_lots')
-        .update({ dispatch: dispatchData })
-        .eq('id', lotId);
-      const { data, error } = await withExpectedVersion(query, expectedVersion).select();
-      if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, { dispatch: dispatchData });
-
-      if (error) {
-        supabaseError = formatSupabaseError(error);
-      } else if (!data || data.length === 0) {
-        supabaseError = `Harvest date update for ${lotId} blocked by RLS policy.`;
+        .select('dispatch, label_pos')
+        .eq('id', lotId)
+        .maybeSingle();
+      if (readError) {
+        supabaseError = formatSupabaseError(readError);
       } else {
-        return { ok: true, error: null, source: 'Supabase Cloud DB', data: data[0] };
+        const rowDispatch = typeof currentRow?.dispatch === 'string'
+          ? safeJsonParse(currentRow.dispatch, null)
+          : currentRow?.dispatch;
+        const mergedBase = rowDispatch && typeof rowDispatch === 'object'
+          ? { dispatch: { ...dispatchData, ...rowDispatch }, label_pos: currentRow?.label_pos }
+          : { dispatch: dispatchData, label_pos: currentRow?.label_pos };
+        const nextDispatch = mergeLotDispatch(mergedBase, patch ?? dispatchData);
+        const query = client
+          .from('farm_lots')
+          .update({ dispatch: nextDispatch })
+          .eq('id', lotId);
+        const { data, error } = await withExpectedVersion(query, expectedVersion).select();
+        if (expectedVersion && !error && !data?.length) return await verifyQueuedWrite(client, lotId, { dispatch: nextDispatch });
+
+        if (error) {
+          supabaseError = formatSupabaseError(error);
+        } else if (!data || data.length === 0) {
+          supabaseError = `Harvest date update for ${lotId} blocked by RLS policy.`;
+        } else {
+          return { ok: true, error: null, source: 'Supabase Cloud DB', data: data[0] };
+        }
       }
     } catch (err) {
       supabaseError = err.message;
@@ -1052,15 +1202,26 @@ export async function updateLotDispatch(lotId, dispatchData, write = {}) {
     return { ok: false, error: supabaseError || 'Harvest schedule save failed', source: 'Supabase Cloud DB' };
   }
 
+  const fallbackPayload = patch && typeof patch === 'object'
+    ? { scheduledDate: mergeLotDispatch(dispatchData, patch).scheduledDate, ...patch }
+    : mergeLotDispatch(null, dispatchData);
+
   try {
     const res = await fetchWithTimeout(`/lots/${encodeURIComponent(lotId)}/dispatch`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dispatch: dispatchData }),
+      body: JSON.stringify({ dispatch: fallbackPayload }),
     });
     if (res.ok) {
-      return { ok: true, error: null, source: 'Express API Server' };
+      const data = await res.json().catch(() => null);
+      return { ok: true, error: null, source: 'Express API Server', ...(data ? { data } : {}) };
     }
+    const errorBody = await res.json().catch(() => null);
+    return {
+      ok: false,
+      error: errorBody?.error || supabaseError || `Harvest schedule save failed (HTTP ${res.status})`,
+      source: 'Express API Server',
+    };
   } catch (err) {
     return {
       ok: false,
@@ -1068,12 +1229,6 @@ export async function updateLotDispatch(lotId, dispatchData, write = {}) {
       source: supabase ? 'Supabase Cloud DB' : 'Express API Server',
     };
   }
-
-  return {
-    ok: false,
-    error: supabaseError || 'Harvest schedule save failed',
-    source: 'Supabase Cloud DB',
-  };
 }
 
 export async function deleteFarmLot(lotId, write = {}) {
@@ -1213,7 +1368,7 @@ async function replayQueue(scope) {
             op.payload.latitude, op.payload.longitude, op.payload.existingLot, write
           );
         } else if (op.type === 'UPDATE_DISPATCH') {
-          result = await updateLotDispatch(op.lotId, op.payload.dispatch, write);
+          result = await updateLotDispatch(op.lotId, op.payload.dispatch, { ...write, patch: op.payload.patch });
         } else if (op.type === 'DELETE_LOT') {
           result = await deleteFarmLot(op.lotId, write);
         }
@@ -1275,7 +1430,7 @@ export async function getPendingOperationReview(opId, scope = getLotStorageScope
   if (['UPDATE_DETAILS', 'RESTORE_LOT'].includes(operation.type)) patch = buildLotDetailsRow(payload);
   else if (operation.type === 'UPDATE_BOUNDARY') {
     patch = buildLotBoundaryRow(payload.coordinates, payload.areaHa, payload.latitude, payload.longitude, payload.existingLot);
-  } else if (operation.type === 'UPDATE_DISPATCH') patch = { dispatch: payload.dispatch };
+  } else if (operation.type === 'UPDATE_DISPATCH') patch = { dispatch: mergeLotDispatch(data, payload.patch ?? payload.dispatch) };
   else if (operation.type === 'DELETE_LOT') patch = null;
   else throw new Error('This saved change cannot be reviewed.');
   return { operation, version: data.row_version, changes: patch ? getPendingChanges(data, patch) : null, scope };
