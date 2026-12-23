@@ -15,10 +15,11 @@ import {
 } from 'lucide-react';
 import {
   computePlantingFieldAreaHa,
-  findMatchingPlantingField,
+  findMatchingPlantingFields,
   getFieldLegendBand,
   getPlantingLegendConfig,
   groupPlantingFieldsForSidebar,
+  matchesPlantingFieldQuery,
 } from '../utils/plantingCalculations.js';
 import { pointInRing } from '../utils/caneCalculations.js';
 import {
@@ -197,12 +198,17 @@ function parseCoordinateInput(rawInput) {
     return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
   }
 
-  const numMatches = text.match(/-?\d+(?:\.\d+)?/g);
-  if (numMatches && numMatches.length >= 2) {
-    const first = parseFloat(numMatches[0]);
-    const second = parseFloat(numMatches[1]);
+  const stripped = text.replace(/^\(\s*|\s*\)$/g, '').trim();
+  const pairMatch = stripped.match(
+    /^([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([NSns])?\s*(?:[,;/]|\s+)\s*([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([EWew])?$/
+  );
+  if (pairMatch) {
+    let first = parseFloat(pairMatch[1]);
+    let second = parseFloat(pairMatch[3]);
+    if (pairMatch[2] && pairMatch[2].toUpperCase() === 'S') first = -Math.abs(first);
+    if (pairMatch[4] && pairMatch[4].toUpperCase() === 'W') second = -Math.abs(second);
     if (Number.isFinite(first) && Number.isFinite(second)) {
-      if (Math.abs(first) > 90 && Math.abs(second) <= 90) {
+      if (!pairMatch[2] && !pairMatch[4] && Math.abs(first) > 90 && Math.abs(second) <= 90) {
         return { lat: Number(second.toFixed(6)), lng: Number(first.toFixed(6)) };
       }
       if (Math.abs(first) <= 90 && Math.abs(second) <= 180) {
@@ -302,9 +308,14 @@ export default React.memo(function PlantingMapView({
   const [sheetSnap, setSheetSnap] = useState('peek');
   const [sheetDragH, setSheetDragH] = useState(null);
   const [basemapKey, setBasemapKey] = useState('googleSat');
-  const [isLegendOpen, setIsLegendOpen] = useState(false);
+  const [isLegendOpen, setIsLegendOpen] = useState(
+    () => (typeof window === 'undefined' ? false : window.innerWidth >= 1024)
+  );
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [openGroups, setOpenGroups] = useState({});
+  const [mapZoom, setMapZoom] = useState(DEFAULT_ZOOM);
+  const [labelViewportTick, setLabelViewportTick] = useState(0);
+  const searchCycleRef = useRef({ query: '', index: 0 });
   const [selectedFieldId, setSelectedFieldId] = useState(null);
   const [hiddenFieldIds, setHiddenFieldIds] = useState([]);
   const [isRotatingMap, setIsRotatingMap] = useState(false);
@@ -389,6 +400,9 @@ export default React.memo(function PlantingMapView({
   const fieldLayersRef = useRef(new Map());
   const haloLayersRef = useRef(new Map());
   const markerLayersRef = useRef(new Map());
+  const clusterLayersRef = useRef([]);
+  const flyToFieldRef = useRef(null);
+  const sheetHeightRef = useRef(0);
   const fittedProjectIdRef = useRef(null);
   const handledLocateNonceRef = useRef(0);
   const fieldsRef = useRef(fields);
@@ -508,17 +522,30 @@ export default React.memo(function PlantingMapView({
   );
 
   const adaptFieldAsLot = useCallback(
-    (field) => ({
-      ...field,
-      planter: field.planterName || field.variety || 'Unnamed field',
-      status: field.ageBand?.label || 'Planted',
-      harvestEntries: [],
-      hasMappedBoundary: getFieldRings(field).length > 0,
-    }),
-    []
+    (field) => {
+      const config = getPlantingLegendConfig(legendMode);
+      const band = getFieldLegendBand(field, legendMode);
+      const palette = band?.dark || band || { fill: '#14b8a6', stroke: '#ccfbf1' };
+      const bandIndex = config.bands.findIndex((b) => b.key === band?.key);
+      return {
+        ...field,
+        planter: field.planterName || field.variety || 'Unnamed field',
+        status: band?.label || 'No planting date',
+        reportLegendKey: band?.key || 'no-date',
+        reportLegendLabel: band?.label || 'No planting date',
+        reportLegendOrder: bandIndex >= 0 ? bandIndex : 99,
+        reportStyle: {
+          polygonFill: palette.fill,
+          polygonStroke: palette.stroke,
+        },
+        harvestEntries: [],
+        hasMappedBoundary: getFieldRings(field).length > 0,
+      };
+    },
+    [legendMode]
   );
 
-  const mappingDay = useMemo(() => getManilaIsoDay(), []);
+  const [mappingDay, setMappingDay] = useState(() => getManilaIsoDay());
   const adaptedFields = useMemo(() => fields.map(adaptFieldAsLot), [fields, adaptFieldAsLot]);
   const todaysMapping = useMemo(
     () => getTodaysMapping(adaptedFields, mappingDay),
@@ -592,18 +619,37 @@ export default React.memo(function PlantingMapView({
 
   // Sidebar grouping by hacienda (fallback "No hacienda")
   const filteredFields = useMemo(() => {
-    const q = sidebarSearch.trim().toLowerCase();
-    if (!q) return fields;
-    return fields.filter((field) => {
-      const hay = `${field.planterName || ''} ${field.hacienda || ''} ${field.variety || ''} ${field.barangay || ''} ${field.city || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
+    if (!sidebarSearch.trim()) return fields;
+    return fields.filter((field) => matchesPlantingFieldQuery(field, sidebarSearch));
   }, [fields, sidebarSearch]);
 
   const visibleFilteredFields = useMemo(
     () => filteredFields.filter((f) => !hiddenFieldSet.has(String(f.id))),
     [filteredFields, hiddenFieldSet]
   );
+
+  const mapRenderedFields = useMemo(() => {
+    if (!sidebarSearch.trim()) return fields;
+    const editIds = new Set(
+      [isReshaping ? reshapeTargetId : null, isCuttingHole ? cutTargetId : null]
+        .filter((id) => id != null)
+        .map(String)
+    );
+    if (editIds.size === 0) return filteredFields;
+    const present = new Set(filteredFields.map((f) => String(f.id)));
+    const extras = fields.filter(
+      (f) => editIds.has(String(f.id)) && !present.has(String(f.id))
+    );
+    return extras.length > 0 ? [...filteredFields, ...extras] : filteredFields;
+  }, [
+    fields,
+    filteredFields,
+    sidebarSearch,
+    isReshaping,
+    reshapeTargetId,
+    isCuttingHole,
+    cutTargetId,
+  ]);
 
   // Legend band counts and unplotted count for visible filtered fields (age or expected-harvest mode)
   const { legendBandCounts, unplottedVisibleCount } = useMemo(() => {
@@ -674,26 +720,32 @@ export default React.memo(function PlantingMapView({
     return bounds.isValid() ? bounds : null;
   }, []);
 
-  const fitBoundsWithSidebar = useCallback((bounds, { animate = true, maxZoom = 17 } = {}) => {
-    const map = mapInstanceRef.current;
-    if (!map || !bounds || !bounds.isValid()) return;
-    const leftPad = (leftInsetRef.current || 0) + 40;
-    map.fitBounds(bounds, {
-      paddingTopLeft: [leftPad, 40],
-      paddingBottomRight: [40, 40],
-      maxZoom,
-      animate,
-      duration: animate ? 0.45 : 0,
-    });
-  }, []);
+  const fitBoundsWithSidebar = useCallback(
+    (bounds, { animate = true, maxZoom = 17 } = {}) => {
+      const map = mapInstanceRef.current;
+      if (!map || !bounds || !bounds.isValid()) return;
+      const leftPad = (leftInsetRef.current || 0) + 40;
+      const rightPad = !isPhone && selectedFieldId != null ? 320 : 40;
+      const bottomPad = isPhone ? Math.max(40, Math.min(240, (sheetHeightRef.current || 0) + 24)) : 40;
+      map.fitBounds(bounds, {
+        paddingTopLeft: [leftPad, 40],
+        paddingBottomRight: [rightPad, bottomPad],
+        maxZoom,
+        animate,
+        duration: animate ? 0.45 : 0,
+      });
+    },
+    [isPhone, selectedFieldId]
+  );
 
   const handleZoomToAllFields = useCallback(() => {
-    const visibleFields = fieldsRef.current.filter(
-      (f) => !hiddenFieldSet.has(String(f.id))
-    );
-    const bounds = collectProjectBounds(
-      visibleFields.length > 0 ? visibleFields : fieldsRef.current
-    );
+    const targetFields =
+      visibleFilteredFields.length > 0
+        ? visibleFilteredFields
+        : filteredFields.length > 0
+          ? filteredFields
+          : fieldsRef.current;
+    const bounds = collectProjectBounds(targetFields);
     if (bounds) {
       fitBoundsWithSidebar(bounds, { animate: true, maxZoom: 17 });
       return;
@@ -708,7 +760,13 @@ export default React.memo(function PlantingMapView({
         animate: true,
       });
     }
-  }, [collectProjectBounds, fitBoundsWithSidebar, hiddenFieldSet, project?.settings?.startView]);
+  }, [
+    collectProjectBounds,
+    fitBoundsWithSidebar,
+    visibleFilteredFields,
+    filteredFields,
+    project?.settings?.startView,
+  ]);
 
   const handleFocusFolder = useCallback(
     (groupFields) => {
@@ -899,6 +957,7 @@ export default React.memo(function PlantingMapView({
     const handleZoomChange = () => {
       stopZoomTracking();
       const z = map.getZoom();
+      setMapZoom(z);
       const showPolys = z >= ZOOM_MARKER_THRESHOLD;
       const showLabels = z >= ZOOM_LABEL_THRESHOLD;
       if (showPolys) {
@@ -945,8 +1004,15 @@ export default React.memo(function PlantingMapView({
       );
     };
 
+    const handleMoveEndForLabels = () => {
+      if (map.getZoom() >= ZOOM_LABEL_THRESHOLD) {
+        setLabelViewportTick((v) => v + 1);
+      }
+    };
+
     map.on('zoomstart', startZoomTracking);
     map.on('zoomend', handleZoomChange);
+    map.on('moveend', handleMoveEndForLabels);
     map.on('move zoom viewreset', syncSearchPopupPosition);
     map.on('click', handleMapClick);
 
@@ -962,6 +1028,7 @@ export default React.memo(function PlantingMapView({
       stopZoomTracking();
       map.off('zoomstart', startZoomTracking);
       map.off('zoomend', handleZoomChange);
+      map.off('moveend', handleMoveEndForLabels);
       map.off('move zoom viewreset', syncSearchPopupPosition);
       map.off('click', handleMapClick);
 
@@ -1148,11 +1215,15 @@ export default React.memo(function PlantingMapView({
         );
         return;
       }
+      if (map.getZoom() < ZOOM_MARKER_THRESHOLD && flyToFieldRef.current) {
+        flyToFieldRef.current(field);
+        return;
+      }
       setSelectedFieldId(field.id);
     };
 
     reconcileLotPolygons({
-      lots: fields,
+      lots: mapRenderedFields,
       group: polyGroup,
       layerMap: fieldLayersRef.current,
       isEditingMapMode: isReshaping || isCuttingHole,
@@ -1180,9 +1251,10 @@ export default React.memo(function PlantingMapView({
       zoom: currentZoom,
     });
 
-    // Sync thin halos and low-zoom centroid markers
-    const activeIds = new Set();
-    for (const field of fields) {
+    // Sync thin halos (geometry- and style-keyed to avoid 184x setLatLngs on hover)
+    const activeHaloIds = new Set();
+    const lowZoomCandidates = [];
+    for (const field of mapRenderedFields) {
       if (hiddenFieldSet.has(String(field.id))) continue;
       if (
         (isReshaping && String(field.id) === String(reshapeTargetId)) ||
@@ -1192,18 +1264,20 @@ export default React.memo(function PlantingMapView({
       }
       const rings = getFieldRings(field);
       if (rings.length === 0) continue;
-      activeIds.add(field.id);
+      activeHaloIds.add(field.id);
 
-      const band = getFieldLegendBand(field, legendMode);
-      const palette = band?.[themeKey] || band || { fill: '#14b8a6', stroke: '#0f766e' };
-      const isMergeSel = Boolean(isMergeMode && mergeSet.has(String(field.id)));
-      const isSel = isMergeMode ? isMergeSel : String(selectedFieldId) === String(field.id);
+      const fieldId = String(field.id);
+      const isMergeSel = Boolean(isMergeMode && mergeSet.has(fieldId));
+      const isReportSel = Boolean(isPickingReport && reportSelectedSet?.has(fieldId));
+      const isSel = isMergeMode
+        ? isMergeSel
+        : isPickingReport
+          ? isReportSel
+          : String(selectedFieldId) === fieldId;
       const isHover =
-        String(hoveredFieldId) === String(field.id) ||
-        Boolean(treeHoveredIds?.has(String(field.id)));
-      const isPulsed = Boolean(pulsedFieldIds?.has(String(field.id)));
-      const fieldHoles = holesMap[String(field.id)] || [];
-      const haloLatLngs = ringsToLatLngsWithHoles(rings, fieldHoles);
+        String(hoveredFieldId) === fieldId || Boolean(treeHoveredIds?.has(fieldId));
+      const isPulsed = Boolean(pulsedFieldIds?.has(fieldId));
+      const fieldHoles = holesMap[fieldId] || [];
 
       const hStyle = {
         color: haloColor,
@@ -1212,57 +1286,202 @@ export default React.memo(function PlantingMapView({
         fill: false,
         interactive: false,
       };
+      const geomKey = `${rings.length}|${rings.map((r) => r.length).join(',')}|${fieldHoles.length}|${Number(field.areaHa || 0).toFixed(2)}`;
+      const hStyleKey = `${hStyle.color}|${hStyle.weight}|${hStyle.opacity}`;
       const existingHalo = haloLayersRef.current.get(field.id);
       if (existingHalo) {
-        existingHalo.layer.setLatLngs(haloLatLngs);
-        existingHalo.layer.setStyle(hStyle);
+        if (existingHalo.geomKey !== geomKey) {
+          existingHalo.layer.setLatLngs(ringsToLatLngsWithHoles(rings, fieldHoles));
+          existingHalo.geomKey = geomKey;
+        }
+        if (existingHalo.styleKey !== hStyleKey) {
+          existingHalo.layer.setStyle(hStyle);
+          existingHalo.styleKey = hStyleKey;
+        }
       } else {
-        const haloPoly = L.polygon(haloLatLngs, {
+        const haloPoly = L.polygon(ringsToLatLngsWithHoles(rings, fieldHoles), {
           ...hStyle,
           renderer: map.options.renderer,
         }).addTo(haloGroup);
-        haloLayersRef.current.set(field.id, { layer: haloPoly });
+        haloLayersRef.current.set(field.id, {
+          layer: haloPoly,
+          geomKey,
+          styleKey: hStyleKey,
+        });
       }
 
-      if (Number.isFinite(field.latitude) && Number.isFinite(field.longitude)) {
-        const mStyle = {
-          radius: isSel ? 8 : 6,
-          color: haloColor,
-          fillColor: isMergeSel ? '#7c3aed' : palette.fill,
-          weight: isSel ? 2.5 : 1.5,
-          opacity: 0.95,
-          fillOpacity: 0.9,
-        };
-        const existingMarker = markerLayersRef.current.get(field.id);
-        if (existingMarker) {
-          existingMarker.marker.setLatLng([field.latitude, field.longitude]);
-          existingMarker.marker.setStyle(mStyle);
-        } else {
-          const marker = L.circleMarker([field.latitude, field.longitude], {
-            ...mStyle,
-            renderer: map.options.renderer,
-          });
-          marker.on('click', () => handleFieldLayerClick(field));
-          marker.addTo(markerGroup);
-          markerLayersRef.current.set(field.id, { marker });
-        }
+      if (
+        currentZoom < ZOOM_MARKER_THRESHOLD &&
+        Number.isFinite(field.latitude) &&
+        Number.isFinite(field.longitude)
+      ) {
+        lowZoomCandidates.push(field);
       }
     }
 
     for (const [id, entry] of haloLayersRef.current.entries()) {
-      if (!activeIds.has(id)) {
+      if (!activeHaloIds.has(id)) {
         haloGroup.removeLayer(entry.layer);
         haloLayersRef.current.delete(id);
       }
     }
+
+    // Clear prior low-zoom cluster badges
+    for (const clusterMarker of clusterLayersRef.current) {
+      markerGroup.removeLayer(clusterMarker);
+    }
+    clusterLayersRef.current = [];
+
+    // Built-in screen-space clustering at low zoom (zoom < ZOOM_MARKER_THRESHOLD)
+    const activeSingleMarkerIds = new Set();
+    if (currentZoom < ZOOM_MARKER_THRESHOLD && lowZoomCandidates.length > 0) {
+      const CLUSTER_RADIUS_PX = 44;
+      const radiusSq = CLUSTER_RADIUS_PX * CLUSTER_RADIUS_PX;
+      const clusters = [];
+      for (const field of lowZoomCandidates) {
+        const pt = map.latLngToLayerPoint([field.latitude, field.longitude]);
+        let matched = null;
+        for (const cluster of clusters) {
+          const dx = pt.x - cluster.px;
+          const dy = pt.y - cluster.py;
+          if (dx * dx + dy * dy <= radiusSq) {
+            matched = cluster;
+            break;
+          }
+        }
+        if (matched) {
+          const n = matched.fields.length;
+          matched.px = (matched.px * n + pt.x) / (n + 1);
+          matched.py = (matched.py * n + pt.y) / (n + 1);
+          matched.latSum += field.latitude;
+          matched.lngSum += field.longitude;
+          matched.haSum += Number(field.areaHa) || 0;
+          matched.fields.push(field);
+        } else {
+          clusters.push({
+            px: pt.x,
+            py: pt.y,
+            latSum: field.latitude,
+            lngSum: field.longitude,
+            haSum: Number(field.areaHa) || 0,
+            fields: [field],
+          });
+        }
+      }
+
+      for (const cluster of clusters) {
+        if (cluster.fields.length >= 2) {
+          const count = cluster.fields.length;
+          const avgLat = cluster.latSum / count;
+          const avgLng = cluster.lngSum / count;
+          const size = count >= 50 ? 22 : count >= 15 ? 19 : 16;
+          const clusterTitle = `${count} fields · ${cluster.haSum.toFixed(2)} ha — click to zoom in`;
+          const clusterMarker = L.marker([avgLat, avgLng], {
+            title: clusterTitle,
+            icon: L.divIcon({
+              className: 'cane-planting-cluster-host',
+              iconSize: [size, size],
+              iconAnchor: [size / 2, size / 2],
+              html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:#0f766e;border:2px solid #ccfbf1;box-shadow:0 2px 6px rgba(15,23,42,0.45);cursor:pointer;"></div>`,
+            }),
+          });
+          const memberFields = cluster.fields;
+          clusterMarker.on('click', () => {
+            const bounds = collectProjectBounds(memberFields);
+            if (bounds && bounds.isValid()) {
+              const sw = bounds.getSouthWest();
+              const ne = bounds.getNorthEast();
+              if (Math.abs(ne.lat - sw.lat) < 0.0002 && Math.abs(ne.lng - sw.lng) < 0.0002) {
+                map.flyTo([avgLat, avgLng], Math.max(ZOOM_MARKER_THRESHOLD + 1, currentZoom + 2), {
+                  animate: true,
+                  duration: 0.4,
+                });
+              } else {
+                fitBoundsWithSidebar(bounds, {
+                  animate: true,
+                  maxZoom: Math.max(ZOOM_MARKER_THRESHOLD + 2, currentZoom + 3),
+                });
+              }
+            } else {
+              map.flyTo([avgLat, avgLng], Math.max(ZOOM_MARKER_THRESHOLD + 1, currentZoom + 2), {
+                animate: true,
+                duration: 0.4,
+              });
+            }
+          });
+          clusterMarker.addTo(markerGroup);
+          clusterLayersRef.current.push(clusterMarker);
+        } else {
+          const field = cluster.fields[0];
+          const fieldId = String(field.id);
+          activeSingleMarkerIds.add(field.id);
+          const band = getFieldLegendBand(field, legendMode);
+          const palette = band?.[themeKey] || band || { fill: '#14b8a6', stroke: '#0f766e' };
+          const isMergeSel = Boolean(isMergeMode && mergeSet.has(fieldId));
+          const isReportSel = Boolean(isPickingReport && reportSelectedSet?.has(fieldId));
+          const isSel = isMergeMode
+            ? isMergeSel
+            : isPickingReport
+              ? isReportSel
+              : String(selectedFieldId) === fieldId;
+          const isHover =
+            String(hoveredFieldId) === fieldId || Boolean(treeHoveredIds?.has(fieldId));
+          const mStyle = {
+            radius: isSel ? 8 : isHover ? 7.5 : 6,
+            color: haloColor,
+            fillColor: isMergeSel ? '#7c3aed' : isReportSel ? '#0284c7' : palette.fill,
+            weight: isSel ? 2.5 : isHover ? 2 : 1.5,
+            opacity: 0.95,
+            fillOpacity: 0.92,
+          };
+          const mStyleKey = `${mStyle.radius}|${mStyle.color}|${mStyle.fillColor}|${mStyle.weight}`;
+          const existingMarker = markerLayersRef.current.get(field.id);
+          if (existingMarker) {
+            existingMarker.field = field;
+            if (
+              existingMarker.lat !== field.latitude ||
+              existingMarker.lng !== field.longitude
+            ) {
+              existingMarker.marker.setLatLng([field.latitude, field.longitude]);
+              existingMarker.lat = field.latitude;
+              existingMarker.lng = field.longitude;
+            }
+            if (existingMarker.styleKey !== mStyleKey) {
+              existingMarker.marker.setStyle(mStyle);
+              existingMarker.styleKey = mStyleKey;
+            }
+          } else {
+            const entry = {
+              field,
+              lat: field.latitude,
+              lng: field.longitude,
+              styleKey: mStyleKey,
+              marker: null,
+            };
+            const marker = L.circleMarker([field.latitude, field.longitude], {
+              ...mStyle,
+              renderer: map.options.renderer,
+            });
+            marker.on('click', () => handleFieldLayerClick(entry.field));
+            marker.on('mouseover', () => setHoveredFieldId(entry.field.id));
+            marker.on('mouseout', () => setHoveredFieldId(null));
+            marker.addTo(markerGroup);
+            entry.marker = marker;
+            markerLayersRef.current.set(field.id, entry);
+          }
+        }
+      }
+    }
+
     for (const [id, entry] of markerLayersRef.current.entries()) {
-      if (!activeIds.has(id)) {
+      if (!activeSingleMarkerIds.has(id)) {
         markerGroup.removeLayer(entry.marker);
         markerLayersRef.current.delete(id);
       }
     }
   }, [
-    fields,
+    mapRenderedFields,
+    mapZoom,
     selectedFieldId,
     hoveredFieldId,
     treeHoveredIds,
@@ -1280,14 +1499,22 @@ export default React.memo(function PlantingMapView({
     reshapeTargetId,
     isCuttingHole,
     cutTargetId,
+    collectProjectBounds,
+    fitBoundsWithSidebar,
   ]);
 
-  // Keep labels mounted across zooms and transient polygon styling changes.
+  // Viewport-culled, collision-suppressed labels at high zoom (zoom >= ZOOM_LABEL_THRESHOLD).
   useEffect(() => {
+    const map = mapInstanceRef.current;
     const labelGroup = labelsGroupRef.current;
-    if (!labelGroup) return;
+    if (!map || !labelGroup) return;
     labelGroup.clearLayers();
-    for (const field of fields) {
+    if (map.getZoom() < ZOOM_LABEL_THRESHOLD) return;
+    const paddedBounds = map.getBounds()?.pad(0.15);
+    const placedBoxes = [];
+    const LABEL_HALF_W = 72;
+    const LABEL_HALF_H = 18;
+    for (const field of mapRenderedFields) {
       if (hiddenFieldSet.has(String(field.id))) continue;
       if (
         (isReshaping && String(field.id) === String(reshapeTargetId)) ||
@@ -1296,9 +1523,24 @@ export default React.memo(function PlantingMapView({
         continue;
       }
       if (!Number.isFinite(field.latitude) || !Number.isFinite(field.longitude)) continue;
-      const title = escapeLabelHtml(
-        String(field.planterName || field.variety || 'Unnamed field').toUpperCase()
-      );
+      if (paddedBounds && !paddedBounds.contains([field.latitude, field.longitude])) continue;
+      const pt = map.latLngToContainerPoint([field.latitude, field.longitude]);
+      const isSelected = String(selectedFieldId) === String(field.id);
+      if (!isSelected) {
+        let collides = false;
+        for (const box of placedBoxes) {
+          if (
+            Math.abs(pt.x - box.x) < LABEL_HALF_W * 2 &&
+            Math.abs(pt.y - box.y) < LABEL_HALF_H * 2
+          ) {
+            collides = true;
+            break;
+          }
+        }
+        if (collides) continue;
+      }
+      placedBoxes.push({ x: pt.x, y: pt.y });
+      const title = escapeLabelHtml(String(field.planterName || 'Unnamed planter'));
       const sub = escapeLabelHtml(
         `${Number(field.areaHa || 0).toFixed(2)} ha${field.ageMonths != null ? ` · ${field.ageMonths} mo` : ''}`
       );
@@ -1311,13 +1553,23 @@ export default React.memo(function PlantingMapView({
           iconAnchor: [0, 0],
           html:
             '<div class="cane-map-label-pill" style="position:absolute;left:0;top:0;width:max-content;max-width:170px;transform:translate(-50%,-50%) rotate(calc(-1 * var(--map-bearing, 0deg)));padding:3px 7px;border-radius:6px;background:rgba(15,23,42,0.82);border:1px solid rgba(255,255,255,0.22);box-shadow:0 1px 4px rgba(0,0,0,0.38);text-align:center;pointer-events:none;overflow:hidden;">' +
-            `<div class="cane-map-label-title" style="font-weight:800;font-size:11px;line-height:1.2;color:#ffffff;letter-spacing:0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${title}</div>` +
+            `<div class="cane-map-label-title" style="font-weight:700;font-size:11px;line-height:1.2;color:#ffffff;letter-spacing:0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${title}</div>` +
             `<div class="cane-map-label-sub" style="font-weight:600;font-size:10px;line-height:1.2;color:rgba(226,232,240,0.92);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">${sub}</div>` +
             '</div>',
         }),
       }).addTo(labelGroup);
     }
-  }, [fields, hiddenFieldSet, isReshaping, reshapeTargetId, isCuttingHole, cutTargetId]);
+  }, [
+    mapRenderedFields,
+    mapZoom,
+    labelViewportTick,
+    selectedFieldId,
+    hiddenFieldSet,
+    isReshaping,
+    reshapeTargetId,
+    isCuttingHole,
+    cutTargetId,
+  ]);
 
   // Render Today's Mapping highlight polygons
   useEffect(() => {
@@ -1354,6 +1606,7 @@ export default React.memo(function PlantingMapView({
     if (!map || !projectId) return;
     if (fittedProjectIdRef.current === projectId) return;
     if (isLoading && !hasFieldsInProject) return;
+    if (loadError && !hasFieldsInProject) return;
 
     fittedProjectIdRef.current = projectId;
     if (hasFieldsInProject) {
@@ -1368,7 +1621,7 @@ export default React.memo(function PlantingMapView({
     if (Array.isArray(startView?.center) && startView.center.length === 2) {
       map.setView(startView.center, startView.zoom || DEFAULT_ZOOM, { animate: false });
     }
-  }, [projectId, isLoading, hasFieldsInProject, project?.settings?.startView, collectProjectBounds, fitBoundsWithSidebar]);
+  }, [projectId, isLoading, loadError, hasFieldsInProject, project?.settings?.startView, collectProjectBounds, fitBoundsWithSidebar]);
 
   const handleCancelMapMode = useCallback(() => {
     setMapMode('view');
@@ -2345,7 +2598,19 @@ export default React.memo(function PlantingMapView({
       const cached = fieldLayersRef.current.get(field.id);
       const bounds = cached?.bounds || getRingsBounds(getFieldRings(field));
       const currentZoom = map.getZoom();
-      const targetZoom = Math.min(18, Math.max(currentZoom, pulse ? 17 : 16));
+      const viewportW = map.getSize()?.x || 0;
+      const leftInset = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
+      const rightInset = !isPhone && viewportW > 640 ? 316 : 0;
+      const desiredZoom = Math.min(18, Math.max(currentZoom, pulse ? 17 : 16));
+      let targetZoom = desiredZoom;
+      if (bounds && bounds.isValid()) {
+        const padX = leftInset + rightInset + 64;
+        const padY = isPhone ? 220 : 120;
+        const boundsZoom = map.getBoundsZoom(bounds, false, L.point(padX, padY));
+        if (Number.isFinite(boundsZoom)) {
+          targetZoom = Math.max(12, Math.min(desiredZoom, boundsZoom));
+        }
+      }
 
       let center = null;
       if (bounds && bounds.isValid()) {
@@ -2355,9 +2620,6 @@ export default React.memo(function PlantingMapView({
       }
 
       if (center) {
-        const viewportW = map.getSize()?.x || 0;
-        const leftInset = isSidePanelOpen && isDesktop ? shownPanelWidth : 0;
-        const rightInset = !isPhone && viewportW > 640 ? 372 : 0;
         const screenDx = isPhone ? 0 : Math.round((rightInset - leftInset) / 2);
         const screenDy = isPhone ? 85 : -20;
         const rad = (-(bearingRef.current || 0) * Math.PI) / 180;
@@ -2377,6 +2639,7 @@ export default React.memo(function PlantingMapView({
     },
     [hiddenFieldSet, isSidePanelOpen, isDesktop, shownPanelWidth, isPhone, pulseFieldIds]
   );
+  flyToFieldRef.current = flyToFieldWithoutZoomingOut;
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();
@@ -2415,8 +2678,15 @@ export default React.memo(function PlantingMapView({
       return;
     }
 
-    const matched = findMatchingPlantingField(fields, q);
-    if (matched) {
+    const matches = findMatchingPlantingFields(fields, q);
+    if (matches.length > 0) {
+      const normQ = q.toLowerCase();
+      let nextIdx = 0;
+      if (searchCycleRef.current.query === normQ) {
+        nextIdx = (searchCycleRef.current.index + 1) % matches.length;
+      }
+      searchCycleRef.current = { query: normQ, index: nextIdx };
+      const matched = matches[nextIdx];
       const rings = getFieldRings(matched);
       const bounds = getRingsBounds(rings);
       const center = bounds?.isValid() ? bounds.getCenter() : null;
@@ -2430,7 +2700,9 @@ export default React.memo(function PlantingMapView({
           lat,
           lng,
           coordDisplay: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-          label: matched.planterName || matched.hacienda || matched.variety || 'Planting field',
+          label:
+            (matched.planterName || matched.variety || 'Planting field') +
+            (matches.length > 1 ? ` (${nextIdx + 1}/${matches.length})` : ''),
           isCoordSearch: false,
           containingField: matched,
         });
@@ -2734,6 +3006,7 @@ export default React.memo(function PlantingMapView({
   const snapHeight =
     (sheetSnapPoints.find(([name]) => name === sheetSnap) || sheetSnapPoints[0])[1];
   const sheetHeight = Math.min(sheetDragH ?? snapHeight, sheetSnapPoints[2][1]);
+  sheetHeightRef.current = sheetHeight;
   const showSheetBody = sheetHeight > 92;
 
   const startSheetDrag = useCallback(
@@ -2797,7 +3070,14 @@ export default React.memo(function PlantingMapView({
   const allExpanded = useMemo(
     () =>
       groupedByHacienda.length > 0 &&
-      groupedByHacienda.every((group) => openGroups[group.name] !== false),
+      groupedByHacienda.every((group) => {
+        const key = group.key || group.name;
+        if (openGroups[key] === false) return false;
+        if (Array.isArray(group.subgroups) && group.subgroups.length > 0) {
+          return group.subgroups.every((sub) => openGroups[sub.key || `${key}|${sub.name}`] !== false);
+        }
+        return true;
+      }),
     [groupedByHacienda, openGroups]
   );
 
@@ -2805,16 +3085,49 @@ export default React.memo(function PlantingMapView({
     (expand) => {
       const next = {};
       for (const group of groupedByHacienda) {
-        next[group.name] = expand;
+        const key = group.key || group.name;
+        next[key] = expand;
+        if (Array.isArray(group.subgroups)) {
+          for (const sub of group.subgroups) {
+            next[sub.key || `${key}|${sub.name}`] = expand;
+          }
+        }
       }
       setOpenGroups(next);
     },
     [groupedByHacienda]
   );
 
-  const handleToggleGroup = useCallback((groupName, currentlyExpanded) => {
-    setOpenGroups((prev) => ({ ...prev, [groupName]: !currentlyExpanded }));
+  const handleToggleGroup = useCallback((groupKey, currentlyExpanded) => {
+    setOpenGroups((prev) => ({ ...prev, [groupKey]: !currentlyExpanded }));
   }, []);
+
+  // Auto-expand collapsed parent folders when a field is selected from the map or search
+  useEffect(() => {
+    if (selectedFieldId == null) return;
+    const targetId = String(selectedFieldId);
+    for (const group of groupedByHacienda) {
+      const groupKey = group.key || group.name;
+      if (Array.isArray(group.subgroups) && group.subgroups.length > 0) {
+        for (const sub of group.subgroups) {
+          if (sub.fields.some((f) => String(f.id) === targetId)) {
+            const subKey = sub.key || `${groupKey}|${sub.name}`;
+            setOpenGroups((prev) => {
+              if (prev[groupKey] !== false && prev[subKey] !== false) return prev;
+              return { ...prev, [groupKey]: true, [subKey]: true };
+            });
+            return;
+          }
+        }
+      } else if (group.fields.some((f) => String(f.id) === targetId)) {
+        setOpenGroups((prev) => {
+          if (prev[groupKey] !== false) return prev;
+          return { ...prev, [groupKey]: true };
+        });
+        return;
+      }
+    }
+  }, [selectedFieldId, groupedByHacienda]);
 
   const handleSelectSidebarField = useCallback(
     (field) => {
@@ -2882,6 +3195,8 @@ export default React.memo(function PlantingMapView({
       hoveredFieldId={hoveredFieldId}
       isMergeMode={isMergeMode}
       mergeSet={mergeSet}
+      isPickingReport={isPickingReport}
+      reportSelectedSet={reportSelectedSet}
       hiddenFieldSet={hiddenFieldSet}
       hiddenCount={hiddenFieldIds.length}
       onShowAllHidden={handleShowAllHidden}
@@ -3491,11 +3806,15 @@ export default React.memo(function PlantingMapView({
             <TodaysMappingPanel
               panelRef={todayMappingPanelRef}
               day={mappingDay}
+              todayDay={getManilaIsoDay()}
+              onChangeDay={setMappingDay}
               summary={todaysMapping}
               highlight={mappingHighlight?.lots?.length ? mappingHighlight : null}
               onHighlight={highlightTodayMapping}
               onClear={() => setMappingHighlight(null)}
               onClose={() => setIsTodayMappingOpen(false)}
+              itemLabel="field"
+              hideRawUuid
             />
           )}
 
@@ -3509,6 +3828,7 @@ export default React.memo(function PlantingMapView({
               legendMode={legendMode}
               fieldPhotos={getPhotosForField(selectedField)}
               onClose={() => setSelectedFieldId(null)}
+              onZoomToField={() => flyToFieldWithoutZoomingOut(selectedField, { pulse: true })}
               onToggleHide={() => handleToggleHideField(selectedField)}
               onEdit={onEditField}
               onReshape={handleStartReshape}
@@ -3551,7 +3871,6 @@ export default React.memo(function PlantingMapView({
             {isPhone && !showMobileCard && (
               <div className="cane-map-mobile-controls flex flex-col items-end gap-2">
                 {statusLegend}
-                {mobileDrawButton}
                 {compassButton}
               </div>
             )}
@@ -3565,6 +3884,7 @@ export default React.memo(function PlantingMapView({
                 legendMode={legendMode}
                 fieldPhotos={getPhotosForField(selectedField)}
                 onClose={() => setSelectedFieldId(null)}
+                onZoomToField={() => flyToFieldWithoutZoomingOut(selectedField, { pulse: true })}
                 onToggleHide={() => handleToggleHideField(selectedField)}
                 onEdit={onEditField}
                 onReshape={handleStartReshape}

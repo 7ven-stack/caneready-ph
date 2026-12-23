@@ -10,59 +10,73 @@ export const PLANTING_TO_HARVEST_MONTHS = 12;
 export const PLANTING_AGE_BANDS = [
   {
     key: '0-3',
-    label: '0–3 months',
-    shortLabel: '0–3 mo',
+    label: '0–2 mo · Newly planted',
+    shortLabel: '0–2 mo',
     minMonths: 0,
     maxMonths: 2,
     fill: '#5eead4',
-    stroke: '#ccfbf1',
+    stroke: '#f0fdfa',
     light: { fill: '#5eead4', stroke: '#0f766e' },
-    dark: { fill: '#99f6e4', stroke: '#ccfbf1' },
-    dotClass: 'bg-teal-300 dark:bg-teal-300',
+    dark: { fill: '#99f6e4', stroke: '#f0fdfa' },
+    dotClass: 'bg-teal-300 dark:bg-teal-200',
     badgeClass:
       'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border-teal-200 dark:border-teal-800',
   },
   {
     key: '3-6',
-    label: '3–6 months',
-    shortLabel: '3–6 mo',
+    label: '3–5 mo · Vegetative',
+    shortLabel: '3–5 mo',
     minMonths: 3,
     maxMonths: 5,
-    fill: '#14b8a6',
+    fill: '#2dd4bf',
     stroke: '#ccfbf1',
-    light: { fill: '#14b8a6', stroke: '#115e59' },
-    dark: { fill: '#2dd4bf', stroke: '#ccfbf1' },
-    dotClass: 'bg-teal-500 dark:bg-teal-400',
+    light: { fill: '#2dd4bf', stroke: '#115e59' },
+    dark: { fill: '#2dd4bf', stroke: '#f0fdfa' },
+    dotClass: 'bg-teal-400 dark:bg-teal-400',
     badgeClass:
       'bg-teal-100/80 dark:bg-teal-900/60 text-teal-900 dark:text-teal-100 border-teal-300 dark:border-teal-700',
   },
   {
     key: '6-9',
-    label: '6–9 months',
-    shortLabel: '6–9 mo',
+    label: '6–8 mo · Grand growth',
+    shortLabel: '6–8 mo',
     minMonths: 6,
     maxMonths: 8,
-    fill: '#0f766e',
-    stroke: '#99f6e4',
-    light: { fill: '#0f766e', stroke: '#042f2e' },
-    dark: { fill: '#0d9488', stroke: '#99f6e4' },
-    dotClass: 'bg-teal-700 dark:bg-teal-500',
+    fill: '#0d9488',
+    stroke: '#ccfbf1',
+    light: { fill: '#0d9488', stroke: '#042f2e' },
+    dark: { fill: '#14b8a6', stroke: '#ccfbf1' },
+    dotClass: 'bg-teal-600 dark:bg-teal-500',
     badgeClass:
       'bg-teal-100 dark:bg-teal-900/80 text-teal-950 dark:text-teal-100 border-teal-400 dark:border-teal-600',
   },
   {
     key: '9+',
-    label: '9+ months',
+    label: '9+ mo · Maturing / Ready',
     shortLabel: '9+ mo',
     minMonths: 9,
     maxMonths: Infinity,
-    fill: '#134e4a',
+    fill: '#0f766e',
     stroke: '#5eead4',
-    light: { fill: '#134e4a', stroke: '#ccfbf1' },
-    dark: { fill: '#115e59', stroke: '#5eead4' },
-    dotClass: 'bg-teal-900 dark:bg-teal-600',
+    light: { fill: '#0f766e', stroke: '#ccfbf1' },
+    dark: { fill: '#0f766e', stroke: '#5eead4' },
+    dotClass: 'bg-teal-700 dark:bg-teal-700',
     badgeClass:
       'bg-teal-200/80 dark:bg-teal-950 text-teal-950 dark:text-teal-50 border-teal-500 dark:border-teal-500',
+  },
+  {
+    key: 'no-date',
+    label: 'No date · Needs review',
+    shortLabel: 'No date',
+    minMonths: null,
+    maxMonths: null,
+    fill: '#94a3b8',
+    stroke: '#f8fafc',
+    light: { fill: '#64748b', stroke: '#f8fafc' },
+    dark: { fill: '#94a3b8', stroke: '#f8fafc' },
+    dotClass: 'bg-slate-500 dark:bg-slate-400',
+    badgeClass:
+      'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600',
   },
 ];
 
@@ -129,18 +143,20 @@ export function expectedHarvestDate(plantingDate, monthsToAdd = PLANTING_TO_HARV
 }
 
 /**
- * Maps an age in whole months to its age-band descriptor ('0-3', '3-6', '6-9', '9+').
+ * Maps an age in whole months to its age-band descriptor ('0-3', '3-6', '6-9', '9+', 'no-date').
  */
 export function ageBand(months) {
+  if (months == null || months === '') return AGE_BAND_MAP.get('no-date');
   const m = Number(months);
-  if (!Number.isFinite(m) || m < 3) return AGE_BAND_MAP.get('0-3');
+  if (!Number.isFinite(m)) return AGE_BAND_MAP.get('no-date');
+  if (m < 3) return AGE_BAND_MAP.get('0-3');
   if (m < 6) return AGE_BAND_MAP.get('3-6');
   if (m < 9) return AGE_BAND_MAP.get('6-9');
   return AGE_BAND_MAP.get('9+');
 }
 
 export function getAgeBandByKey(key) {
-  return AGE_BAND_MAP.get(key) || AGE_BAND_MAP.get('0-3');
+  return AGE_BAND_MAP.get(key) || AGE_BAND_MAP.get('no-date');
 }
 
 /**
@@ -205,6 +221,20 @@ export const PLANTING_HARVEST_HORIZON_BANDS = [
     badgeClass:
       'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border-teal-200 dark:border-teal-800',
   },
+  {
+    key: 'no-date',
+    label: 'No planting date',
+    shortLabel: 'No date',
+    minMonths: null,
+    maxMonths: null,
+    fill: '#94a3b8',
+    stroke: '#e2e8f0',
+    light: { fill: '#64748b', stroke: '#f8fafc' },
+    dark: { fill: '#94a3b8', stroke: '#e2e8f0' },
+    dotClass: 'bg-slate-400 dark:bg-slate-400',
+    badgeClass:
+      'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600',
+  },
 ];
 
 const HORIZON_BAND_MAP = new Map(
@@ -237,8 +267,10 @@ export function monthsUntilExpectedHarvest(targetDate, today = new Date()) {
 }
 
 export function harvestHorizonBand(monthsRemaining) {
+  if (monthsRemaining == null || monthsRemaining === '') return HORIZON_BAND_MAP.get('no-date');
   const m = Number(monthsRemaining);
-  if (!Number.isFinite(m) || m >= 9) return HORIZON_BAND_MAP.get('early');
+  if (!Number.isFinite(m)) return HORIZON_BAND_MAP.get('no-date');
+  if (m >= 9) return HORIZON_BAND_MAP.get('early');
   if (m >= 6) return HORIZON_BAND_MAP.get('growing');
   if (m >= 3) return HORIZON_BAND_MAP.get('mid-horizon');
   return HORIZON_BAND_MAP.get('due-soon');
@@ -404,64 +436,129 @@ function normalizeBarangayForGrouping(rawBarangay) {
   };
 }
 
+function isLegacyKmlFolderName(raw) {
+  const text = normalizePlaceToken(raw);
+  if (!text) return false;
+  return /^\d{1,2}\s*[-–]\s*/.test(text) || /\(\s*\d+\s+plots?\b/i.test(text) || /\bdays?\s+old\b/i.test(text);
+}
+
+export function isPlantingFieldNeedsReview(field) {
+  if (!field) return true;
+  const rawCity = normalizePlaceToken(field.city);
+  const rawBrgy = normalizePlaceToken(field.barangay);
+  const rawPlanter = normalizePlaceToken(field.planterName);
+  const rawHacienda = normalizePlaceToken(field.hacienda);
+  const hasDate = Boolean(parseIsoDateParts(field.plantingDate));
+  if (!rawCity || !rawBrgy || !rawPlanter || !hasDate) return true;
+  if (isLegacyKmlFolderName(rawHacienda)) return true;
+  return false;
+}
+
 export function groupPlantingFieldsForSidebar(fields = []) {
-  const map = new Map();
+  const cityMap = new Map();
+  const needsReviewFields = [];
+
   for (const field of fields || []) {
     if (!field) continue;
+    if (isPlantingFieldNeedsReview(field)) {
+      needsReviewFields.push(field);
+      continue;
+    }
     const rawCity = normalizePlaceToken(field.city);
-    const rawHacienda = normalizePlaceToken(field.hacienda);
-    let groupKey;
-    let displayName;
+    const cityKey = `city:${rawCity.toLowerCase()}`;
+    const cityName = formatPlaceDisplay(rawCity);
+    const brgy = normalizeBarangayForGrouping(field.barangay);
+    const brgyKey = `${cityKey}|${brgy.key}`;
 
-    if (rawCity) {
-      const brgy = normalizeBarangayForGrouping(field.barangay);
-      groupKey = `city:${rawCity.toLowerCase()}|${brgy.key}`;
-      displayName = `${formatPlaceDisplay(rawCity)} (${brgy.display})`;
-    } else if (rawHacienda) {
-      groupKey = `hda:${rawHacienda.toLowerCase()}`;
-      displayName = formatPlaceDisplay(rawHacienda);
-    } else {
-      groupKey = 'unassigned';
-      displayName = 'Unassigned';
+    if (!cityMap.has(cityKey)) {
+      cityMap.set(cityKey, {
+        key: cityKey,
+        name: cityName,
+        isCityGroup: true,
+        subMap: new Map(),
+        fields: [],
+      });
     }
-
-    if (!map.has(groupKey)) {
-      map.set(groupKey, { key: groupKey, name: displayName, fields: [] });
+    const cityEntry = cityMap.get(cityKey);
+    cityEntry.fields.push(field);
+    if (!cityEntry.subMap.has(brgyKey)) {
+      cityEntry.subMap.set(brgyKey, {
+        key: brgyKey,
+        name: brgy.display,
+        fields: [],
+      });
     }
-    map.get(groupKey).fields.push(field);
+    cityEntry.subMap.get(brgyKey).fields.push(field);
   }
 
-  return Array.from(map.values())
+  const sumHa = (list) =>
+    Number(list.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2));
+
+  const groups = Array.from(cityMap.values())
     .map((entry) => ({
       key: entry.key,
       name: entry.name,
+      isCityGroup: true,
+      isNeedsReview: false,
       fields: entry.fields,
-      totalHa: Number(
-        entry.fields.reduce((sum, f) => sum + (Number(f.areaHa) || 0), 0).toFixed(2)
-      ),
+      totalHa: sumHa(entry.fields),
+      subgroups: Array.from(entry.subMap.values())
+        .map((sub) => ({
+          key: sub.key,
+          name: sub.name,
+          fields: sub.fields,
+          totalHa: sumHa(sub.fields),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     }))
-    .sort((a, b) => {
-      if (a.key === 'unassigned') return 1;
-      if (b.key === 'unassigned') return -1;
-      return a.name.localeCompare(b.name);
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  if (needsReviewFields.length > 0) {
+    groups.push({
+      key: 'needs-review',
+      name: 'Needs review',
+      isCityGroup: false,
+      isNeedsReview: true,
+      fields: needsReviewFields,
+      totalHa: sumHa(needsReviewFields),
+      subgroups: [],
     });
+  }
+
+  return groups;
+}
+
+export function matchesPlantingFieldQuery(field, rawQuery = '') {
+  if (!field) return false;
+  const cleaned = String(rawQuery || '')
+    .trim()
+    .toLowerCase()
+    .replace(/,/g, ' ');
+  if (!cleaned) return true;
+  const tokens = cleaned
+    .split(/\s+/)
+    .map((tok) => tok.replace(/^brgy\.?$/, 'barangay'))
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const brgyRaw = String(field.barangay || '').trim();
+  const brgyAlias = brgyRaw ? `barangay brgy ${brgyRaw}` : '';
+  const coordStr =
+    Number.isFinite(field.latitude) && Number.isFinite(field.longitude)
+      ? `${field.latitude.toFixed(5)} ${field.longitude.toFixed(5)} ${field.latitude.toFixed(3)} ${field.longitude.toFixed(3)}`
+      : '';
+  const hay = `${field.id || ''} ${field.planterName || ''} ${field.hacienda || ''} ${field.variety || ''} ${brgyAlias} ${field.city || ''} ${coordStr}`
+    .toLowerCase();
+  return tokens.every((tok) => hay.includes(tok));
+}
+
+export function findMatchingPlantingFields(fields = [], rawQuery = '') {
+  const q = String(rawQuery || '').trim();
+  if (!q) return [];
+  return (fields || []).filter((field) => matchesPlantingFieldQuery(field, q));
 }
 
 export function findMatchingPlantingField(fields = [], rawQuery = '') {
-  const q = String(rawQuery || '').trim().toLowerCase();
-  if (!q) return null;
-  return (
-    (fields || []).find((field) => {
-      if (!field) return false;
-      return (
-        String(field.id || '').toLowerCase().includes(q) ||
-        String(field.planterName || '').toLowerCase().includes(q) ||
-        String(field.hacienda || '').toLowerCase().includes(q) ||
-        String(field.variety || '').toLowerCase().includes(q) ||
-        String(field.barangay || '').toLowerCase().includes(q) ||
-        String(field.city || '').toLowerCase().includes(q)
-      );
-    }) || null
-  );
+  return findMatchingPlantingFields(fields, rawQuery)[0] || null;
 }
 

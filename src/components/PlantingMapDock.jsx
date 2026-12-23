@@ -1,4 +1,5 @@
 import React from 'react';
+import { Tooltip } from './IconButton.jsx';
 import {
   ChevronDown,
   ChevronUp,
@@ -45,9 +46,9 @@ export function PlantingCompassButton({
       >
         <polygon points="12,2 15.2,12 8.8,12" fill={isPhone ? 'var(--harvest-orange)' : '#ea4335'} />
         <polygon points="12,2 15.2,12 12,12" fill={isPhone ? 'var(--harvest-orange)' : '#c5221f'} />
-        <polygon points="12,22 15.2,12 8.8,12" fill={isPhone ? 'var(--harvest-muted)' : '#e2e8f0'} />
-        <polygon points="12,22 15.2,12 12,12" fill={isPhone ? 'var(--harvest-muted)' : '#94a3b8'} />
-        <circle cx="12" cy="12" r="1.2" fill={isPhone ? 'var(--harvest-surface)' : '#475569'} />
+        <polygon points="12,22 15.2,12 8.8,12" fill="var(--harvest-muted)" fillOpacity="0.65" />
+        <polygon points="12,22 15.2,12 12,12" fill="var(--harvest-muted)" />
+        <circle cx="12" cy="12" r="1.2" fill="var(--harvest-ink)" />
       </svg>
     </button>
   );
@@ -187,7 +188,7 @@ export function PlantingHeadingHud({
       {...overlayEvents}
       ref={headingBadgeRef}
       style={{ display: 'none', left: `${leftOffsetPx}px` }}
-      className="cane-map-heading absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-slate-900 text-slate-50 border border-slate-700 text-[11px] font-mono font-bold items-center gap-2 shadow-lg transition-[left] duration-200"
+      className="cane-map-heading absolute top-3 z-[450] px-2.5 py-1 rounded-full bg-[var(--harvest-surface)] text-[var(--harvest-ink)] border border-[var(--cr-border)] text-[11px] font-mono font-bold items-center gap-2 shadow-lg transition-[left] duration-200"
     >
       <span>
         Heading: <span ref={headingValueRef}>0°</span>
@@ -195,7 +196,7 @@ export function PlantingHeadingHud({
       <button
         type="button"
         onClick={onResetNorth}
-        className="text-emerald-400 hover:underline font-sans text-[10px] cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 rounded"
+        className="text-[var(--harvest-teal)] hover:underline font-sans text-[10px] cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded"
       >
         Reset North
       </button>
@@ -237,64 +238,69 @@ export default function PlantingMapDock({
         className="cane-map-nav pointer-events-auto flex items-center bg-[var(--harvest-surface)] border border-[var(--cr-border)] rounded-xl shadow-xl p-1 gap-0.5"
       >
         {/* Rotate Left (-15°) */}
-        <button
-          type="button"
-          onClick={onRotateLeft}
-          aria-label="Rotate counter-clockwise 15 degrees"
-          title="Rotate Counter-Clockwise (-15°) • Or Right-Click + Drag on map"
-          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-        >
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
+        <Tooltip label="Rotate counter-clockwise (-15°)">
+          <button
+            type="button"
+            onClick={onRotateLeft}
+            aria-label="Rotate counter-clockwise 15 degrees"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </Tooltip>
 
         {compassButton}
 
         {/* Rotate Right (+15°) */}
-        <button
-          type="button"
-          onClick={onRotateRight}
-          aria-label="Rotate clockwise 15 degrees"
-          title="Rotate Clockwise (+15°) • Or Right-Click + Drag on map"
-          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-        >
-          <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
+        <Tooltip label="Rotate clockwise (+15°)">
+          <button
+            type="button"
+            onClick={onRotateRight}
+            aria-label="Rotate clockwise 15 degrees"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          >
+            <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </Tooltip>
 
         <div className="w-px h-4 bg-[var(--cr-border)] mx-0.5" aria-hidden="true" />
 
         {/* Zoom to all fields */}
-        <button
-          type="button"
-          onClick={onFitAll}
-          disabled={!canFitAll}
-          aria-label="Zoom to all fields"
-          title="Zoom to all fields"
-          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-        >
-          <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
+        <Tooltip label="Fit visible fields" disabled={!canFitAll} disabledReason="No visible fields to fit">
+          <button
+            type="button"
+            onClick={onFitAll}
+            disabled={!canFitAll}
+            aria-label="Fit visible fields"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          >
+            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </Tooltip>
 
         {/* Zoom Out (−) */}
-        <button
-          type="button"
-          onClick={onZoomOut}
-          aria-label="Zoom Out"
-          title="Zoom Out"
-          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-        >
-          −
-        </button>
+        <Tooltip label="Zoom out">
+          <button
+            type="button"
+            onClick={onZoomOut}
+            aria-label="Zoom Out"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          >
+            −
+          </button>
+        </Tooltip>
 
         {/* Zoom In (+) */}
-        <button
-          type="button"
-          onClick={onZoomIn}
-          aria-label="Zoom In"
-          title="Zoom In"
-          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
-        >
-          +
-        </button>
+        <Tooltip label="Zoom in">
+          <button
+            type="button"
+            onClick={onZoomIn}
+            aria-label="Zoom In"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg hover:bg-[var(--harvest-track)] flex items-center justify-center text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)] font-bold text-sm transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)]"
+          >
+            +
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

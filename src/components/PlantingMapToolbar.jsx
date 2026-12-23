@@ -410,7 +410,7 @@ export default function PlantingMapToolbar({
               if (!menu) return;
               menu.style.setProperty('--cane-map-tools-top', `${trigger.bottom + 8}px`);
               menu.style.setProperty('--cane-map-tools-right', `${window.innerWidth - trigger.right}px`);
-              menu.showModal();
+              if (!menu.open) menu.showModal();
               setMapToolsOpen(true);
             }}
           >
@@ -521,18 +521,6 @@ export default function PlantingMapToolbar({
                   <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Reset Cut</span>
                 </button>
-                <button
-                  type="button"
-                  data-map-overflow-action
-                  disabled={isToolBusy || !canDelete}
-                  onClick={onDeleteField}
-                  aria-label={deleteLabel}
-                  title={canDelete ? deleteLabel : 'Select a planting field first to delete'}
-                  className="harvest-table-control flex min-h-12 items-center font-semibold text-rose-600 dark:text-rose-400"
-                >
-                  <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Delete</span>
-                </button>
               </div>
             ) : (
               <ButtonGroup ariaLabel="Parcel editing tools">
@@ -575,14 +563,6 @@ export default function PlantingMapToolbar({
                   disabled={isToolBusy || !canResetCut}
                   disabledReason="No holes or cuts on this field to reset"
                   onClick={onResetCut}
-                />
-                <IconButton
-                  icon={Trash2}
-                  label={deleteLabel}
-                  variant="danger"
-                  disabled={isToolBusy || !canDelete}
-                  disabledReason="Select a planting field first to delete"
-                  onClick={onDeleteField}
                 />
               </ButtonGroup>
             ))}

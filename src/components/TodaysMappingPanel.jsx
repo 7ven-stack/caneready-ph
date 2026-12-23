@@ -36,6 +36,8 @@ export default function TodaysMappingPanel({
   sheetFullH = 600,
   onSheetSnapChange,
   onSheetDragChange,
+  itemLabel = 'lot',
+  hideRawUuid = false,
 }) {
   const [sortOrder, setSortOrder] = useState('newest');
   const dragRef = useRef(null);
@@ -299,11 +301,11 @@ export default function TodaysMappingPanel({
             <CalendarDays className="h-5 w-5" aria-hidden="true" />
           </span>
           <p className="text-sm font-semibold text-[var(--harvest-ink)]">
-            No lots mapped on {formattedDate}
+            No {itemLabel}s mapped on {formattedDate}
           </p>
           <p className="mt-1 text-xs text-[var(--harvest-muted)]">
             {isToday
-              ? 'Newly registered lots will appear here as they are mapped.'
+              ? `Newly registered ${itemLabel}s will appear here as they are mapped.`
               : 'Select another date or switch back to Today.'}
           </p>
         </div>
@@ -437,8 +439,14 @@ export default function TodaysMappingPanel({
                               {name}
                             </span>
                             <span className="mt-0.5 block truncate text-xs font-normal leading-snug text-[var(--harvest-muted)]">
-                              <span className="font-medium">{lot.id}</span>
-                              {location ? ` · ${location}` : ''}
+                              {hideRawUuid ? (
+                                [lot.variety, location].filter(Boolean).join(' · ') || 'Planting field'
+                              ) : (
+                                <>
+                                  <span className="font-medium">{lot.id}</span>
+                                  {location ? ` · ${location}` : ''}
+                                </>
+                              )}
                             </span>
                           </span>
                           <span className="shrink-0 whitespace-nowrap pt-0.5 text-right text-xs font-semibold tabular-nums text-[var(--harvest-ink)]">
