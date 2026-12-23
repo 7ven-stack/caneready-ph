@@ -67,6 +67,7 @@ export default React.memo(function PlantingKmlTreeSection({
                 onClick={() =>
                   setOpenFolders((prev) => ({ ...prev, [folderName]: !expanded }))
                 }
+                title={`${folderName} (${feats.length} ${feats.length === 1 ? 'plot' : 'plots'})`}
                 aria-expanded={expanded}
                 className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
               >

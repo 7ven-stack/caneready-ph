@@ -207,8 +207,27 @@ const STATUS_LEGEND = [
   ['Fully Harvested', 'Fully harvested'],
 ];
 
-// One legend entry per harvest status that actually appears in this report.
+// One legend entry per status (or planting age band) that actually appears in this report.
 function buildStatusLegend(parcels) {
+  if (parcels.some(({ lot }) => lot?.reportLegendKey)) {
+    const customEntries = new Map();
+    for (const { lot } of parcels) {
+      const key = lot.reportLegendKey || 'no-date';
+      const existing = customEntries.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        customEntries.set(key, {
+          bucket: key,
+          label: lot.reportLegendLabel || lot.status || 'Planted',
+          count: 1,
+          order: Number.isFinite(lot.reportLegendOrder) ? lot.reportLegendOrder : 99,
+          style: lot.reportStyle || getSatelliteStatusStyle(lot.status),
+        });
+      }
+    }
+    return [...customEntries.values()].sort((a, b) => a.order - b.order);
+  }
   const counts = new Map();
   for (const { lot } of parcels) {
     const bucket = getCanonicalStatusBucket(lot.status);
@@ -851,7 +870,7 @@ export async function prepareParcelMapReport({ lot, polygons, parcels, photos, i
       Promise.all(photoUrls.map((url, index) => loadImage(url, signal, `Photo ${index + 1} could not be opened. Try a JPG or PNG file.`))),
     ]);
     const plots = selected.map((parcel) => {
-      const style = getSatelliteStatusStyle(parcel.lot.status);
+      const style = parcel.lot.reportStyle || getSatelliteStatusStyle(parcel.lot.status);
       const path = polygonPath(parcel.polygons.flat(), view.project);
       const bounds = parcel.polygons.flat(2).reduce(([left, top, right, bottom], point) => {
         const { x, y } = view.project(point);

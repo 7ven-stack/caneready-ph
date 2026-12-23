@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -45,6 +45,128 @@ const PolygonNodeIcon = React.memo(function PolygonNodeIcon({
   );
 });
 
+const PlantingTreeFieldRow = React.memo(function PlantingTreeFieldRow({
+  field,
+  isSel,
+  isMergeMode,
+  isPickingReport,
+  isMapHovered,
+  isHidden,
+  paletteFill,
+  photoCount,
+  onSelectField,
+  onHoverField,
+  onToggleHideField,
+  registerRowRef,
+}) {
+  const fieldId = String(field.id);
+  const displayName = field.planterName || 'Unnamed planter';
+  const areaLabel = `${Number(field.areaHa || 0).toFixed(2)} ha`;
+  const tooltipParts = [
+    displayName,
+    field.variety || null,
+    [field.barangay, field.city].filter(Boolean).join(', ') || field.hacienda || null,
+    areaLabel,
+  ].filter(Boolean);
+
+  const selectedBg = isMergeMode
+    ? 'bg-violet-700 text-white'
+    : isPickingReport
+      ? 'bg-sky-600 text-white'
+      : 'bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)]';
+
+  return (
+    <div
+      ref={(node) => registerRowRef?.(fieldId, node)}
+      onMouseEnter={() => onHoverField?.(field.id)}
+      onMouseLeave={() => onHoverField?.(null)}
+      className={
+        'cane-map-tree-row group w-full px-2.5 py-2 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ' +
+        (isSel
+          ? `${selectedBg} font-bold shadow-2xs`
+          : isMapHovered
+            ? 'bg-[var(--harvest-track)] ring-1 ring-[var(--harvest-primary-border)] text-[var(--harvest-ink)]'
+            : 'hover:bg-[var(--harvest-track)] text-[var(--harvest-ink)]')
+      }
+    >
+      <button
+        type="button"
+        onClick={() => onSelectField?.(field)}
+        title={tooltipParts.join(' · ')}
+        className={
+          'flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded ' +
+          (isHidden ? 'opacity-45' : '')
+        }
+      >
+        <PolygonNodeIcon
+          color={isHidden ? '#64748b' : isSel ? 'currentColor' : paletteFill}
+        />
+        <span
+          className={
+            'truncate font-semibold tracking-tight text-xs ' +
+            (isHidden ? 'line-through' : '')
+          }
+        >
+          {displayName}
+        </span>
+      </button>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {photoCount > 0 && (
+          <span
+            title={`${photoCount} Drive photo${photoCount === 1 ? '' : 's'}`}
+            className={
+              'inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-bold tabular-nums ' +
+              (isSel
+                ? 'bg-emerald-950/30 text-[var(--harvest-on-primary)]'
+                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300')
+            }
+          >
+            <Images className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+            <span>{photoCount}</span>
+          </span>
+        )}
+        <span
+          className={
+            'text-[11px] font-mono tabular-nums ' +
+            (isSel ? 'text-[var(--harvest-on-primary)]/90' : 'text-[var(--harvest-muted)]')
+          }
+        >
+          {areaLabel}
+        </span>
+        {onToggleHideField && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleHideField(field);
+            }}
+            aria-label={
+              isHidden ? `Show ${displayName} on map` : `Hide ${displayName} on map`
+            }
+            title={isHidden ? 'Show plotted area' : 'Hide plotted area'}
+            className={
+              'p-1 rounded transition-opacity cursor-pointer shrink-0 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
+              (isHidden
+                ? 'opacity-100'
+                : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100') +
+              (isSel
+                ? ' text-[var(--harvest-on-primary)]/85 hover:text-[var(--harvest-on-primary)]'
+                : ' text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
+            }
+          >
+            {isHidden ? (
+              <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function PlantingTreePanelBody({
   fieldsCount = 0,
   filteredCount = 0,
@@ -59,6 +181,8 @@ export function PlantingTreePanelBody({
   hoveredFieldId = null,
   isMergeMode = false,
   mergeSet = null,
+  isPickingReport = false,
+  reportSelectedSet = null,
   hiddenFieldSet,
   hiddenCount = 0,
   onShowAllHidden,
@@ -78,6 +202,54 @@ export function PlantingTreePanelBody({
   kmlSection = null,
 }) {
   const themeKey = darkMode ? 'dark' : 'light';
+  const rowRefs = useRef(new Map());
+
+  const registerRowRef = useCallback((id, node) => {
+    if (node) rowRefs.current.set(id, node);
+    else rowRefs.current.delete(id);
+  }, []);
+
+  useEffect(() => {
+    if (selectedFieldId == null) return;
+    const el = rowRefs.current.get(String(selectedFieldId));
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [selectedFieldId, openGroups]);
+
+  const renderFieldRow = (field) => {
+    const fieldId = String(field.id);
+    const isMergeSel = Boolean(isMergeMode && mergeSet?.has(fieldId));
+    const isReportSel = Boolean(isPickingReport && reportSelectedSet?.has(fieldId));
+    const isSel = isMergeMode
+      ? isMergeSel
+      : isPickingReport
+        ? isReportSel
+        : String(selectedFieldId) === fieldId;
+    const isMapHovered = hoveredFieldId != null && String(hoveredFieldId) === fieldId;
+    const isHidden = Boolean(hiddenFieldSet?.has(fieldId));
+    const band = getFieldLegendBand(field, legendMode);
+    const palette = band?.[themeKey] || band || { fill: '#14b8a6' };
+    const photos = getPhotosForField ? getPhotosForField(field) : null;
+
+    return (
+      <PlantingTreeFieldRow
+        key={field.id}
+        field={field}
+        isSel={isSel}
+        isMergeMode={isMergeMode}
+        isPickingReport={isPickingReport}
+        isMapHovered={isMapHovered}
+        isHidden={isHidden}
+        paletteFill={palette.fill}
+        photoCount={photos?.totalPhotos || 0}
+        onSelectField={onSelectField}
+        onHoverField={onHoverField}
+        onToggleHideField={onToggleHideField}
+        registerRowRef={registerRowRef}
+      />
+    );
+  };
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-[var(--harvest-surface)] text-[var(--harvest-ink)]">
@@ -224,13 +396,18 @@ export function PlantingTreePanelBody({
             </div>
           ) : (
             groupedByHacienda.map((group) => {
-              const expanded = openGroups[group.name] !== false;
+              const groupKey = group.key || group.name;
+              const expanded = openGroups[groupKey] !== false;
               const allFolderHidden =
                 group.fields.length > 0 &&
                 group.fields.every((f) => hiddenFieldSet?.has(String(f.id)));
+              const hasSubgroups = Array.isArray(group.subgroups) && group.subgroups.length > 0;
+              const folderIconClass = group.isNeedsReview
+                ? 'w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0'
+                : 'w-4 h-4 text-emerald-600 dark:text-emerald-500 shrink-0';
 
               return (
-                <div key={group.key || group.name} className="mb-0.5">
+                <div key={groupKey} className="mb-0.5">
                   <div
                     onMouseEnter={() => onHoverFolder?.(group.fields)}
                     onMouseLeave={() => onHoverFolder?.(null)}
@@ -239,9 +416,10 @@ export function PlantingTreePanelBody({
                     <button
                       type="button"
                       onClick={() => {
-                        onToggleGroup?.(group.name, expanded);
+                        onToggleGroup?.(groupKey, expanded);
                         if (!expanded) onFocusFolder?.(group.fields);
                       }}
+                      title={`${group.name} (${group.fields.length} ${group.fields.length === 1 ? 'field' : 'fields'} · ${Number(group.totalHa || 0).toFixed(2)} ha)`}
                       aria-expanded={expanded}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded"
                     >
@@ -251,9 +429,9 @@ export function PlantingTreePanelBody({
                         <ChevronRight className="w-3.5 h-3.5 text-[var(--harvest-muted)] shrink-0" aria-hidden="true" />
                       )}
                       {expanded ? (
-                        <FolderOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-500 shrink-0" aria-hidden="true" />
+                        <FolderOpen className={folderIconClass} aria-hidden="true" />
                       ) : (
-                        <Folder className="w-4 h-4 text-emerald-600 dark:text-emerald-500 shrink-0" aria-hidden="true" />
+                        <Folder className={folderIconClass} aria-hidden="true" />
                       )}
                       <span
                         className={
@@ -265,7 +443,7 @@ export function PlantingTreePanelBody({
                     </button>
 
                     <span className="text-[10px] font-mono text-[var(--harvest-muted)] shrink-0 tabular-nums">
-                      {group.fields.length}
+                      {group.fields.length} · {Number(group.totalHa || 0).toFixed(1)} ha
                     </span>
 
                     {onToggleHideFolder && (
@@ -301,116 +479,78 @@ export function PlantingTreePanelBody({
                     )}
                   </div>
 
-                  {expanded && (
-                    <div className="pl-5 pr-2 space-y-0.5 mt-0.5 pb-1">
-                      {group.fields.map((field) => {
-                        const fieldId = String(field.id);
-                        const isMergeSel = Boolean(isMergeMode && mergeSet?.has(fieldId));
-                        const isSel = isMergeMode ? isMergeSel : String(selectedFieldId) === fieldId;
-                        const isMapHovered =
-                          hoveredFieldId != null && String(hoveredFieldId) === fieldId;
-                        const isHidden = Boolean(hiddenFieldSet?.has(fieldId));
-                        const band = getFieldLegendBand(field, legendMode);
-                        const palette = band?.[themeKey] || band || { fill: '#14b8a6' };
-                        const photos = getPhotosForField ? getPhotosForField(field) : null;
-                        const displayName =
-                          field.planterName || field.variety || 'Unnamed field';
-                        const areaLabel = `${Number(field.areaHa || 0).toFixed(2)} ha`;
-
+                  {expanded && hasSubgroups && (
+                    <div className="pl-4 pr-1 space-y-0.5 mt-0.5 pb-1">
+                      {group.subgroups.map((sub) => {
+                        const subKey = sub.key || `${groupKey}|${sub.name}`;
+                        const subExpanded = openGroups[subKey] !== false;
+                        const allSubHidden =
+                          sub.fields.length > 0 &&
+                          sub.fields.every((f) => hiddenFieldSet?.has(String(f.id)));
                         return (
-                          <div
-                            key={field.id}
-                            onMouseEnter={() => onHoverField?.(field.id)}
-                            onMouseLeave={() => onHoverField?.(null)}
-                            className={
-                              'cane-map-tree-row group w-full px-2.5 py-2 lg:py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ' +
-                              (isSel
-                                ? (isMergeMode
-                                    ? 'bg-violet-700 text-white'
-                                    : 'bg-[var(--harvest-primary-solid)] text-[var(--harvest-on-primary)]') +
-                                  ' font-bold shadow-2xs'
-                                : isMapHovered
-                                  ? 'bg-[var(--harvest-track)] ring-1 ring-[var(--harvest-primary-border)] text-[var(--harvest-ink)]'
-                                  : 'hover:bg-[var(--harvest-track)] text-[var(--harvest-ink)]')
-                            }
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onSelectField?.(field)}
-                              title={`${displayName}${field.hacienda ? ` • ${field.hacienda}` : ''} (${areaLabel})`}
-                              className={
-                                'flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded ' +
-                                (isHidden ? 'opacity-45' : '')
-                              }
+                          <div key={subKey} className="mb-0.5">
+                            <div
+                              onMouseEnter={() => onHoverFolder?.(sub.fields)}
+                              onMouseLeave={() => onHoverFolder?.(null)}
+                              className="cane-map-tree-row w-full px-2.5 py-1 flex items-center gap-1.5 hover:bg-[var(--harvest-track)] rounded-lg font-semibold text-[var(--harvest-ink)] text-left group"
                             >
-                              <PolygonNodeIcon
-                                color={
-                                  isHidden
-                                    ? '#64748b'
-                                    : isSel
-                                      ? 'currentColor'
-                                      : palette.fill
-                                }
-                              />
-                              <span
-                                className={
-                                  'truncate uppercase font-bold tracking-tight text-xs ' +
-                                  (isHidden ? 'line-through' : '')
-                                }
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onToggleGroup?.(subKey, subExpanded);
+                                  if (!subExpanded) onFocusFolder?.(sub.fields);
+                                }}
+                                title={`${group.name} · ${sub.name} (${sub.fields.length} ${sub.fields.length === 1 ? 'field' : 'fields'} · ${Number(sub.totalHa || 0).toFixed(2)} ha)`}
+                                aria-expanded={subExpanded}
+                                className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded"
                               >
-                                {displayName}
-                              </span>
-                            </button>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {photos && photos.totalPhotos > 0 && (
+                                {subExpanded ? (
+                                  <ChevronDown className="w-3 h-3 text-[var(--harvest-muted)] shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3 text-[var(--harvest-muted)] shrink-0" aria-hidden="true" />
+                                )}
+                                {subExpanded ? (
+                                  <FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <Folder className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                                )}
                                 <span
-                                  title={`${photos.totalPhotos} Drive photo${photos.totalPhotos === 1 ? '' : 's'}`}
                                   className={
-                                    'inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-bold tabular-nums ' +
-                                    (isSel
-                                      ? 'bg-emerald-950/30 text-[var(--harvest-on-primary)]'
-                                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300')
+                                    'truncate flex-1 text-xs ' +
+                                    (allSubHidden ? 'opacity-45 line-through' : '')
                                   }
                                 >
-                                  <Images className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                                  <span>{photos.totalPhotos}</span>
+                                  {sub.name}
                                 </span>
-                              )}
-                              <span
-                                className={
-                                  'text-[11px] font-mono tabular-nums ' +
-                                  (isSel
-                                    ? 'text-[var(--harvest-on-primary)]/90'
-                                    : 'text-[var(--harvest-muted)]')
-                                }
-                              >
-                                {areaLabel}
+                              </button>
+                              <span className="text-[10px] font-mono text-[var(--harvest-muted)] shrink-0 tabular-nums">
+                                {sub.fields.length} · {Number(sub.totalHa || 0).toFixed(1)} ha
                               </span>
-                              {onToggleHideField && (
+                              {onToggleHideFolder && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onToggleHideField(field);
+                                    onToggleHideFolder(sub.fields, !allSubHidden);
                                   }}
                                   aria-label={
-                                    isHidden
-                                      ? `Show ${displayName} on map`
-                                      : `Hide ${displayName} on map`
+                                    allSubHidden
+                                      ? `Show ${sub.name} fields on map`
+                                      : `Hide ${sub.name} fields on map`
                                   }
-                                  title={isHidden ? 'Show plotted area' : 'Hide plotted area'}
+                                  title={
+                                    allSubHidden
+                                      ? 'Show barangay fields on map'
+                                      : 'Hide barangay fields on map'
+                                  }
                                   className={
                                     'p-1 rounded transition-opacity cursor-pointer shrink-0 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] ' +
-                                    (isHidden
-                                      ? 'opacity-100'
-                                      : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100') +
-                                    (isSel
-                                      ? ' text-[var(--harvest-on-primary)]/85 hover:text-[var(--harvest-on-primary)]'
-                                      : ' text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
+                                    (allSubHidden
+                                      ? 'opacity-100 text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]'
+                                      : 'cane-sidebar-action opacity-60 lg:opacity-0 lg:group-hover:opacity-100 text-[var(--harvest-muted)] hover:text-[var(--harvest-ink)]')
                                   }
                                 >
-                                  {isHidden ? (
+                                  {allSubHidden ? (
                                     <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
                                   ) : (
                                     <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -418,9 +558,20 @@ export function PlantingTreePanelBody({
                                 </button>
                               )}
                             </div>
+                            {subExpanded && (
+                              <div className="pl-4 pr-1 space-y-0.5 mt-0.5 pb-1">
+                                {sub.fields.map(renderFieldRow)}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {expanded && !hasSubgroups && (
+                    <div className="pl-5 pr-2 space-y-0.5 mt-0.5 pb-1">
+                      {group.fields.map(renderFieldRow)}
                     </div>
                   )}
                 </div>

@@ -67,16 +67,16 @@ export function Tooltip({ label, disabled = false, disabledReason, children }) {
   return (
     <span
       ref={triggerRef}
+      tabIndex={disabled && disabledReason ? 0 : undefined}
+      aria-label={disabled && disabledReason ? `${label}: ${disabledReason}` : undefined}
       onPointerEnter={(e) => {
         if (e.pointerType === 'mouse') scheduleShow();
       }}
       onPointerLeave={hide}
       onPointerDown={hide}
-      onFocus={() => {
-        if (isHoverDevice()) scheduleShow();
-      }}
+      onFocus={scheduleShow}
       onBlur={hide}
-      className="cane-tooltip-wrap inline-flex shrink-0"
+      className="cane-tooltip-wrap inline-flex shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--harvest-focus)] rounded-lg"
     >
       {children}
       {visible &&
